@@ -24,7 +24,25 @@ This audit measures `robodata` against three pinned, full-scale public LeRobot v
 2. **Video decode throughput scales with stream count and frame dimensions**: Single-camera `pusht` (`observation.image`, 10 FPS) decoded at **2,274.2 frames/s**; two-camera `svla_so101_pickplace` (`observation.images.up` + `observation.images.side`, 30 FPS, 82.13 MB MP4s) decoded at **926.3 frames/s**, verifying PTS-to-timestamp correspondence on both streams across all 50 episodes.
 3. **Multi-shard parquet indexing**: `aloha_sim_transfer_cube_human` spans three parquet shards (`file-000.parquet` through `file-002.parquet`) and 50 episodes at 50 FPS; global dataset index bounds (`dataset_from_index` / `dataset_to_index`), per-episode monotonicity, and `1/fps` interval tolerances held with zero violations.
 
+## Community Wild-Dataset Audit (6 Public Datasets, 4 Robot Platforms)
+
+To verify `robodata` on unseen community-uploaded LeRobot v3.0 datasets outside the `lerobot/*` namespace, we audited six additional pinned repositories spanning **4 robot types** (`so_follower`, `bi_rebot_b601_follower`, `mecharm270`, `panda_ee`), **83 episodes / 26,977 frames / 350.44 MB** (`robodata` `0.18.0`, 2026-12-04 UTC).
+
+- **Reproduce**: `uv run python scripts/audit_community_lerobot.py` (writes into gitignored `work/community-audit/`)
+
+| Dataset (pinned SHA) | Robot Type | Episodes / Frames | Cameras / FPS | Size | Tabular (`--skip-video`) | Full Video Decode | Gate Verdict |
+| --- | --- | ---: | --- | ---: | ---: | --- | --- |
+| [`Lemon139143/so101-task001`](https://huggingface.co/datasets/Lemon139143/so101-task001/tree/843caf43b13830dc1acd333cae44acceb77671cf) (`843caf43`) | `so_follower` | 5 / 897 | 2 cams / 30 FPS | 14.62 MB | 0.47 s (1,917.9 fps) | 1.19 s (753.1 fps) | **5/5 passed** (55/55 checks) |
+| [`geonmin-kim/rebot-5shot-train-noaruco`](https://huggingface.co/datasets/geonmin-kim/rebot-5shot-train-noaruco/tree/90e6e8b7856984d9f6979de60702a314e1b473c8) (`90e6e8b7`) | `bi_rebot_b601_follower` | 5 / 2,692 | 3 cams / 30 FPS | 37.84 MB | 0.81 s (3,335.1 fps) | 3.26 s (825.0 fps) | **5/5 passed** (55/55 checks) |
+| [`ArnavG07/Apple_Day2_2_20261204_111445`](https://huggingface.co/datasets/ArnavG07/Apple_Day2_2_20261204_111445/tree/234d5ddd8a698aa0f0fb53a2ca94e7d5f92978de) (`234d5ddd`) | `mecharm270` | 10 / 7,808 | 1 cam / 30 FPS | 85.41 MB | 0.77 s (10,186.7 fps) | 5.01 s (1,558.3 fps) | **10/10 passed** (110/110 checks) |
+| [`TAPTIC/eval_cardv2_haptic_base_20261204_pinch`](https://huggingface.co/datasets/TAPTIC/eval_cardv2_haptic_base_20261204_pinch/tree/983af9eb21c4b9f0ef68fa38ea95a2110a2ff43e) (`983af9eb`) | `panda_ee` | 30 / 6,450 | 2 cams / 10 FPS | 81.77 MB | 1.40 s (4,624.5 fps) | 6.17 s (1,044.8 fps) | **30/30 passed** (330/330 checks) |
+| [`NOHAPTIC/eval_cardv2_nohaptic_base_20261204_pinch`](https://huggingface.co/datasets/NOHAPTIC/eval_cardv2_nohaptic_base_20261204_pinch/tree/8197bce1e2c6e82f795cb5f05aefb9a7e800d970) (`8197bce1`) | `panda_ee` | 30 / 6,430 | 2 cams / 10 FPS | 85.04 MB | 1.43 s (4,483.1 fps) | 6.67 s (964.7 fps) | **30/30 passed** (330/330 checks) |
+| [`Hrishikesh332/apple_v4_n_hand_20261204_102451`](https://huggingface.co/datasets/Hrishikesh332/apple_v4_n_hand_20261204_102451/tree/083522782add18810b0d8bb6065e24db0286e52c) (`08352278`) | `mecharm270` | 3 / 2,700 | 1 cam / 30 FPS | 35.80 MB | 0.28 s (9,811.2 fps) | 1.68 s (1,603.5 fps) | **3/3 passed** (33/33 checks) |
+| **Community Total** | **4 platforms** | **83 / 26,977** | **1–3 cams** | **350.44 MB** | **5.15 s** | **23.98 s** | **83/83 passed** (0 issues) |
+
+Across all 9 audited public datasets (**389 episodes / 84,566 frames / 506.54 MB**, including 1-, 2-, and 3-camera setups), `robodata` completed full tabular + MP4 video decoding in **60.70 s** total with zero schema adapter crashes.
+
 ## Scope & Limitations
 
-- All three upstream HuggingFace releases are clean reference datasets; known-bad failure detection is separately regression-tested via the 6 deterministic fixtures in [`fixtures/known-bad/`](../fixtures/known-bad/) (`robodata verify-fixtures`, 6/6 hit).
+- All three official and six community HuggingFace releases audited above are clean datasets; known-bad failure detection is separately regression-tested via the 6 deterministic fixtures in [`fixtures/known-bad/`](../fixtures/known-bad/) (`robodata verify-fixtures`, 6/6 hit).
 - Video timestamp checks verify file-level frame-index and PTS mapping (`max(1e-5, 0.5 / fps)` s tolerance); they do not prove physical camera hardware synchronization or downstream policy training performance.
