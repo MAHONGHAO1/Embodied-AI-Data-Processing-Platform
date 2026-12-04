@@ -61,3 +61,17 @@ def test_cli_json_output_is_machine_readable(capsys):
     payload = json.loads(capsys.readouterr().out)
     assert payload["ok"] is True and payload["count"] == 6
     assert len(payload["rows"]) == 6
+
+
+def test_run_suite_falls_back_to_cwd_when_default_root_is_absent(tmp_path, monkeypatch):
+    import robodata.fixture_check as fixture_check
+
+    cwd_fixtures = tmp_path / "fixtures" / "known-bad" / "nan-joint"
+    shutil.copytree(FIXTURES / "nan-joint", cwd_fixtures)
+    monkeypatch.setattr(fixture_check, "DEFAULT_ROOT", tmp_path / "nonexistent-site-packages" / "fixtures" / "known-bad")
+    monkeypatch.chdir(tmp_path)
+
+    result = fixture_check.run_suite()
+    assert result["ok"] is True
+    assert result["count"] == 1
+    assert result["rows"][0]["fixture"] == "nan-joint"

@@ -68,6 +68,10 @@ jobs:
         run: uv run --locked --extra web robodata verify-fixtures
 
   cli-only-smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12"]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -75,10 +79,10 @@ jobs:
         with:
           enable-cache: true
           cache-dependency-glob: uv.lock
-      - name: Set up Python 3.12
-        run: uv python install 3.12
+      - name: Set up Python ${{ matrix.python-version }}
+        run: uv python install ${{ matrix.python-version }}
       - name: Install CLI-only locked dependencies (no [web])
-        run: uv sync --locked --no-dev
+        run: uv sync --locked --no-dev --python ${{ matrix.python-version }}
       - name: Verify CLI runs without web or legacy dependencies
         run: |
           uv run --locked --no-dev --no-sync python -c "
@@ -88,4 +92,5 @@ jobs:
           assert importlib.util.find_spec('fastapi') is None, 'fastapi must not be installed'
           "
           uv run --locked --no-dev --no-sync robodata --help
+          uv run --locked --no-dev --no-sync robodata doctor
           uv run --locked --no-dev --no-sync robodata verify-fixtures

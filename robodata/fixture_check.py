@@ -34,9 +34,15 @@ def expected_rules(markdown_path: Path) -> list[str]:
 
 def run_suite(root: Path | None = None) -> dict:
     """Check every fixture and report declared vs observed rules."""
-    base = Path(root) if root else DEFAULT_ROOT
+    if root is not None:
+        base = Path(root)
+    elif DEFAULT_ROOT.is_dir():
+        base = DEFAULT_ROOT
+    else:
+        cwd_fallback = Path.cwd() / "fixtures" / "known-bad"
+        base = cwd_fallback if cwd_fallback.is_dir() else DEFAULT_ROOT
     if not base.is_dir():
-        raise ValueError(f"故障样本目录不存在：{base}")
+        raise ValueError(f"故障样本目录不存在：{base}（请传入 --root <fixtures/known-bad 目录>）")
 
     rows = []
     for path in sorted(p for p in base.iterdir() if p.is_dir()):

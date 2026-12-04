@@ -1,80 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
-import ReactECharts from './Chart';
-import { Activity, Archive, ArrowUpRight, Check, ChevronRight, CircleAlert, Database, FileCheck2, RefreshCw, Search, Upload, Video } from 'lucide-react';
+import { Activity, Check, ChevronRight, CircleAlert, RefreshCw } from 'lucide-react';
 import { api, isConflict, listenRun } from './api';
-import { deriveStages } from './progress';
+import { InspectorPanel } from './components/InspectorPanel';
 import { clearDraft, draftKey, getDraft, loadSession, saveSession } from './session';
 import type { DraftValues } from './session';
-import type { Batch, CameraInspection, EpisodeDetail, Issue, JobRecord, RouteKey, RunRecord } from './types';
-
-const routeLabels: Record<RouteKey, string> = {
-  overview: '批次总览', episodes: '数据浏览', runs: '运行诊断', delivery: '交付核验',
-};
-
-function readLocation() {
-  const params = new URLSearchParams(window.location.search);
-  const route = params.get('view') as RouteKey | null;
-  const episode = Number(params.get('ep'));
-  return {
-    route: route && route in routeLabels ? route : 'overview',
-    batch: params.get('batch') || '',
-    episode: Number.isInteger(episode) && episode >= 0 ? episode : null,
-    run: params.get('run') || '',
-  };
-}
-
-function setLocation(route: RouteKey, batch: string, episode?: number, run?: string) {
-  const params = new URLSearchParams();
-  params.set('view', route);
-  if (batch) params.set('batch', batch);
-  if (episode && episode > 0) params.set('ep', String(episode));
-  if (run) params.set('run', run);
-  window.history.pushState({}, '', `${window.location.pathname}?${params.toString()}`);
-}
-
-function errorMessage(error: unknown) {
-  return error instanceof Error ? error.message : '操作未完成，请刷新后重试';
-}
-
-/** 当前仍有效的转换产物与交付包数量：任何 content_version 递增都会让它们失效。 */
-function currentArtifactCount(batch: Batch | null | undefined) {
-  return [...(batch?.outputs ?? []), ...(batch?.deliveries ?? [])]
-    .filter((item) => (item as { current?: boolean }).current).length;
-}
-
-type ConflictIntent =
-  | { kind: 'quality' }
-  | { kind: 'recover'; runId: string }
-  | { kind: 'disposition'; episode: number; disposition: string; reason: string };
-
-function statusText(status?: string) {
-  const labels: Record<string, string> = {
-    passed: '检查通过', issues: '发现问题', incomplete: '检查不完整', load_failed: '读取失败',
-    queued: '等待启动', running: '运行中', completed: '已完成', completed_with_errors: '部分步骤失败',
-    failed: '运行失败', interrupted: '运行中断', keep: '保留', quarantine: '隔离', exclude: '排除',
-    approved: '审核通过', submitted: '待审核', returned: '已退回', draft: '草稿', registered: '已登记',
-    pending: '等待登记', stale: '版本已变化', succeeded: '已完成', canceled: '已取消',
-  };
-  return labels[status || ''] || status || '未知';
-}
-
-function StatusTag({ value }: { value?: string }) {
-  const tone = value === 'passed' || value === 'completed' || value === 'succeeded' || value === 'registered' || value === 'approved' ? 'good'
-    : value === 'running' || value === 'queued' || value === 'submitted' ? 'active'
-      : value === 'issues' || value === 'incomplete' || value === 'pending' || value === 'returned' ? 'warning'
-        : value === 'failed' || value === 'load_failed' || value === 'stale' ? 'danger' : 'quiet';
-  return <span className={`status-tag ${tone}`}>{statusText(value)}</span>;
-}
-
-function EChart({ option, height = 300 }: { option: object; height?: number }) {
-  const colors = [cssToken('--color-accent', '#26766a'), cssToken('--color-chart-secondary', '#a85f26'), cssToken('--color-info', '#365f8b'), cssToken('--color-success', '#276844')];
-  return <ReactECharts option={{ color: colors, ...option }} style={{ height, width: '100%' }} notMerge lazyUpdate />;
-}
-
-function cssToken(name: string, fallback: string) {
-  if (typeof document === 'undefined') return fallback;
-  return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
-}
+import type { Batch, CameraInspection, EpisodeDetail, JobRecord, RouteKey, RunRecord } from './types';
+import { currentArtifactCount, errorMessage, readLocation, routeLabels, setLocation } from './utils/workbench';
+import type { ConflictIntent } from './utils/workbench';
+import { DeliveryView } from './views/DeliveryView';
+import { EpisodesView } from './views/EpisodesView';
+import { OverviewView } from './views/OverviewView';
+import type { SourceKindOption } from './views/OverviewView';
+import { RunsView } from './views/RunsView';
 
 function App() {
   const initial = readLocation();
@@ -118,7 +55,7 @@ function App() {
 
   const showError = (message: string) => { setError(message); setNotice(''); };
   const showNotice = (message: string) => { setNotice(message); setError(''); };
-  const [sourceKind, setSourceKind] = useState<'hdf5' | 'so100' | 'aloha' | 'lerobot_v21' | 'matching_cable'>('aloha');
+  const [sourceKind, setSourceKind] = useState<SourceKindOption>('aloha');
   const [sourcePath, setSourcePath] = useState('');
   const [batchLabel, setBatchLabel] = useState('ALOHA Coffee · Episode 0–4');
   const [uploadFile, setUploadFile] = useState<File | null>(null);
@@ -135,8 +72,13 @@ function App() {
 
   // 渲染纯性：ref 只在 commit 之后更新；切到别的视图不清空草稿。
   useEffect(() => {
-    contextRef.current = { route, batchId: activeBatchId, episodeIndex, currentFrame,
-      selectedRunId: selectedRun?.run_id };
+    contextRef.current = {
+      route,
+      batchId: activeBatchId,
+      episodeIndex,
+      currentFrame,
+      selectedRunId: selectedRun?.run_id,
+    };
     const formValues: DraftValues = {
       task: annotationTask, outcome: annotationOutcome, tags: annotationTags, notes: annotationNotes,
       disposition, dispositionReason, reviewReason, contentVersion: batch?.content_version ?? 0,
@@ -255,8 +197,8 @@ function App() {
     const timer = window.setTimeout(() => flushSession(), 600);
     return () => window.clearTimeout(timer);
   }, [route, activeBatchId, episodeIndex, currentFrame, selectedRun?.run_id,
-      disposition, dispositionReason, annotationTask, annotationOutcome,
-      annotationTags, annotationNotes, reviewReason, episode]);
+    disposition, dispositionReason, annotationTask, annotationOutcome,
+    annotationTags, annotationNotes, reviewReason, episode]);
 
   // URL 始终携带完整上下文，刷新 / 分享 / 前进后退都能恢复，不依赖内存状态。
   useEffect(() => {
@@ -678,217 +620,57 @@ function App() {
           </div>}
         </div>}
 
-        {route === 'overview' && <section className="view-stack">
-          <div className="summary-strip">
-            <div><span>已登记批次</span><strong>{batches.length}</strong><small>原始样本按内容指纹追踪</small></div>
-            <div><span>运行中</span><strong>{activeRuns}</strong><small>后台运行记录持续更新</small></div>
-            <div><span>当前候选任务</span><strong>{keptCount}</strong><small>{batch?.label || '选择一个批次查看'}</small></div>
-            <div><span>质检问题</span><strong>{issueCount}</strong><small>问题记录与 episode 关联</small></div>
-          </div>
-          <div className="overview-grid">
-            <section className="panel batches-panel">
-              <div className="panel-heading"><div><h2>批次</h2><p>公开样例与本机输入分别记录来源</p></div><span className="count-label">{batches.length} 个</span></div>
-              {batches.length ? <div className="table-scroll"><table><thead><tr><th>批次名称</th><th>来源</th><th>任务</th><th>候选</th><th>最近阶段</th><th /></tr></thead>
-                <tbody>{batches.map((item) => <tr key={item.batch_id} className={item.batch_id === activeBatchId ? 'row-selected' : ''}>
-                  <td><button className="text-link" onClick={() => pickBatch(item.batch_id)}>{item.label}</button><small className="table-meta">版本 {item.content_version} · {item.batch_id.slice(-8)}</small></td>
-                  <td><span className="source-label">{item.source.kind === 'aloha' ? 'ALOHA Coffee' : item.source.kind === 'so100' ? 'SO-100' : item.source.kind === 'lerobot_v21' ? 'LeRobot v2.1' : item.source.kind === 'matching_cable' ? 'Matching Cable' : 'HDF5'}</span></td>
-                  <td>{item.total_episodes || item.episodes.length} <small>tasks</small></td>
-                  <td>{item.counts?.keep?.episodes || 0} / {item.episodes.length}</td>
-                  <td><StatusTag value={item.cleaning_confirmed ? 'passed' : 'pending'} /></td>
-                  <td><button className="icon-button small" aria-label={`浏览 ${item.label}`} onClick={() => { pickBatch(item.batch_id); go('episodes'); }}><ArrowUpRight size={15} /></button></td>
-                </tr>)}</tbody></table></div>
-                : loading ? <div className="empty-state"><RefreshCw size={24} /><strong>正在读取本机数据…</strong><span>首次加载会读取批次快照与运行记录。</span></div>
-                  : <div className="empty-state"><Database size={24} /><strong>还没有登记批次</strong><span>导入公开样例，或选择本机已有的数据目录。</span></div>}
-              {batchErrors.map((item) => <p className="inline-warning" key={item.batch_id}>{item.message} · {item.batch_id}</p>)}
-            </section>
-            <section className="panel import-panel">
-              <div className="panel-heading"><div><h2>导入数据</h2><p>创建新的可追溯批次</p></div><Upload size={18} /></div>
-              <label>数据来源<select value={sourceKind} onChange={(event) => setSourceKind(event.target.value as typeof sourceKind)}>
-                <option value="aloha">ALOHA Coffee · 固定公开版本</option><option value="so100">SO-100 本机目录</option><option value="lerobot_v21">LeRobot v2.1 · 通用目录</option><option value="hdf5">HDF5 本机路径</option><option value="matching_cable">Matching Cable · 单帧 HDF5 遥操目录</option>
-              </select></label>
-              <label>批次名称<input value={batchLabel} onChange={(event) => setBatchLabel(event.target.value)} /></label>
-              {sourceKind !== 'aloha' && <label>本机文件或目录路径<input value={sourcePath} onChange={(event) => setSourcePath(event.target.value)} placeholder="例如 C:\\datasets\\robot-data" /></label>}
-              {sourceKind === 'hdf5' && <label className="file-input-label">或上传 HDF5 文件<input type="file" accept=".h5,.hdf5" onChange={(event) => setUploadFile(event.target.files?.[0] || null)} /></label>}
-              {sourceKind === 'aloha' && <div className="source-note"><strong>固定样例</strong><span>4 路相机 · 50 FPS · Episode 0–4</span><span>首次导入需联网下载并逐文件校验。</span></div>}
-              {sourceKind === 'matching_cable' && <div className="source-note"><strong>帧目录</strong><span>68–74 各为一条 Episode</span><span>每个 HDF5 一帧 · 20 FPS · 主臂 action / 从臂 state</span></div>}
-              <button className="button primary full-button" disabled={busy || !batchLabel.trim() || (sourceKind !== 'aloha' && !sourcePath.trim() && !uploadFile)} onClick={() => void importBatch()}>
-                <Upload size={16} />{busy ? '正在提交…' : '开始导入'}
-              </button>
-              <p className="form-footnote">导入只复制和检查输入；源文件保持只读。</p>
-            </section>
-          </div>
-          {batch && <section className="panel process-panel">
-            <div className="panel-heading"><div><h2>批次处理流程</h2><p>{batch.label} · {batch.total_rows?.toLocaleString() || '—'} 帧记录</p></div><button className="button secondary" onClick={() => go('episodes')}>打开任务浏览器 <ChevronRight size={16} /></button></div>
-            <div className="stage-track">{deriveStages(batch, runs).map((item, index) => (
-              <div className={`stage-item ${item.state}`} key={item.name}>
-                <span>{String(index + 1).padStart(2, '0')}</span><strong>{item.name}</strong>
-                <small>{item.detail}</small>
-              </div>
-            ))}</div>
-          </section>}
-        </section>}
+        {route === 'overview' && (
+          <OverviewView
+            batches={batches} batchErrors={batchErrors} batch={batch} runs={runs}
+            activeBatchId={activeBatchId} activeRuns={activeRuns} keptCount={keptCount} issueCount={issueCount}
+            loading={loading} busy={busy} sourceKind={sourceKind} sourcePath={sourcePath}
+            batchLabel={batchLabel} uploadFile={uploadFile}
+            setSourceKind={setSourceKind} setSourcePath={setSourcePath} setBatchLabel={setBatchLabel}
+            setUploadFile={setUploadFile} pickBatch={pickBatch} go={go} importBatch={() => void importBatch()}
+          />
+        )}
 
-        {route === 'episodes' && <section className="explorer-grid">
-          {!batch ? <div className="panel empty-state large-empty"><Database size={28} /><strong>请选择一个批次</strong><span>从顶部批次选择器打开数据浏览。</span></div> : <>
-            <aside className="panel episode-list-panel">
-              <div className="panel-heading"><div><h2>任务列表</h2><p>{batch.episodes.length} 个 episode</p></div><Search size={17} /></div>
-              <div className="episode-list">{batch.episodes.map((item) => <button className={episodeIndex === item.episode_index ? 'episode-row selected' : 'episode-row'} key={item.episode_index} onClick={() => { setEpisodeIndex(item.episode_index); setCurrentFrame(0); setPlaying(false); }}>
-                <span className="episode-number">{String(item.episode_index).padStart(3, '0')}</span><span className="episode-copy"><strong>Episode {item.episode_index}</strong><small>{item.row_count.toLocaleString()} 帧 · {statusText(item.disposition)}</small></span><StatusTag value={item.quality.status} />
-              </button>)}</div>
-            </aside>
-            <div className="episode-main">
-              <section className="panel video-panel">
-                <div className="panel-heading"><div><h2>多相机回放</h2><p>{batch.source.repo_id || batch.source.kind || '本机数据'} · {episode?.fps || batch.source.fps || '—'} FPS</p></div><span className="mapping-note">文件时间映射检查不等于硬件同步</span></div>
-                {episode ? <>
-                  <div className={`camera-grid${episode.cameras.length > 1 ? '' : ' single-camera'}${focusedCamera ? ' focused' : ''}`}>
-                    {episode.cameras.map((camera) => {
-                      const info = cameraInfo[camera.name];
-                      return <div className={`camera-frame${focusedCamera === camera.name ? ' big' : ''}`} key={camera.name} onClick={() => setFocusedCamera((current) => current === camera.name ? null : camera.name)}>
-                        {camera.available ? <video ref={(element) => { videoRefs.current[camera.name] = element; }} src={camera.video_url} muted playsInline preload="metadata" onLoadedMetadata={(event) => { event.currentTarget.currentTime = camera.from_timestamp; }} onTimeUpdate={(event) => {
-                          if (episode.cameras[0]?.name !== camera.name) return;
-                          const frame = Math.round(Math.max(0, event.currentTarget.currentTime - camera.from_timestamp) * episode.fps);
-                          setCurrentFrame(Math.min(frame, episode.row_count - 1));
-                        }} /> : <div className="video-missing"><Video size={24} /><span>视频缺失</span></div>}
-                        <div className="camera-caption"><strong>{camera.name.split('.').at(-1)}</strong><span>{info ? `${info.width} × ${info.height} · ${info.fps?.toFixed(1) || '—'} FPS` : camera.available ? '读取相机信息…' : '文件缺失'}</span></div>
-                      </div>;
-                    })}
-                  </div>
-                </> : <div className="loading-state">正在读取 episode 和相机信息…</div>}
-              </section>
-              {episode && <>
-                <section className="panel chart-panel"><div className="panel-heading"><div><h2>状态与动作信号</h2><p>按当前 episode 的样本帧绘制</p></div><span className="count-label">{episode.samples.length.toLocaleString()} 个采样点</span></div>
-                  <EChart height={200} option={{ tooltip: { trigger: 'axis' }, legend: { type: 'scroll', bottom: 0 }, grid: { left: 48, right: 18, top: 18, bottom: 48 }, xAxis: { type: 'category', data: episode.samples.map((item) => item.frame_index) }, yAxis: { type: 'value', scale: true }, series: [...episode.state_names.slice(0, 6).map((name, index) => ({ name: `状态 · ${name}`, type: 'line', showSymbol: false, data: episode.samples.map((item) => Array.isArray(item['observation.state']) ? (item['observation.state'] as number[])[index] : null) })), ...episode.action_names.slice(0, 6).map((name, index) => ({ name: `动作 · ${name}`, type: 'line', showSymbol: false, lineStyle: { type: 'dashed' }, data: episode.samples.map((item) => Array.isArray(item.action) ? (item.action as number[])[index] : null) })), { name: '当前帧', type: 'line', data: [], markLine: { silent: true, symbol: 'none', label: { show: false }, lineStyle: { color: cssToken('--color-focus', '#a85f26'), width: 1.5, type: 'solid' }, data: [{ xAxis: cursorFrame }] } }] }} />
-                </section>
-                <div className="review-grid">
-                  <section className="panel form-panel"><div className="panel-heading"><div><h2>筛选与标注</h2><p>标注会进入候选集版本记录</p></div><FileCheck2 size={18} /></div>
-                    <label>筛选决定<select value={disposition} onChange={(event) => setDisposition(event.target.value)}><option value="keep">保留</option><option value="quarantine">隔离</option><option value="exclude">排除</option></select></label>
-                    {disposition !== 'keep' && <label>原因<input value={dispositionReason} onChange={(event) => setDispositionReason(event.target.value)} placeholder="说明隔离或排除原因" /></label>}
-                    <button className="button secondary" disabled={busy} onClick={() => void saveDisposition()}>保存筛选决定</button>
-                    <label>任务描述<input value={annotationTask} onChange={(event) => setAnnotationTask(event.target.value)} placeholder="说明演示任务内容" /></label>
-                    <div className="form-row"><label>执行结果<select value={annotationOutcome} onChange={(event) => setAnnotationOutcome(event.target.value)}><option value="success">成功</option><option value="failure">失败</option><option value="uncertain">不确定</option><option value="unlabeled">未标注</option></select></label><label>问题标签<input value={annotationTags} onChange={(event) => setAnnotationTags(event.target.value)} placeholder="用顿号分隔" /></label></div>
-                    <label>备注<textarea value={annotationNotes} onChange={(event) => setAnnotationNotes(event.target.value)} rows={2} /></label>
-                    <div className="button-row"><button className="button secondary" disabled={busy} onClick={() => void saveAnnotation()}>保存草稿</button><button className="button primary" disabled={busy || !['draft', 'returned'].includes(episode.review.status || '')} onClick={() => void submitAnnotation()}>提交审核</button></div>
-                    <p className="form-footnote">表单草稿仅保存在本机，业务状态始终以服务器为准。<button type="button" className="text-link" onClick={restoreFromServer}>恢复服务器内容</button></p>
-                    <div className="review-inline"><span>审核状态</span><StatusTag value={episode.review.status} />{episode.review.reason && <small>{episode.review.reason}</small>}</div>
-                    {episode.review.status === 'submitted' && <><label>审核意见<input value={reviewReason} onChange={(event) => setReviewReason(event.target.value)} placeholder="退回时必填" /></label><div className="button-row"><button className="button secondary" disabled={busy} onClick={() => void reviewAnnotation(false)}>退回标注</button><button className="button primary" disabled={busy} onClick={() => void reviewAnnotation(true)}>通过审核</button></div></>}
-                  </section>
-                  <section className="panel quality-panel"><div className="panel-heading"><div><h2>质检记录</h2><p>问题与检查覆盖来自当前批次运行</p></div><StatusTag value={episode.quality.status} /></div>
-                    <div className="quality-summary"><strong>{episode.quality.issues?.length || 0}</strong><span>关联问题</span><button className="button secondary" disabled={busy} onClick={startQuality}>运行批次质检</button></div>
-                    <IssueList issues={episode.quality.issues || []} />
-                    <div className="camera-evidence">{episode.cameras.map((camera) => <div key={camera.name}><span>{camera.name.split('.').at(-1)}</span><StatusTag value={cameraInfo[camera.name] ? 'passed' : camera.available ? 'running' : 'load_failed'} /><small>{cameraInfo[camera.name] ? `${cameraInfo[camera.name].frame_count.toLocaleString()} 帧 · ${cameraInfo[camera.name].mapping_claim}` : '等待视频检查'}</small></div>)}</div>
-                    <button className="button subtle" disabled={busy || !batch.episodes.length} onClick={() => void confirmCleaning()}>确认当前筛选候选集</button>
-                  </section>
-                </div>
-              </>}
-            </div>
-          </>}
-        </section>}
+        {route === 'episodes' && (
+          <EpisodesView
+            batch={batch} episode={episode} episodeIndex={episodeIndex} cursorFrame={cursorFrame}
+            focusedCamera={focusedCamera} cameraInfo={cameraInfo} videoRefs={videoRefs} busy={busy}
+            disposition={disposition} dispositionReason={dispositionReason} annotationTask={annotationTask}
+            annotationOutcome={annotationOutcome} annotationTags={annotationTags}
+            annotationNotes={annotationNotes} reviewReason={reviewReason}
+            setEpisodeIndex={setEpisodeIndex} setCurrentFrame={setCurrentFrame} setPlaying={setPlaying}
+            setFocusedCamera={setFocusedCamera} setDisposition={setDisposition}
+            setDispositionReason={setDispositionReason} setAnnotationTask={setAnnotationTask}
+            setAnnotationOutcome={setAnnotationOutcome} setAnnotationTags={setAnnotationTags}
+            setAnnotationNotes={setAnnotationNotes} setReviewReason={setReviewReason}
+            saveDisposition={() => void saveDisposition()} saveAnnotation={() => void saveAnnotation()}
+            submitAnnotation={() => void submitAnnotation()} reviewAnnotation={(approve) => void reviewAnnotation(approve)}
+            restoreFromServer={restoreFromServer} startQuality={startQuality} confirmCleaning={() => void confirmCleaning()}
+          />
+        )}
 
-        {route === 'runs' && <>
-          <section className="panel queue-panel">
-            <div className="panel-heading"><div><h2>任务队列</h2><p>单机 SQLite · 默认并发 1 · 用 CLI 提交冻结计划</p></div><span className="count-label">{jobs.length} 个任务</span></div>
-            {jobs.length ? <div className="table-scroll"><table>
-              <thead><tr><th>任务</th><th>状态</th><th>创建时间</th><th>结果 / 错误</th><th>操作</th></tr></thead>
-              <tbody>{jobs.slice(0, 20).map((job) => <tr key={job.id}>
-                <td><code>{job.id.slice(-12)}</code></td>
-                <td><StatusTag value={job.state} />{job.cancel_requested && job.state === 'running' && <small className="queue-note">取消中</small>}</td>
-                <td>{job.created_at.replace('T', ' ').slice(0, 19)}</td>
-                <td className="queue-message">{String(job.result?.message || job.error || (job.exit_code != null ? `退出码 ${job.exit_code}` : '等待 worker'))}</td>
-                <td className="queue-actions">
-                  {['queued', 'running'].includes(job.state) && <button className="button subtle" disabled={busy} onClick={() => void jobAction(job, 'cancel')}>取消</button>}
-                  {['failed', 'canceled'].includes(job.state) && <button className="button secondary" disabled={busy} onClick={() => void jobAction(job, 'retry')}>重试</button>}
-                </td>
-              </tr>)}</tbody>
-            </table></div> : <div className="empty-state"><Activity size={24} /><strong>队列为空</strong><span>用 <code>robodata jobs submit --plan ...</code> 提交任务，worker 会自动领取。</span></div>}
-          </section>
-          <section className="runs-layout">
-          <section className="panel runs-list-panel"><div className="panel-heading"><div><h2>最近运行</h2><p>持久记录的后台操作</p></div><span className="count-label">{runs.length} 条</span></div>
-            {runs.length ? runs.slice(0, 30).map((run) => <button key={run.run_id} className={selectedRun?.run_id === run.run_id ? 'run-row selected' : 'run-row'} onClick={() => { setSelectedRun(run); setRunEvents([]); }}>
-              <span className="run-type">{run.request?.operation || run.kind || '数据处理'}</span><StatusTag value={run.status} /><small>{run.run_id.slice(-12)}</small><span className="run-message">{run.message || '打开查看步骤与日志'}</span>
-            </button>) : <div className="empty-state"><Activity size={24} /><strong>暂无运行记录</strong><span>导入、质检或转换后将在这里保留过程证据。</span></div>}
-          </section>
-          <section className="panel run-detail-panel"><div className="panel-heading"><div><h2>{selectedRun ? '运行步骤' : '选择一条运行'}</h2><p>{selectedRun?.run_id || '查看节点状态、错误诊断和业务登记结果'}</p></div>{selectedRun && <StatusTag value={selectedRun.status} />}</div>
-            {selectedRun ? <><p className="run-status-message">{selectedRun.message || '运行状态持续更新。'}</p>
-              {selectedRun.business_registration && <div className="registration-box"><strong>业务登记</strong><StatusTag value={selectedRun.business_registration.status} /><span>{selectedRun.business_registration.message}</span>
-                {['pending', 'failed'].includes(String(selectedRun.business_registration.status || '')) &&
-                  <button className="button secondary" disabled={busy} onClick={recoverRun}>恢复业务登记</button>}
-              </div>}
-              <div className="run-nodes">{(selectedRun.nodes || []).map((node, index) => <div className="run-node" key={node.node_id}><span className="node-number">{String(index + 1).padStart(2, '0')}</span><div><strong>{node.label}</strong><small>{node.message || '等待执行'}</small></div><StatusTag value={node.status} /></div>)}</div>
-              <div className="event-list"><h3>运行事件</h3>{runEvents.slice(-30).reverse().map((event, index) => <div key={`${String(event.at_utc || '')}-${index}`}><time>{String(event.at_utc || '').replace('T', ' ').slice(0, 19)}</time><span>{String(event.message || event.event || '')}</span></div>)}</div>
-            </> : <div className="empty-state"><Activity size={24} /><strong>运行过程会实时更新</strong><span>运行记录会保留独立节点状态、异常信息和业务登记结果。</span></div>}
-          </section>
-        </section></>}
+        {route === 'runs' && (
+          <RunsView
+            jobs={jobs} runs={runs} selectedRun={selectedRun} runEvents={runEvents} busy={busy}
+            selectRun={(run) => { setSelectedRun(run); setRunEvents([]); }}
+            jobAction={(job, action) => void jobAction(job, action)} recoverRun={recoverRun}
+          />
+        )}
 
-        {route === 'delivery' && <section className="view-stack">
-          {!batch ? <div className="panel empty-state large-empty"><Archive size={28} /><strong>请选择一个批次</strong><span>转换和交付依赖当前批次版本与审核证据。</span></div> : <>
-            <section className="panel delivery-summary"><div className="panel-heading"><div><h2>{batch.label}</h2><p>内容版本 {batch.content_version} · 输入指纹 {String(batch.source.input_fingerprint || '').slice(0, 16)}…</p></div><StatusTag value={batch.cleaning_confirmed ? 'passed' : 'pending'} /></div>
-              <div className="delivery-actions"><button className="button secondary" disabled={busy || !batch.cleaning_confirmed} onClick={() => void start({ operation: 'conversion', batch_id: batch.batch_id, revision: batch.revision })}><RefreshCw size={16} />开始格式转换</button>
-                <button className="button secondary" disabled={busy || !batch.outputs?.some((item) => item.current)} onClick={() => {
-                  const output = batch.outputs?.find((item) => item.current);
-                  if (output) void start({ operation: 'delivery', batch_id: batch.batch_id, revision: batch.revision, output_id: output.output_id });
-                }}><Archive size={16} />打包交付</button>
-                <button className="button secondary" disabled={busy} onClick={startQuality}>运行质检</button>
-              </div>
-            </section>
-            <div className="delivery-grid"><section className="panel"><div className="panel-heading"><div><h2>已验证输出</h2><p>只有当前批次版本可继续交付</p></div><FileCheck2 size={18} /></div>
-                {batch.outputs?.length ? <div className="table-scroll"><table><thead><tr><th>输出编号</th><th>当前版本</th><th>官方加载</th><th>数值一致</th><th>记录数</th></tr></thead><tbody>{batch.outputs.map((output) => <tr key={output.output_id}><td>{output.output_id.slice(-12)}</td><td><StatusTag value={output.current ? 'passed' : 'stale'} /></td><td><StatusTag value={output.official_loader_passed ? 'passed' : 'pending'} /></td><td><StatusTag value={output.numeric_consistency_passed ? 'passed' : 'pending'} /></td><td>{String(output.row_count || '—')}</td></tr>)}</tbody></table></div> : <div className="empty-state compact"><FileCheck2 size={22} /><strong>尚无通过验证的转换产物</strong><span>先完成筛选确认、标注审核和格式转换。</span></div>}
-              </section>
-              <section className="panel"><div className="panel-heading"><div><h2>交付包与独立验包</h2><p>验证文件清单与官方离线加载结果</p></div><Archive size={18} /></div>
-                {batch.deliveries?.length ? <div className="evidence-list">{batch.deliveries.map((item, index) => <div className="evidence-row" key={String(item.delivery_id || index)}><span>{String(item.delivery_id || item.archive_name || `交付包 ${index + 1}`)}</span><StatusTag value={item.status as string} /><small>{String(item.artifact_path || '')}</small></div>)}</div> : <div className="empty-state compact"><Archive size={22} /><strong>还没有交付包</strong><span>从已验证输出创建交付包，再执行独立验包。</span></div>}
-                <label className="verify-input">ZIP 路径<input value={verifyPath} onChange={(event) => setVerifyPath(event.target.value)} placeholder="选择或粘贴交付包路径" /></label>
-                <button className="button secondary" disabled={busy || !verifyPath.trim()} onClick={() => void start({ operation: 'verify_delivery', archive_path: verifyPath })}>独立验包</button>
-              </section></div>
-          </>}
-        </section>}
+        {route === 'delivery' && (
+          <DeliveryView
+            batch={batch} busy={busy} verifyPath={verifyPath} setVerifyPath={setVerifyPath}
+            start={(body, intent) => void start(body, intent)} startQuality={startQuality}
+          />
+        )}
+
         <footer className="page-footer"><span>RoboData Workbench · 本地处理与证据追踪</span><span>原始输入只读 · 失败结果不会登记为可交付</span></footer>
       </main>
 
-      <aside className="inspector">
-        <div className="insp-h"><strong>检视面板</strong><span className="insp-chip">上下文证据</span></div>
-        <div className="insp-body">
-          <div><div className="insp-t">当前帧</div>
-            <dl className="insp-kv">
-              <dt>Episode</dt><dd>{episode ? `${episodeIndex} / ${episode.row_count.toLocaleString()} 帧` : '未加载'}</dd>
-              <dt>帧号</dt><dd>{episode ? currentFrame : '—'}</dd>
-              <dt>时间码</dt><dd>{episode ? `t = ${(currentFrame / (episode.fps || 1)).toFixed(2)} s` : '—'}</dd>
-              <dt>FPS</dt><dd>{episode?.fps ?? '—'}</dd>
-              <dt>回放</dt><dd>{playing ? '四路同步播放中' : '逐帧核对'}</dd>
-            </dl>
-          </div>
-          <div><div className="insp-t">任务列表 · {batch?.episodes.length || 0} 条</div>
-            {batch ? batch.episodes.slice(0, 6).map((item) => <div className={`insp-row${episodeIndex === item.episode_index ? ' on' : ''}`} key={item.episode_index}>
-              <span>Episode {item.episode_index}</span><span className="spacer" /><StatusTag value={item.quality.status} />
-            </div>) : <p className="insp-note">尚未选择批次。</p>}
-          </div>
-          <div><div className="insp-t">逐路检查 · {episode?.cameras.length || 0} 路</div>
-            {episode ? episode.cameras.map((camera) => {
-              const info = cameraInfo[camera.name];
-              return <div className="insp-row" key={camera.name}><span>{camera.name.split('.').at(-1)}</span><span className="spacer" /><span className="insp-v">{info ? `${Number(info.frame_count || 0).toLocaleString()} 帧` : camera.available ? '检查中' : '文件缺失'}</span></div>;
-            }) : <p className="insp-note">打开数据浏览并选择一个批次后显示逐路证据。</p>}
-          </div>
-          <div><div className="insp-t">质检与候选</div>
-            <div className="insp-row"><span>关联问题</span><span className="spacer" /><span className="insp-v">{issueCount}</span></div>
-            <div className="insp-row"><span>保留任务</span><span className="spacer" /><span className="insp-v">{keptCount} / {batch?.episodes.length || 0}</span></div>
-            <div className="insp-row"><span>当前输出</span><span className="spacer" /><span className="insp-v">{batch?.outputs?.length || 0} 项</span></div>
-            <div className="insp-bar"><i style={{ width: batch?.episodes.length ? `${Math.round(keptCount / batch.episodes.length * 100)}%` : '0%' }} /></div>
-          </div>
-          <div><div className="insp-t">来源锁定</div>
-            <dl className="insp-kv">
-              <dt>数据集</dt><dd>{batch?.source?.repo_id || batch?.source?.kind || '—'}</dd>
-              <dt>批次版本</dt><dd>{batch?.content_version ?? '—'}</dd>
-              <dt>revision</dt><dd>{batch?.revision ?? '—'}</dd>
-              <dt>输入指纹</dt><dd>{String(batch?.source?.input_fingerprint || '—').slice(0, 16)}</dd>
-              {batch?.source?.kind === 'matching_cable' && <>
-                <dt>已写入相机</dt><dd>{((batch?.source?.cameras as string[] | undefined)?.join('、')) || '—'}</dd>
-                <dt>缺失相机</dt><dd>{((batch?.source?.missing_cameras as string[] | undefined)?.join('、')) || '无'}</dd>
-                <dt>缺失深度</dt><dd>{((batch?.source?.missing_depth_source_cameras as string[] | undefined)?.join('、')) || '无'}</dd>
-                <dt>触觉</dt><dd>{String((batch?.source?.tactile as { status?: string } | undefined)?.status || '未提供')}</dd>
-              </>}
-            </dl>
-          </div>
-          <p className="insp-note">边界：审核门禁由脚本模拟，不代表人工审核或机器人执行结果；逐路文件时间映射检查不代表相机硬件同步。曲线与相机共用同一游标，不推断控制含义。页面仅监听 127.0.0.1。</p>
-        </div>
-      </aside>
+      <InspectorPanel
+        batch={batch} episode={episode} episodeIndex={episodeIndex} currentFrame={currentFrame}
+        playing={playing} cameraInfo={cameraInfo} issueCount={issueCount} keptCount={keptCount}
+      />
 
       <footer className="timeline">
         <button className="tl-btn primary" disabled={!timelineReady} onClick={() => setPlaying(!playing)}>{playing ? '❚❚ 暂停' : '▶ 播放'}</button>
@@ -911,11 +693,6 @@ function App() {
       </footer>
     </div>
   );
-}
-
-function IssueList({ issues }: { issues: Issue[] }) {
-  if (!issues.length) return <div className="no-issues"><Check size={16} /><span>当前没有关联问题记录</span></div>;
-  return <div className="issue-list">{issues.slice(0, 6).map((issue, index) => <div key={`${issue.rule}-${issue.frame_index}-${index}`}><span className="issue-location">{issue.frame_index == null ? '—' : `帧 ${issue.frame_index}`}</span><strong>{issue.message || issue.rule || '数据问题'}</strong><small>{issue.rule || 'quality'} · {issue.severity || 'info'}</small></div>)}</div>;
 }
 
 export default App;

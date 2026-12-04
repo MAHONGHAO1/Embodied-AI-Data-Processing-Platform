@@ -2,7 +2,22 @@
 name = "robodata-workbench"
 version = "0.17.0"
 description = "Pre-delivery quality gate, LeRobot converter, and local workbench for embodied AI robotics datasets"
+readme = "README.md"
+license = "MIT"
+authors = [{ name = "MaHongHao", email = "Mahonghao11@outlook.com" }]
 requires-python = ">=3.10,<3.13"
+keywords = ["robotics", "embodied-ai", "lerobot", "data-quality", "dataset", "validation"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "Intended Audience :: Science/Research",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+  "Topic :: Software Development :: Quality Assurance",
+]
 dependencies = [
   "numpy>=2,<3",
   "pandas>=2.2,<4",
@@ -11,6 +26,12 @@ dependencies = [
   "requests>=2.32,<3",
   "pillow>=11,<13",
 ]
+
+[project.urls]
+Homepage = "https://mahonghao1.github.io/robodata/"
+Repository = "https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform"
+Issues = "https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/issues"
+Changelog = "https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 web = [
