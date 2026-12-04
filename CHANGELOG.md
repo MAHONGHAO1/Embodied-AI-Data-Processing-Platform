@@ -1,5 +1,12 @@
 # 变更记录
 
+## v0.18.0（2026-12-04）· 轻量 CLI 内核、模块化重构与公开数据集实测
+
+- **依赖与架构解耦**：彻底移除旧版 Streamlit 入口（`app.py` / `robodata/ui_*`）与 `plotly`，将 `fastapi`/`uvicorn`/`python-multipart` 迁入 `[project.optional-dependencies].web`，CLI 核心仅保留 6 个数据与音视频基础依赖；`requires-python` 放宽至 `>=3.10,<3.13`。
+- **源码模块化**：将 `robodata/business.py` 拆分为 `robodata/business/` 包（`constants` / `requests` / `validation` / `coordinator` / `__main__`），将 `frontend/src/App.tsx` 拆分为 `utils/`、`components/` 与 4 个按路由划分的 `views/`。
+- **公开 LeRobot v3.0 实测**：新增 `scripts/audit_public_lerobot.py` 与 [docs/CASE_STUDY.md](docs/CASE_STUDY.md)，实测 HuggingFace `lerobot/pusht`、`lerobot/svla_so101_pickplace` 与 `lerobot/aloha_sim_transfer_cube_human`（共 306 条 episode / 57,589 帧，纯表检查 11.48 s、含全量视频解码 36.72 s，306/306 通过）。
+- **文档与仓库瘦身**：清理跨仓库残留素材与 30 余份历史审计/阶段文档，改为英文优先 `README.md` + `README.zh-CN.md`。
+
 ## v0.17.0（2026-11-22 发布）· 交付门禁与可安装性
 
 **让「别人也能用」：一行 Action 接进别人的仓库，一条命令装成 CLI。**

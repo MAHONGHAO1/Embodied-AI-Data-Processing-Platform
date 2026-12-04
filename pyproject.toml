@@ -1,6 +1,6 @@
 [project]
 name = "robodata-workbench"
-version = "0.17.0"
+version = "0.18.0"
 description = "Pre-delivery quality gate, LeRobot converter, and local workbench for embodied AI robotics datasets"
 readme = "README.md"
 license = "MIT"
