@@ -54,9 +54,8 @@ def available_runs() -> list[dict]:
 def load_run(run_id: str, *, mark_interrupted: bool = False) -> dict:
     """UI 读取默认纯只读。
 
-    Streamlit 每次 rerun（含 1s 轮询片段）都会调用本函数；默认若携带
-    mark_interrupted=True，读操作就会写 state.json 甚至终止进程，是「页面
-    放着不动却把审核打回导入阶段」这一类问题的同类隐患。需要持久标记中断
+    SSE 与轮询接口会高频调用本函数；默认若携带 mark_interrupted=True，
+    读操作就会改写 state.json 甚至误中断仍在运行的进程。需要持久标记中断
     的协调器路径请显式传 mark_interrupted=True。
     """
     from .runtime import get_run

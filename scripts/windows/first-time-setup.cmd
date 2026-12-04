@@ -5,5 +5,5 @@ echo.
 echo   RoboData Workbench  -  First time setup
 echo   Starting setup wizard...
 echo.
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\setup.ps1"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\setup.ps1"
 if errorlevel 1 pause

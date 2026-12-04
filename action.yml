@@ -64,6 +64,6 @@ runs:
         args=(check --data-root "$data_root" --source "$ROBODATA_SOURCE" --output "$report_dir" --format "$ROBODATA_FORMAT")
         if [[ "$ROBODATA_SKIP_VIDEO" == "true" ]]; then args+=(--skip-video); fi
         if [[ "$ROBODATA_FAIL_ON_INCOMPLETE" == "true" ]]; then args+=(--fail-on-incomplete); fi
-        uv sync --locked
-        uv run --locked robodata "${args[@]}"
+        uv sync --locked --no-dev
+        uv run --locked --no-dev robodata "${args[@]}"
         echo "report-dir=$report_dir" >> "$GITHUB_OUTPUT"

@@ -12,12 +12,18 @@ import time
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
-from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
-from starlette.middleware.trustedhost import TrustedHostMiddleware
+try:
+    from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+    from fastapi.middleware.cors import CORSMiddleware
+    from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+    from fastapi.staticfiles import StaticFiles
+    from pydantic import BaseModel, Field
+    from starlette.middleware.trustedhost import TrustedHostMiddleware
+except ImportError as exc:
+    raise ImportError(
+        "The local web workbench requires optional web dependencies. "
+        "Install with: pip install 'robodata-workbench[web]' (or uv sync --extra web)"
+    ) from exc
 
 from robodata_business import ConflictError
 

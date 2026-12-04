@@ -11,12 +11,12 @@ echo.
 echo   Files already present are reused, so re-running is cheap.
 echo   ============================================================
 echo.
-if not exist "%~dp0.venv\Scripts\python.exe" (
+if not exist "%~dp0..\..\.venv\Scripts\python.exe" (
   echo   [ERROR] Environment not found. Run the setup script first.
   pause
   exit /b 1
 )
-"%~dp0.venv\Scripts\python.exe" -m robodata fetch-sample
+"%~dp0..\..\.venv\Scripts\python.exe" -m robodata fetch-sample
 if errorlevel 1 (
   echo.
   echo   [ERROR] Download failed.

@@ -6,12 +6,12 @@ body:
   - type: markdown
     attributes:
       value: |
-        提交前请确认：本项目仅在本机 `127.0.0.1` 运行，不提供公网服务；基金项目的持仓为虚构合成样例，不连接真实账户。
+        提交前请确认：本项目仅在本机 `127.0.0.1` 运行，不提供公网交互服务。
   - type: input
     id: version
     attributes:
       label: 版本与入口
-      description: 例如 v0.8.0 / React 工作台，或旧版 Streamlit 入口
+      description: 例如 v0.17.0 / React 工作台，或 CLI 命令
     validations:
       required: true
   - type: textarea
@@ -39,5 +39,5 @@ body:
     attributes:
       label: 边界确认
       options:
-        - label: 我理解本项目不提供公网交互实例，也不宣称相机硬件同步或提供投资建议
+        - label: 我理解本项目不提供公网交互实例，也不宣称相机硬件同步
           required: true

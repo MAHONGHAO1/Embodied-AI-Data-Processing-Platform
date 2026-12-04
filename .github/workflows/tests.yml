@@ -17,9 +17,9 @@ jobs:
       - name: Set up Python 3.12
         run: uv python install 3.12
       - name: Install locked dependencies
-        run: uv sync --locked
+        run: uv sync --locked --extra web
       - name: Ruff
-        run: uv run --locked ruff check .
+        run: uv run --locked --extra web ruff check .
 
   frontend-tests:
     runs-on: ubuntu-latest
@@ -60,9 +60,32 @@ jobs:
       - name: Set up Python 3.12
         run: uv python install 3.12
       - name: Install locked dependencies
-        run: uv sync --locked
+        run: uv sync --locked --extra web
       - name: Run tests
-        run: uv run --locked python -m pytest -q
+        run: uv run --locked --extra web python -m pytest -q
       - name: Verify the known-bad fixtures
         # 判据引擎改坏了，pytest 未必看得出来；这一步直接验六个反例是否仍被拦下。
-        run: uv run --locked robodata verify-fixtures
+        run: uv run --locked --extra web robodata verify-fixtures
+
+  cli-only-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+      - name: Install CLI-only locked dependencies (no [web])
+        run: uv sync --locked --no-dev
+      - name: Verify CLI runs without web or legacy dependencies
+        run: |
+          uv run --locked --no-dev --no-sync python -c "
+          import importlib.util
+          assert importlib.util.find_spec('streamlit') is None, 'streamlit must not be installed'
+          assert importlib.util.find_spec('plotly') is None, 'plotly must not be installed'
+          assert importlib.util.find_spec('fastapi') is None, 'fastapi must not be installed'
+          "
+          uv run --locked --no-dev --no-sync robodata --help
+          uv run --locked --no-dev --no-sync robodata verify-fixtures

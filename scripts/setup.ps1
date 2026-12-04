@@ -75,7 +75,7 @@ try {
 # ---------- 3) 主环境依赖 ----------
 Write-Step 3 $total '安装主环境依赖（页面、质检、报表，约 400 MB）'
 try {
-    & uv sync --frozen
+    & uv sync --frozen --extra web
     Write-Ok '主环境依赖安装完成'
 } catch {
     Write-Bad "依赖安装失败：$($_.Exception.Message)"
@@ -104,7 +104,7 @@ if (Test-Path -LiteralPath $hdf5) {
 Write-Step 5 $total '在桌面创建启动快捷方式'
 try {
     $desktop = [Environment]::GetFolderPath('Desktop')
-    $launcher = Join-Path $root '启动工作台.cmd'
+    $launcher = Join-Path $root 'scripts\windows\start-web.cmd'
     if (-not (Test-Path -LiteralPath $launcher)) { throw "未找到启动脚本：$launcher" }
     $link = Join-Path $desktop 'RoboData 工作台.lnk'
     $shell = New-Object -ComObject WScript.Shell
@@ -116,7 +116,7 @@ try {
     Write-Ok '已创建桌面快捷方式：RoboData 工作台'
 } catch {
     Write-Warn2 "快捷方式创建失败：$($_.Exception.Message)"
-    Write-Note '可直接双击项目目录下的「启动工作台.cmd」'
+    Write-Note '可直接双击项目目录下的「scripts\windows\start-web.cmd」'
 }
 
 Write-Host ''

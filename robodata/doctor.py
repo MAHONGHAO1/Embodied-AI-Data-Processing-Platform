@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import sys
 import tempfile
@@ -36,9 +37,13 @@ def _project_version() -> str | None:
     path = PROJECT_ROOT / "pyproject.toml"
     if not path.is_file():
         return None
+    text = path.read_text(encoding="utf-8")
     try:
         import tomllib
-        return tomllib.loads(path.read_text(encoding="utf-8")).get("project", {}).get("version")
+        return tomllib.loads(text).get("project", {}).get("version")
+    except ModuleNotFoundError:
+        match = re.search(r'^version\s*=\s*"([^"]+)"', text, re.MULTILINE)
+        return match.group(1) if match else None
     except Exception:
         return None
 
@@ -46,10 +51,10 @@ def _project_version() -> str | None:
 def run_doctor() -> dict:
     checks: list[dict] = []
 
-    python_ok = sys.version_info[:2] == (3, 12)
+    python_ok = (3, 10) <= sys.version_info[:2] < (3, 13)
     checks.append(_check("python", "pass" if python_ok else "fail",
                          f"{sys.version.split()[0]}",
-                         None if python_ok else "项目要求 Python 3.12.x"))
+                         None if python_ok else "项目要求 Python 3.10–3.12"))
 
     try:
         adapters = descriptors()

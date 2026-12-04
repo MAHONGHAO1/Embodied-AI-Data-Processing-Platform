@@ -553,15 +553,12 @@ def test_disposition_change_requires_explicit_acknowledgement(isolated):
     assert changed["cleaning_confirmed"] is False
 
 
-def test_legacy_streamlit_read_paths_are_purely_read_only(isolated):
-    """旧 Streamlit 入口每次 rerun（含 1s 轮询片段）都不得自动回写业务登记。"""
+def test_ui_runs_load_run_is_read_only_by_default(isolated):
+    """轮询与 SSE 读路径默认不得自动回写业务登记或修改状态文件。"""
     import inspect
-    from robodata import ui_business, ui_runs
+    from robodata import ui_runs
 
-    # Streamlit 的 st.session_state 需 AppTest 上下文，这里用源码护栏防止
-    # 有人在 sync_last_run 里重新引入自动 reconcile（与 SSE 无限重连同源）。
     assert inspect.signature(ui_runs.load_run).parameters["mark_interrupted"].default is False
-    assert "service().reconcile_run(" not in inspect.getsource(ui_business.sync_last_run)
 
 
 def test_ui_load_run_default_does_not_persist_interrupted_view(isolated):
