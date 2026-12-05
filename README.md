@@ -5,6 +5,7 @@
 **English** | [中文](README.zh-CN.md)
 
 [![CI](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/actions/workflows/tests.yml/badge.svg)](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/actions/workflows/tests.yml)
+[![PyPI](https://img.shields.io/pypi/v/robodata-workbench.svg)](https://pypi.org/project/robodata-workbench/)
 [![Python 3.10–3.12](https://img.shields.io/badge/python-3.10--3.12-blue.svg)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Interactive Demo](https://img.shields.io/badge/demo-mahonghao1.github.io%2Frobodata-1677ff.svg)](https://mahonghao1.github.io/robodata/)
@@ -22,13 +23,13 @@
 The CLI core has zero web framework dependencies (`numpy`, `pandas`, `pyarrow`, `av`, `requests`, `pillow` only; Python 3.10–3.12).
 
 ```bash
-# Run from source with uv
+# Install from PyPI
+pip install robodata-workbench
+
+# Or run from source with uv (includes known-bad regression fixtures)
 git clone https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform.git
 cd Embodied-AI-Data-Processing-Platform
 uv sync --locked
-
-# Or install the CLI directly
-pip install git+https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform.git
 ```
 
 Verify in 30 seconds:
@@ -81,7 +82,7 @@ Measured end-to-end against three pinned full-scale public datasets (**306 episo
 | `lerobot/svla_so101_pickplace` (`f641879e`) | 50 / 11,939 | 2 cams / 30 FPS | 1.64 s (7,289 fps) | 12.89 s (926 fps) | **50/50 passed** |
 | `lerobot/aloha_sim_transfer_cube_human` (`6a43d500`) | 50 / 20,000 | 1 cam / 50 FPS | 1.85 s (10,806 fps) | 12.55 s (1,594 fps) | **50/50 passed** |
 
-In `--skip-video` mode, all 306 episodes are explicitly marked `incomplete` rather than falsely passed.
+In `--skip-video` mode, all 306 episodes are explicitly marked `incomplete` rather than falsely passed. An additional 6 community-uploaded LeRobot v3.0 datasets across 4 robot embodiments (**83 episodes / 26,977 frames**, bringing the combined audit to **9 datasets / 389 episodes / 84,566 frames**) are documented in [docs/CASE_STUDY.md](docs/CASE_STUDY.md).
 
 ---
 

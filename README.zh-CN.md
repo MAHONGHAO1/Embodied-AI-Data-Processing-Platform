@@ -5,6 +5,7 @@
 [English](README.md) | **中文**
 
 [![CI](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/actions/workflows/tests.yml/badge.svg)](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/actions/workflows/tests.yml)
+[![PyPI](https://img.shields.io/pypi/v/robodata-workbench.svg)](https://pypi.org/project/robodata-workbench/)
 [![Python 3.10–3.12](https://img.shields.io/badge/python-3.10--3.12-blue.svg)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![在线演示](https://img.shields.io/badge/demo-mahonghao1.github.io%2Frobodata-1677ff.svg)](https://mahonghao1.github.io/robodata/)
@@ -22,13 +23,13 @@
 CLI 核心无任何 Web 框架依赖（仅依赖 `numpy`、`pandas`、`pyarrow`、`av`、`requests`、`pillow`；支持 Python 3.10–3.12）。
 
 ```bash
-# 从源码使用 uv 运行
+# 直接从 PyPI 安装
+pip install robodata-workbench
+
+# 或从源码使用 uv 运行（含已知坏样本回归反例集）
 git clone https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform.git
 cd Embodied-AI-Data-Processing-Platform
 uv sync --locked
-
-# 或直接安装 CLI
-pip install git+https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform.git
 ```
 
 30 秒验证：
@@ -81,7 +82,7 @@ CI 退出码：`0` 通过 · `2` 加载失败 · `3` 数据异常 · `1` 运行�
 | `lerobot/svla_so101_pickplace` (`f641879e`) | 50 / 11,939 | 2 路 / 30 FPS | 1.64 s (7,289 fps) | 12.89 s (926 fps) | **50/50 通过** |
 | `lerobot/aloha_sim_transfer_cube_human` (`6a43d500`) | 50 / 20,000 | 1 路 / 50 FPS | 1.85 s (10,806 fps) | 12.55 s (1,594 fps) | **50/50 通过** |
 
-在 `--skip-video` 模式下，306 条 Episode 全部被严格标记为 `incomplete`，不会静默放行。
+在 `--skip-video` 模式下，306 条 Episode 全部被严格标记为 `incomplete`，不会静默放行。另有 6 个社区真实上传的 LeRobot v3.0 数据集（覆盖 4 种构型、**83 条 Episode / 26,977 帧**，合计 **9 个公开数据集 / 389 条 Episode / 84,566 帧**）实测记录见 [docs/CASE_STUDY.md](docs/CASE_STUDY.md)。
 
 ---
 
