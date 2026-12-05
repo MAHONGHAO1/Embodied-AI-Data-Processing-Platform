@@ -60,7 +60,7 @@ def test_shared_video_segments_and_separate_dimensions(tmp_path):
     v3_fixture(tmp_path)
     report = run_batch(tmp_path)
     assert report['summary']['episode_count'] == 3
-    assert report['summary']['coverage_performed'] == 33
+    assert report['summary']['coverage_performed'] == 39
     assert report['summary']['issue_count'] == 0
     for ep in range(3):
         episode = load_episode(tmp_path, ep)
@@ -81,7 +81,7 @@ def test_shared_video_missing_keeps_all_tables(tmp_path):
     result = run_batch(tmp_path)
     assert result['summary']['row_count'] == 6
     assert result['summary']['load_failure_count'] == 3
-    assert result['summary']['coverage_performed'] == 24
+    assert result['summary']['coverage_performed'] == 30
 
 
 def test_unsupported_format_and_path_escape_rejected(tmp_path):

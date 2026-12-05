@@ -32,17 +32,20 @@ cd Embodied-AI-Data-Processing-Platform
 uv sync --locked
 ```
 
-Verify in 30 seconds:
+Verify in 30 seconds — including direct one-command audits against public HuggingFace datasets:
 
 ```bash
-# 1. Inspect your environment and built-in adapters (aloha, so100, lerobot_v21, hdf5, matching_cable, mcap)
+# 1. Inspect version, environment, and built-in adapters
+robodata --version
 robodata doctor
-robodata adapters detect --input <path-to-dataset>
 
-# 2. Gate a LeRobot v2.0 / v3.0 dataset and emit a delivery contract
+# 2. Gate any HuggingFace LeRobot v2.0 / v3.0 dataset directly (no manual download script)
+robodata check --hf-repo lerobot/svla_so101_pickplace --max-episodes 5
+
+# 3. Gate a local dataset and emit a delivery contract
 robodata check --data-root <path-to-dataset> --emit-contract ./delivery
 
-# 3. Run all 6 known-bad regression fixtures (6/6 must fail on their expected rules)
+# 4. Run all 8 known-bad regression fixtures from a source checkout (8/8 must hit expected rules)
 robodata verify-fixtures
 ```
 
@@ -52,11 +55,12 @@ CI exit codes: `0` pass · `2` load failure · `3` data anomaly · `1` runner er
 
 ## Quality Rules & GitHub Action
 
-Every episode is evaluated against **11 deterministic rules** (`RULE_VERSION = 0.3.0`; full thresholds in [docs/RULES.md](docs/RULES.md)):
+Every episode is evaluated against **13 deterministic rules** (`RULE_VERSION = 0.4.0`; full thresholds in [docs/RULES.md](docs/RULES.md)):
 
 | Category | Rules | What It Catches |
 | --- | --- | --- |
-| **Tabular (8)** | `required_fields`, `row_count`, `episode_identity`, `vector_shape`, `numeric_finite`, `frame_index`, `timestamp_monotonic`, `timestamp_interval` | Missing columns, length mismatch vs `meta/`, wrong dimensions, `NaN`/`Inf`, index gaps, duplicate/backward timestamps, `1/fps` interval drift |
+| **Tabular & Timing (8)** | `required_fields`, `row_count`, `episode_identity`, `vector_shape`, `numeric_finite`, `frame_index`, `timestamp_monotonic`, `timestamp_interval` | Missing columns, length mismatch vs `meta/`, wrong dimensions, `NaN`/`Inf`, index gaps, duplicate/backward timestamps, `1/fps` interval drift |
+| **Physical Signals (2)** | `signal_non_static`, `signal_step_spike` | Frozen encoder / dead-teleop empty recordings, single-frame bus/sensor glitch impulses (`--max-step-delta` for explicit step caps) |
 | **Video (3 / camera)** | `video_decode`, `video_frame_count`, `video_timestamp_mapping` | Corrupt/missing MP4s, frame-count mismatch vs parquet rows, PTS-to-timestamp drift beyond `max(1e-5, 0.5 / fps)` s |
 
 Drop the composite Action directly into any repository ([docs/CI_INTEGRATION.md](docs/CI_INTEGRATION.md)):
@@ -82,7 +86,7 @@ Measured end-to-end against three pinned full-scale public datasets (**306 episo
 | `lerobot/svla_so101_pickplace` (`f641879e`) | 50 / 11,939 | 2 cams / 30 FPS | 1.64 s (7,289 fps) | 12.89 s (926 fps) | **50/50 passed** |
 | `lerobot/aloha_sim_transfer_cube_human` (`6a43d500`) | 50 / 20,000 | 1 cam / 50 FPS | 1.85 s (10,806 fps) | 12.55 s (1,594 fps) | **50/50 passed** |
 
-In `--skip-video` mode, all 306 episodes are explicitly marked `incomplete` rather than falsely passed. An additional 6 community-uploaded LeRobot v3.0 datasets across 4 robot embodiments (**83 episodes / 26,977 frames**, bringing the combined audit to **9 datasets / 389 episodes / 84,566 frames**) are documented in [docs/CASE_STUDY.md](docs/CASE_STUDY.md).
+In `--skip-video` mode, all 306 episodes are explicitly marked `incomplete` rather than falsely passed. Across 6 additional community-uploaded LeRobot v3.0 datasets spanning 4 robot embodiments (**83 episodes / 26,977 frames**; **9 datasets / 389 episodes / 84,566 frames** combined), `signal_step_spike` caught **3 genuine single-frame hardware tactile sensor glitches** (`0 → -15 → 0`) while maintaining zero false positives on all 329 arm episodes — details in [docs/CASE_STUDY.md](docs/CASE_STUDY.md).
 
 ---
 

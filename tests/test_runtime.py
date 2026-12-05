@@ -58,7 +58,7 @@ def test_real_processes_preserve_digest_and_history(tiny_dataset, tmp_path):
     assert first["run_id"] != second["run_id"]
     assert first["result_digest"] == second["result_digest"]
     assert first["status"] == "completed"
-    assert first["summary"]["coverage_performed"] == 22
+    assert first["summary"]["coverage_performed"] == 26
     assert all(n["status"] == "completed" for n in first["nodes"])
     assert len(runtime.list_runs(runs)) == 2
     events = runtime.read_events(first["run_id"], runs, episode_index=1, node_id="table_read")
@@ -75,7 +75,7 @@ def test_video_timeout_is_reaped_keeps_table_and_continues(tiny_dataset, tmp_pat
     timed_out = next(n for n in state["nodes"] if n["status"] == "timed_out")
     assert timed_out["node_id"] == "video_decode" and timed_out["episode_index"] == 0
     assert timed_out["worker_terminated"] and not runtime._alive(timed_out["worker_pid"])
-    assert state["summary"]["coverage_performed"] == 19
+    assert state["summary"]["coverage_performed"] == 23
     assert state["summary"]["load_failure_count"] == 1
     assert state["summary"]["not_checked_count"] == 2
     assert state["summary"]["passed_episode_count"] == 1

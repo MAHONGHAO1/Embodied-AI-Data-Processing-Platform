@@ -12,8 +12,8 @@ FIXTURES = Path(__file__).resolve().parent.parent / "fixtures" / "known-bad"
 
 def test_real_suite_passes_completely():
     result = run_suite()
-    assert result["count"] == 6
-    assert result["passed"] == 6
+    assert result["count"] == 8
+    assert result["passed"] == 8
     assert result["ok"] is True
     assert all(row["declared"] for row in result["rows"])
 
@@ -47,7 +47,7 @@ def test_wrong_declaration_is_detected(tmp_path):
 
 def test_cli_returns_zero_on_good_suite(capsys):
     assert main(["verify-fixtures"]) == 0
-    assert "6/6 通过" in capsys.readouterr().out
+    assert "8/8 通过" in capsys.readouterr().out
 
 
 def test_cli_returns_one_on_empty_root(tmp_path, capsys):
@@ -59,8 +59,8 @@ def test_cli_returns_one_on_empty_root(tmp_path, capsys):
 def test_cli_json_output_is_machine_readable(capsys):
     assert main(["verify-fixtures", "--json"]) == 0
     payload = json.loads(capsys.readouterr().out)
-    assert payload["ok"] is True and payload["count"] == 6
-    assert len(payload["rows"]) == 6
+    assert payload["ok"] is True and payload["count"] == 8
+    assert len(payload["rows"]) == 8
 
 
 def test_run_suite_falls_back_to_cwd_when_default_root_is_absent(tmp_path, monkeypatch):

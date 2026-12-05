@@ -1,5 +1,11 @@
 # 变更记录
 
+## v0.19.0（2026-12-06）· HuggingFace 直连抽检与真机物理信号判据
+
+- **HuggingFace Hub 一键直检**：`robodata check --hf-repo <owner/dataset>`（支持 `--hf-revision`、`--episodes`、`--max-episodes`、`--skip-video`、`--endpoint`）自动解析固定 commit SHA 并按需拉取分片缓存至 `~/.cache/robodata/hf`；根命令新增 `-V / --version`。
+- **真机物理信号层判据（`RULE_VERSION = 0.4.0`，共 13 条）**：新增 `signal_non_static`（拦截整段状态或动作死锁/空录）与 `signal_step_spike`（五点局部窗口抓单帧孤立毛刺回跳，并支持 `--max-step-delta` 绝对步长上限）；`fixtures/known-bad` 扩充至 **8/8** 反例集（新增 `frozen-joint`、`joint-step-spike`）。
+- **社区真实数据集毛刺捕获**：在 9 个公开 HuggingFace LeRobot v3.0 数据集（389 条 Episode / 84,566 帧）回归中，官方集与四类机械臂集 0 误报，并在 2 个灵巧手触觉社区数据集中精准抓出 3 条单帧传感器毛刺（`0 -> -15 -> 0` / `-1 -> -25 -> -1`）。
+
 ## v0.18.0（2026-12-04）· 轻量 CLI 内核、模块化重构与公开数据集实测
 
 - **依赖与架构解耦**：彻底移除旧版 Streamlit 入口（`app.py` / `robodata/ui_*`）与 `plotly`，将 `fastapi`/`uvicorn`/`python-multipart` 迁入 `[project.optional-dependencies].web`，CLI 核心仅保留 6 个数据与音视频基础依赖；`requires-python` 放宽至 `>=3.10,<3.13`。

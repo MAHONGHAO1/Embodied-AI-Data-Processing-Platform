@@ -15,11 +15,19 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 REPO_ID = "jmrog/so100_sweet_pick"
 REVISION = "54141acb0bd6bcb868e34b4eb328f26481d333b2"
 CAMERA = "observation.images.laptop"
-APP_VERSION = "0.18.0"
-RULE_VERSION = "0.3.0"
+APP_VERSION = "0.19.0"
+RULE_VERSION = "0.4.0"
 DEFAULT_DATA_ROOT = PROJECT_ROOT / "data" / "so100_sweet_pick"
 DEFAULT_REPORT_ROOT = PROJECT_ROOT / "reports"
-DEFAULT_RULE_PARAMS = {"interval_relative_tolerance": 0.10, "timestamp_absolute_tolerance": 0.00001}
+DEFAULT_RULE_PARAMS = {
+    "interval_relative_tolerance": 0.10,
+    "timestamp_absolute_tolerance": 0.00001,
+    "static_min_frames": 8.0,
+    "static_epsilon": 1e-6,
+    "spike_min_abs": 2.5,
+    "spike_ratio": 15.0,
+    "max_step_delta": 0.0,
+}
 FIELD_NAMES = ["main_shoulder_pan", "main_shoulder_lift", "main_elbow_flex", "main_wrist_flex", "main_wrist_roll", "main_gripper"]
 
 

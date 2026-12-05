@@ -17,6 +17,8 @@ EXPECTED = {
     "length-mismatch": {"row_count"},
     "timestamp-jump": {"timestamp_interval", "video_timestamp_mapping"},
     "video-length": {"video_frame_count"},
+    "frozen-joint": {"signal_non_static"},
+    "joint-step-spike": {"signal_step_spike"},
 }
 
 

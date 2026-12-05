@@ -7,8 +7,17 @@ branding:
 
 inputs:
   data-root:
-    description: 数据集目录（相对仓库根或绝对路径）
-    required: true
+    description: 数据集目录（相对仓库根或绝对路径；与 hf-repo 二选一）
+    required: false
+    default: ""
+  hf-repo:
+    description: 可选 HuggingFace 数据集 ID（如 lerobot/pusht）
+    required: false
+    default: ""
+  max-episodes:
+    description: 可选抽检前 N 条 Episode
+    required: false
+    default: ""
   source:
     description: 数据源类型，so100 或 converted
     default: so100
@@ -49,6 +58,8 @@ runs:
       working-directory: ${{ github.workspace }}/.robodata-src
       env:
         ROBODATA_DATA_ROOT: ${{ inputs.data-root }}
+        ROBODATA_HF_REPO: ${{ inputs.hf-repo }}
+        ROBODATA_MAX_EPISODES: ${{ inputs.max-episodes }}
         ROBODATA_REPORT_DIR: ${{ inputs.report-dir }}
         ROBODATA_SOURCE: ${{ inputs.source }}
         ROBODATA_SKIP_VIDEO: ${{ inputs.skip-video }}
@@ -56,12 +67,21 @@ runs:
         ROBODATA_FORMAT: ${{ inputs.format }}
       run: |
         set -euo pipefail
-        data_root="$ROBODATA_DATA_ROOT"
-        if [[ "$data_root" != /* ]]; then data_root="${{ github.workspace }}/$data_root"; fi
         report_dir="$ROBODATA_REPORT_DIR"
         if [[ "$report_dir" != /* ]]; then report_dir="${{ github.workspace }}/$report_dir"; fi
         mkdir -p "$report_dir"
-        args=(check --data-root "$data_root" --source "$ROBODATA_SOURCE" --output "$report_dir" --format "$ROBODATA_FORMAT")
+        args=(check --source "$ROBODATA_SOURCE" --output "$report_dir" --format "$ROBODATA_FORMAT")
+        if [[ -n "$ROBODATA_HF_REPO" ]]; then
+          args+=(--hf-repo "$ROBODATA_HF_REPO")
+        elif [[ -n "$ROBODATA_DATA_ROOT" ]]; then
+          data_root="$ROBODATA_DATA_ROOT"
+          if [[ "$data_root" != /* ]]; then data_root="${{ github.workspace }}/$data_root"; fi
+          args+=(--data-root "$data_root")
+        else
+          echo "::error::Either data-root or hf-repo must be provided"
+          exit 1
+        fi
+        if [[ -n "$ROBODATA_MAX_EPISODES" ]]; then args+=(--max-episodes "$ROBODATA_MAX_EPISODES"); fi
         if [[ "$ROBODATA_SKIP_VIDEO" == "true" ]]; then args+=(--skip-video); fi
         if [[ "$ROBODATA_FAIL_ON_INCOMPLETE" == "true" ]]; then args+=(--fail-on-incomplete); fi
         uv sync --locked --no-dev

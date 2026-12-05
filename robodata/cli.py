@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 import time
 
-from .config import DEFAULT_DATA_ROOT, DEFAULT_REPORT_ROOT, EPISODES, parse_episode_range
+from .config import APP_VERSION, DEFAULT_DATA_ROOT, DEFAULT_REPORT_ROOT, EPISODES, RULE_VERSION, parse_episode_range
 from .sources import DEFAULT_HDF5_ROOT, HDF5_PATH
 
 
@@ -13,7 +13,15 @@ def main(argv=None):
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, 'reconfigure'):
             stream.reconfigure(encoding='utf-8')
-    parser = argparse.ArgumentParser(description="RoboData 具身数据质检工作台")
+    parser = argparse.ArgumentParser(
+        prog="robodata",
+        description="RoboData — Pre-delivery quality gate, LeRobot converter, and local workbench",
+    )
+    parser.add_argument(
+        "-V", "--version",
+        action="version",
+        version=f"robodata {APP_VERSION} (rules {RULE_VERSION})",
+    )
     sub = parser.add_subparsers(dest="command", required=True)
     fetch = sub.add_parser("fetch-sample", help="获取固定版本的公开任务（默认 5 条）")
     fetch.add_argument('--source', choices=('so100', 'robomimic'), default='so100')
@@ -34,10 +42,25 @@ def main(argv=None):
     inspect.add_argument('--source', choices=('so100', 'converted'), default='so100')
     inspect.add_argument("--data-root", type=Path, default=None)
     inspect.add_argument("--episode", type=int, default=0)
-    check = sub.add_parser("check", help="检查全部 5 条任务并输出 HTML/JSON")
+    check = sub.add_parser("check", help="校验本地或 HuggingFace 上的 LeRobot v2/v3 数据集并输出质检报告")
     check.add_argument('--source', choices=('so100', 'converted'), default='so100')
     check.add_argument("--data-root", type=Path, default=None,
-                       help="任意 LeRobot v2.0/v3.0 数据目录；缺省时用内置样本")
+                       help="本地 LeRobot v2.0/v3.0 数据目录；未传 --hf-repo 时缺省用内置样本")
+    check.add_argument("--hf-repo", default=None,
+                       help="直接拉取并校验 HuggingFace 数据集（如 lerobot/pusht）")
+    check.add_argument("--hf-revision", default="main",
+                       help="配合 --hf-repo 指定分支、tag 或固定 commit SHA（默认 main）")
+    check.add_argument("--cache-dir", type=Path, default=None,
+                       help="配合 --hf-repo 指定本地缓存根目录（默认 ~/.cache/robodata/hf）")
+    check.add_argument("--endpoint", default="https://huggingface.co",
+                       help="配合 --hf-repo 指定 HuggingFace 传输端点或镜像")
+    check.add_argument("--proxy", default=None, help="配合 --hf-repo 指定进程级 HTTP(S) 代理")
+    check.add_argument("--episodes", default=None,
+                       help="仅检查指定 Episode 范围（如 0-4 或 0,2,5）")
+    check.add_argument("--max-episodes", type=int, default=None,
+                       help="仅检查前 N 条 Episode（快速抽检大数据集）")
+    check.add_argument("--max-step-delta", type=float, default=None,
+                       help="可选物理单帧跳变绝对上限（默认 0 表示仅启用自适应单帧毛刺检测）")
     check.add_argument("--output", type=Path, default=DEFAULT_REPORT_ROOT)
     check.add_argument("--skip-video", action="store_true", help="跳过视频检查；报告明确标为未检查")
     check.add_argument("--node-timeout", type=float, default=60, help="普通节点超时秒数")
@@ -383,7 +406,9 @@ def main(argv=None):
             else:
                 print(render_table(result))
             return 0 if result["ok"] else 1
-        if args.command in {'inspect', 'check'} and args.data_root is None:
+        if args.command == 'check' and args.hf_repo and args.data_root is not None:
+            raise ValueError("--hf-repo 与 --data-root 不能同时指定")
+        if args.command in {'inspect', 'check'} and args.data_root is None and not getattr(args, 'hf_repo', None):
             if args.source == 'converted':
                 from .conversion import latest_export
                 available = latest_export()
@@ -454,10 +479,45 @@ def main(argv=None):
             print(json.dumps(value, ensure_ascii=False, indent=2, default=str))
         elif args.command == "check":
             from .runtime import get_run, start_run
-            run_id = start_run({"kind": "quality", "data_root": str(args.data_root.resolve()),
-                                "check_video": not args.skip_video, "output_dir": str(args.output.resolve()),
-                                "timeouts": {"default": args.node_timeout, "video_decode": args.video_timeout},
-                                "execution_demo": args.execution_demo}, runs_root=args.runs_root)
+            selected_indices = None
+            hf_meta = None
+            if args.hf_repo:
+                from .hf_hub import fetch_hf_dataset
+                hf_meta = fetch_hf_dataset(
+                    args.hf_repo,
+                    revision=args.hf_revision,
+                    cache_dir=args.cache_dir,
+                    endpoint=args.endpoint,
+                    proxy=args.proxy,
+                    episodes=args.episodes,
+                    max_episodes=args.max_episodes,
+                    skip_video=args.skip_video,
+                    progress=lambda msg: print(msg, flush=True),
+                )
+                args.data_root = Path(hf_meta["data_root"])
+                selected_indices = hf_meta["episode_indices"]
+            elif args.episodes or args.max_episodes is not None:
+                if args.max_episodes is not None and args.max_episodes < 1:
+                    raise ValueError("--max-episodes 必须大于等于 1")
+                from .dataset import load_metadata
+                meta = load_metadata(args.data_root.resolve())
+                all_indices = list(meta["episode_indices"])
+                selected_indices = parse_episode_range(args.episodes, all_indices) if args.episodes else all_indices
+                if args.max_episodes is not None:
+                    selected_indices = selected_indices[:args.max_episodes]
+            run_request = {
+                "kind": "quality",
+                "data_root": str(args.data_root.resolve()),
+                "check_video": not args.skip_video,
+                "output_dir": str(args.output.resolve()),
+                "timeouts": {"default": args.node_timeout, "video_decode": args.video_timeout},
+                "execution_demo": args.execution_demo,
+            }
+            if selected_indices is not None:
+                run_request["episode_indices"] = selected_indices
+            if args.max_step_delta is not None:
+                run_request["params"] = {"max_step_delta": args.max_step_delta}
+            run_id = start_run(run_request, runs_root=args.runs_root)
             print(f"运行编号：{run_id}", flush=True)
             state = get_run(run_id, runs_root=args.runs_root)
             while state["status"] in {"queued", "running"}:

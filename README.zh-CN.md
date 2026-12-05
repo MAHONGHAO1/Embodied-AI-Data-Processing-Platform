@@ -32,17 +32,20 @@ cd Embodied-AI-Data-Processing-Platform
 uv sync --locked
 ```
 
-30 秒验证：
+30 秒验证（支持一条命令直检任意 HuggingFace 公开数据集）：
 
 ```bash
-# 1. 检查本地环境与内置适配器（aloha, so100, lerobot_v21, hdf5, matching_cable, mcap）
+# 1. 查看版本、本地环境与内置适配器
+robodata --version
 robodata doctor
-robodata adapters detect --input <数据目录>
 
-# 2. 校验 LeRobot v2.0 / v3.0 数据集并生成随包交付契约
+# 2. 直接拉取并抽检任意 HuggingFace LeRobot v2.0 / v3.0 数据集（无需手写下载脚本）
+robodata check --hf-repo lerobot/svla_so101_pickplace --max-episodes 5
+
+# 3. 校验本地数据集并生成随包交付契约
 robodata check --data-root <数据目录> --emit-contract ./delivery
 
-# 3. 一键验证 6 个已知坏样本反例集（6/6 必须精确命中预期判据）
+# 4. 在源码目录下验证全部 8 个已知坏样本反例集（8/8 必须精确命中预期判据）
 robodata verify-fixtures
 ```
 
@@ -52,11 +55,12 @@ CI 退出码：`0` 通过 · `2` 加载失败 · `3` 数据异常 · `1` 运行�
 
 ## 质检规则与 GitHub Action
 
-每条 Episode 执行 **11 条确定性判据**（`RULE_VERSION = 0.3.0`，详细公式见 [docs/RULES.md](docs/RULES.md)）：
+每条 Episode 执行 **13 条确定性判据**（`RULE_VERSION = 0.4.0`，详细公式见 [docs/RULES.md](docs/RULES.md)）：
 
 | 类别 | 规则 | 拦截的问题 |
 | --- | --- | --- |
-| **表格检查（8 条）** | `required_fields`, `row_count`, `episode_identity`, `vector_shape`, `numeric_finite`, `frame_index`, `timestamp_monotonic`, `timestamp_interval` | 缺必需列、行数与 `meta/` 不符、维度不匹配、`NaN`/`Inf`、帧号断档、时间重复或倒退、`1/fps` 间隔漂移 |
+| **表格与时钟检查（8 条）** | `required_fields`, `row_count`, `episode_identity`, `vector_shape`, `numeric_finite`, `frame_index`, `timestamp_monotonic`, `timestamp_interval` | 缺必需列、行数与 `meta/` 不符、维度不匹配、`NaN`/`Inf`、帧号断档、时间重复或倒退、`1/fps` 间隔漂移 |
+| **真机物理信号检查（2 条）** | `signal_non_static`, `signal_step_spike` | 从臂掉线/编码器卡死导致的整段静止空录、通信错包或传感器单帧孤立毛刺回跳（支持 `--max-step-delta` 绝对步长上限） |
 | **视频检查（每路相机 3 条）** | `video_decode`, `video_frame_count`, `video_timestamp_mapping` | 视频损坏或缺失、解码帧数与 parquet 行数不符、PTS 与样本时间差超出 `max(1e-5, 0.5 / fps)` 秒 |
 
 在任意仓库一行接入 GitHub Action（[docs/CI_INTEGRATION.md](docs/CI_INTEGRATION.md)）：
@@ -82,7 +86,7 @@ CI 退出码：`0` 通过 · `2` 加载失败 · `3` 数据异常 · `1` 运行�
 | `lerobot/svla_so101_pickplace` (`f641879e`) | 50 / 11,939 | 2 路 / 30 FPS | 1.64 s (7,289 fps) | 12.89 s (926 fps) | **50/50 通过** |
 | `lerobot/aloha_sim_transfer_cube_human` (`6a43d500`) | 50 / 20,000 | 1 路 / 50 FPS | 1.85 s (10,806 fps) | 12.55 s (1,594 fps) | **50/50 通过** |
 
-在 `--skip-video` 模式下，306 条 Episode 全部被严格标记为 `incomplete`，不会静默放行。另有 6 个社区真实上传的 LeRobot v3.0 数据集（覆盖 4 种构型、**83 条 Episode / 26,977 帧**，合计 **9 个公开数据集 / 389 条 Episode / 84,566 帧**）实测记录见 [docs/CASE_STUDY.md](docs/CASE_STUDY.md)。
+在 `--skip-video` 模式下，306 条 Episode 全部被严格标记为 `incomplete`，不会静默放行。在另外 6 个社区真实上传的 LeRobot v3.0 数据集（覆盖 4 种构型、**83 条 Episode / 26,977 帧**，合计 **9 个公开数据集 / 389 条 Episode / 84,566 帧**）上，物理判据在保持全部 329 条机械臂轨迹 0 误报的同时，精准捕获了 **3 条真实单帧触觉传感器跳变毛刺**（`0 → -15 → 0`），详情见 [docs/CASE_STUDY.md](docs/CASE_STUDY.md)。
 
 ---
 

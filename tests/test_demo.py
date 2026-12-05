@@ -31,10 +31,12 @@ def original_sample(tmp_path, monkeypatch):
     (root / "meta/tasks.jsonl").write_text(json.dumps({"task_index": 0, "task": "injected test fixture"}), encoding="utf-8")
     (root / "meta/episodes.jsonl").write_text("\n".join(json.dumps({"episode_index": i, "length": 180}) for i in EPISODES), encoding="utf-8")
     for index in EPISODES:
+        base_state = np.linspace(0.0, 0.5, 6, dtype=np.float32)
+        base_action = np.linspace(0.2, 0.7, 6, dtype=np.float32)
         pd.DataFrame({"episode_index": [index] * 180, "frame_index": np.arange(180),
                       "timestamp": np.arange(180, dtype=np.float32) / 30,
-                      "observation.state": [np.zeros(6, dtype=np.float32) for _ in range(180)],
-                      "action": [np.ones(6, dtype=np.float32) for _ in range(180)]}).to_parquet(
+                      "observation.state": [base_state + np.float32(f * 0.005) for f in range(180)],
+                      "action": [base_action + np.float32(f * 0.005) for f in range(180)]}).to_parquet(
                           root / f"data/chunk-000/episode_{index:06d}.parquet", index=False)
     manifest = {"repo_id": REPO_ID, "revision": REVISION,
                 "files": [{"path": relative, "sha256": file_sha256(root / relative)} for relative in SAMPLE_FILES]}
@@ -73,7 +75,7 @@ def test_failure_demo_completes_batch_and_both_report_formats(original_sample, t
     target = create_failure_demo(original_sample, tmp_path / "demo")
     report = quality.run_batch(target)
     assert [item["status"] for item in report["episodes"]] == ["issues", "passed", "passed", "passed", "passed"]
-    assert report["summary"]["coverage_performed"] == 55
+    assert report["summary"]["coverage_performed"] == 65
     assert report["summary"]["data_issue_count"] == 7
     assert report["summary"]["load_failure_count"] == 0
     assert report["source"]["source_kind"] == "injected_test"
@@ -96,7 +98,7 @@ def test_missing_video_continues_and_cannot_be_counted_as_pass(original_sample, 
     assert [item["status"] for item in report["episodes"]] == ["incomplete", "passed", "passed", "passed", "passed"]
     assert report["summary"]["load_failure_count"] == 1
     assert report["summary"]["not_checked_count"] == 3
-    assert report["summary"]["coverage_performed"] == 52
+    assert report["summary"]["coverage_performed"] == 62
     assert report["summary"]["passed_episode_count"] == 4
     assert json.loads(report_json(report))["summary"] == report["summary"]
     assert 'data-key="load_failure_count">1<' in report_html(report)

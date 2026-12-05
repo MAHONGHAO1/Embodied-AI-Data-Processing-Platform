@@ -42,7 +42,17 @@ To verify `robodata` on unseen community-uploaded LeRobot v3.0 datasets outside 
 
 Across all 9 audited public datasets (**389 episodes / 84,566 frames / 506.54 MB**, including 1-, 2-, and 3-camera setups), `robodata` completed full tabular + MP4 video decoding in **60.70 s** total with zero schema adapter crashes.
 
+### Physical Signal Rule Addendum (`v0.19.0`, `RULE_VERSION = 0.4.0`)
+
+Re-running the 9 cached datasets under `RULE_VERSION = 0.4.0` (13 rules, adding `signal_non_static` and 5-point `signal_step_spike` impulse detection):
+
+- **Official `lerobot/*` benchmarks (306 episodes) & 4 community arm datasets (23 episodes)**: **329/329 passed** (`0` false positives across radian joints, degree joints, pixel coordinates, and binary suction pumps).
+- **Dexterous tactile community datasets (`TAPTIC/*` & `NOHAPTIC/*`, 60 episodes)**: `signal_step_spike` caught **3 genuine single-frame hardware tactile sensor glitches** where an idle finger force channel spiked for a single 100 ms frame and immediately returned to baseline:
+  - `NOHAPTIC/eval_cardv2_nohaptic_base_20261204_pinch` — Episode `1`, frame `137`, `xhand.force.ring.x`: `[0.0, 0.0, -15.0, 0.0, 0.0]`
+  - `TAPTIC/eval_cardv2_haptic_base_20261204_pinch` — Episode `10`, frame `174`, `xhand.force.thumb.x`: `[-1.0, -1.0, -25.0, -1.0, -1.0]`
+  - `TAPTIC/eval_cardv2_haptic_base_20261204_pinch` — Episode `11`, frame `228`, `xhand.force.ring.x`: `[0.0, 0.0, -14.0, 0.0, 0.0]`
+
 ## Scope & Limitations
 
-- All three official and six community HuggingFace releases audited above are clean datasets; known-bad failure detection is separately regression-tested via the 6 deterministic fixtures in [`fixtures/known-bad/`](../fixtures/known-bad/) (`robodata verify-fixtures`, 6/6 hit).
+- Known-bad failure detection is regression-tested via the 8 deterministic fixtures in [`fixtures/known-bad/`](../fixtures/known-bad/) (`robodata verify-fixtures`, **8/8** hit, covering tabular, video, frozen-joint, and single-frame spike defects).
 - Video timestamp checks verify file-level frame-index and PTS mapping (`max(1e-5, 0.5 / fps)` s tolerance); they do not prove physical camera hardware synchronization or downstream policy training performance.

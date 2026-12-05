@@ -60,13 +60,23 @@ def info_json(cameras: list[str]) -> dict:
     }
 
 
-def data_table(episode_index: int = 0, nan_joint: bool = False) -> pd.DataFrame:
+def data_table(
+    episode_index: int = 0,
+    nan_joint: bool = False,
+    frozen_state: bool = False,
+    step_spike: bool = False,
+) -> pd.DataFrame:
     frames = np.arange(ROWS, dtype=np.int64)
     timestamps = frames.astype(np.float64) / FPS
-    state = np.tile(np.linspace(0.1, 0.6, STATE_DIM), (ROWS, 1))
-    action = np.tile(np.linspace(0.2, 0.7, STATE_DIM), (ROWS, 1))
+    ramp = frames[:, None].astype(np.float64) * 0.02
+    state = (np.tile(np.linspace(0.1, 0.6, STATE_DIM), (ROWS, 1))
+             if frozen_state
+             else np.linspace(0.1, 0.6, STATE_DIM)[None, :] + ramp)
+    action = np.linspace(0.2, 0.7, STATE_DIM)[None, :] + ramp
     if nan_joint:
         state[2, 1] = np.nan
+    if step_spike:
+        state[4, 0] = 12.5
     return pd.DataFrame({
         "index": np.arange(ROWS, dtype=np.int64),
         "episode_index": np.full(ROWS, episode_index, dtype=np.int64),
@@ -120,7 +130,9 @@ def write_video(path: Path, frame_count: int, seed: int = 0) -> None:
 
 
 def build_base(dest: Path, cameras: list[str], video_frames: int,
-               length: int = ROWS, nan_joint: bool = False, seed: int = 0) -> None:
+               length: int = ROWS, nan_joint: bool = False,
+               frozen_state: bool = False, step_spike: bool = False,
+               seed: int = 0) -> None:
     (dest / "meta" / "episodes" / "chunk-000").mkdir(parents=True, exist_ok=True)
     (dest / "data" / "chunk-000").mkdir(parents=True, exist_ok=True)
 
@@ -133,7 +145,7 @@ def build_base(dest: Path, cameras: list[str], video_frames: int,
     pd.DataFrame({"task_index": [0]},
                  index=pd.Index(["known-bad fixture task"], name="task")).to_parquet(
         dest / "meta" / "tasks.parquet")
-    data_table(nan_joint=nan_joint).to_parquet(
+    data_table(nan_joint=nan_joint, frozen_state=frozen_state, step_spike=step_spike).to_parquet(
         dest / "data" / "chunk-000" / "file-000.parquet", index=False)
 
     for offset, camera in enumerate(cameras):
@@ -196,6 +208,22 @@ FIXTURES = [
         "inject": "视频只编码 5 帧，表格有 8 行。",
         "expect": ["video_frame_count"],
         "build": lambda dest: build_base(dest, [CAMERA], ROWS - 3, seed=6),
+        "after": None,
+    },
+    {
+        "name": "frozen-joint",
+        "title": "整条任务关节状态死锁静止",
+        "inject": "全部 8 帧 observation.state 完全保持同一组常数，模拟编码器死锁或未开启遥操空录。",
+        "expect": ["signal_non_static"],
+        "build": lambda dest: build_base(dest, [CAMERA], ROWS, frozen_state=True, seed=7),
+        "after": None,
+    },
+    {
+        "name": "joint-step-spike",
+        "title": "单帧状态瞬态毛刺跳变",
+        "inject": "第 4 帧第 0 关节瞬变到 12.5 后下一帧立即跳回正常轨迹，模拟通信错包或编码器毛刺。",
+        "expect": ["signal_step_spike"],
+        "build": lambda dest: build_base(dest, [CAMERA], ROWS, step_spike=True, seed=8),
         "after": None,
     },
 ]
