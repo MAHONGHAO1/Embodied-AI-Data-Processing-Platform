@@ -8,14 +8,26 @@ import { EpisodeListRail } from './studio/components/EpisodeListRail';
 import { ExportModal } from './studio/components/ExportModal';
 import { InspectorRail } from './studio/components/InspectorRail';
 import { MappingModal } from './studio/components/MappingModal';
+import { MergeModal } from './studio/components/MergeModal';
 import { OpenDatasetModal } from './studio/components/OpenDatasetModal';
+import { RelabelModal } from './studio/components/RelabelModal';
+import { SubtaskBar } from './studio/components/SubtaskBar';
 import { TimelinePlot } from './studio/components/TimelinePlot';
 import { TopBar } from './studio/components/TopBar';
-import type { DecisionState, FieldMapping, FormatProbe, StudioRecipe, StudioSessionSnapshot } from './studio/types';
+import type {
+  DecisionState,
+  FieldMapping,
+  FormatProbe,
+  StudioRecipe,
+  StudioSessionSnapshot,
+  SubtaskSegment,
+} from './studio/types';
 
 interface UndoEntry {
   decisions?: Record<string, DecisionState>;
   trims?: Record<string, [number, number] | null>;
+  task_overrides?: Record<string, string | null>;
+  segments?: Record<string, SubtaskSegment[] | null>;
 }
 
 const queryClient = new QueryClient({
@@ -46,6 +58,8 @@ function StudioWorkbench() {
   const [pendingMappingPath, setPendingMappingPath] = useState<string>('');
   const [pendingProbe, setPendingProbe] = useState<FormatProbe | null>(null);
   const [exportModal, setExportModal] = useState<boolean>(false);
+  const [mergeModal, setMergeModal] = useState<boolean>(false);
+  const [relabelModal, setRelabelModal] = useState<boolean>(false);
   const [opening, setOpening] = useState<boolean>(false);
   const [openError, setOpenError] = useState<string>('');
   const [busyBatch, setBusyBatch] = useState<boolean>(false);
@@ -249,6 +263,8 @@ function StudioWorkbench() {
       patch: {
         decisions?: Record<string, DecisionState>;
         trims?: Record<string, [number, number] | null>;
+        task_overrides?: Record<string, string | null>;
+        segments?: Record<string, SubtaskSegment[] | null>;
       },
       recordUndo = true,
     ) => {
@@ -268,6 +284,18 @@ function StudioWorkbench() {
             inverse.trims[k] = session.recipe.trims?.[k] ?? null;
           }
         }
+        if (patch.task_overrides) {
+          inverse.task_overrides = {};
+          for (const k of Object.keys(patch.task_overrides)) {
+            inverse.task_overrides[k] = session.recipe.task_overrides?.[k] ?? null;
+          }
+        }
+        if (patch.segments) {
+          inverse.segments = {};
+          for (const k of Object.keys(patch.segments)) {
+            inverse.segments[k] = session.recipe.segments?.[k] ?? null;
+          }
+        }
         setUndoStack((prev) => [...prev.slice(-24), inverse]);
       }
 
@@ -276,6 +304,8 @@ function StudioWorkbench() {
         if (!prev || prev.session_id !== targetSessionId) return prev;
         const nextDecisions = { ...(prev.recipe.decisions || {}) };
         const nextTrims = { ...(prev.recipe.trims || {}) };
+        const nextTasks = { ...(prev.recipe.task_overrides || {}) };
+        const nextSegs = { ...(prev.recipe.segments || {}) };
         if (patch.decisions) {
           for (const [k, v] of Object.entries(patch.decisions)) {
             if (v === 'unreviewed') delete nextDecisions[k];
@@ -288,10 +318,24 @@ function StudioWorkbench() {
             else nextTrims[k] = v;
           }
         }
+        if (patch.task_overrides) {
+          for (const [k, v] of Object.entries(patch.task_overrides)) {
+            if (!v) delete nextTasks[k];
+            else nextTasks[k] = v;
+          }
+        }
+        if (patch.segments) {
+          for (const [k, v] of Object.entries(patch.segments)) {
+            if (!v || v.length === 0) delete nextSegs[k];
+            else nextSegs[k] = v;
+          }
+        }
         const nextRecipe: StudioRecipe = {
           ...prev.recipe,
           decisions: nextDecisions,
           trims: nextTrims,
+          task_overrides: nextTasks,
+          segments: nextSegs,
         };
         return { ...prev, recipe: nextRecipe };
       });
@@ -331,7 +375,88 @@ function StudioWorkbench() {
 
   const currentTrim = session?.recipe.trims?.[String(selectedEp)] ?? null;
   const currentDecision: DecisionState = session?.recipe.decisions?.[String(selectedEp)] ?? 'unreviewed';
+  const currentTaskOverride = session?.recipe.task_overrides?.[String(selectedEp)] ?? null;
+  const currentTaskText = currentTaskOverride || episodeDetail?.task || 'robot demonstration';
+  const currentSegments: SubtaskSegment[] = session?.recipe.segments?.[String(selectedEp)] ?? [];
   const maxFrame = Math.max(0, (episodeDetail?.row_count ?? 1) - 1);
+
+  const handleTaskOverrideChange = useCallback(
+    (nextTask: string) => {
+      const cleaned = nextTask.trim();
+      void applyCurationPatch({
+        task_overrides: { [String(selectedEp)]: cleaned || null },
+      });
+      if (cleaned) showToast(`任务指令已更新：${cleaned}`);
+    },
+    [applyCurationPatch, selectedEp, showToast],
+  );
+
+  const handleSplitSubtaskAtPlayhead = useCallback(() => {
+    if (!episodeDetail || maxFrame < 2) return;
+    const baseStart = currentTrim ? currentTrim[0] : 0;
+    const baseEnd = currentTrim ? currentTrim[1] : maxFrame;
+    const activeSegs: SubtaskSegment[] =
+      currentSegments.length > 0
+        ? currentSegments.map((s) => ({ ...s }))
+        : [{ start: baseStart, end: baseEnd, task: currentTaskText }];
+
+    // Pick split frame (if playhead sits at exact boundary, nudge to midpoint of first splittable segment)
+    let splitF = currentFrame;
+    let targetIdx = activeSegs.findIndex((s) => splitF > s.start && splitF <= s.end);
+    if (targetIdx === -1) {
+      targetIdx = activeSegs.findIndex((s) => s.end - s.start >= 2);
+      if (targetIdx === -1) {
+        showToast('当前片段过短，无法继续切分');
+        return;
+      }
+      splitF = Math.floor((activeSegs[targetIdx].start + activeSegs[targetIdx].end) / 2);
+    }
+    const target = activeSegs[targetIdx];
+    const left: SubtaskSegment = { start: target.start, end: splitF - 1, task: target.task };
+    const right: SubtaskSegment = { start: splitF, end: target.end, task: target.task };
+    const nextSegs = [...activeSegs.slice(0, targetIdx), left, right, ...activeSegs.slice(targetIdx + 1)];
+    void applyCurationPatch({ segments: { [String(selectedEp)]: nextSegs } });
+    showToast(`已在第 ${splitF} 帧切出第 ${nextSegs.length} 段子任务`);
+  }, [episodeDetail, maxFrame, currentTrim, currentSegments, currentTaskText, currentFrame, applyCurationPatch, selectedEp, showToast]);
+
+  const handleUpdateSegmentTask = useCallback(
+    (idx: number, task: string) => {
+      const next = currentSegments.map((s, i) => (i === idx ? { ...s, task } : s));
+      void applyCurationPatch({ segments: { [String(selectedEp)]: next } }, false);
+    },
+    [currentSegments, applyCurationPatch, selectedEp],
+  );
+
+  const handleDeleteSegment = useCallback(
+    (idx: number) => {
+      const next = currentSegments.filter((_, i) => i !== idx);
+      void applyCurationPatch({ segments: { [String(selectedEp)]: next.length > 0 ? next : null } });
+    },
+    [currentSegments, applyCurationPatch, selectedEp],
+  );
+
+  const handleClearSegments = useCallback(() => {
+    void applyCurationPatch({ segments: { [String(selectedEp)]: null } });
+    showToast('已清空当前轨迹子任务切段');
+  }, [applyCurationPatch, selectedEp, showToast]);
+
+  const handleBatchRelabel = useCallback(
+    async (payload: { task_text?: string; find_text?: string; replace_text?: string }) => {
+      if (!session) return;
+      const targetSessionId = session.session_id;
+      const res = await studioApi.batchAction(targetSessionId, {
+        action: 'relabel_tasks',
+        ...payload,
+      });
+      setSession((prev) =>
+        prev && prev.session_id === targetSessionId
+          ? { ...prev, recipe: res.recipe, summary: res.summary }
+          : prev,
+      );
+      showToast(`已批量修改 ${res.affected} 条轨迹的任务指令`);
+    },
+    [session, showToast],
+  );
 
   const handleTrimChange = useCallback(
     (next: [number, number] | null) => {
@@ -398,7 +523,7 @@ function StudioWorkbench() {
   // Global keyboard-first curation workflow (per spec.md)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!session || openModal || exportModal || mappingModal) return;
+      if (!session || openModal || exportModal || mappingModal || mergeModal || relabelModal) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
@@ -457,6 +582,11 @@ function StudioWorkbench() {
           e.preventDefault();
           handleAdoptSuggestedTrim();
           break;
+        case 'c':
+        case 'C':
+          e.preventDefault();
+          handleSplitSubtaskAtPlayhead();
+          break;
         case 'k':
         case 'K':
           e.preventDefault();
@@ -476,12 +606,15 @@ function StudioWorkbench() {
     openModal,
     exportModal,
     mappingModal,
+    mergeModal,
+    relabelModal,
     maxFrame,
     stepEpisode,
     handleUndo,
     handleSetTrimIn,
     handleSetTrimOut,
     handleAdoptSuggestedTrim,
+    handleSplitSubtaskAtPlayhead,
     handleSetDecision,
   ]);
 
@@ -492,6 +625,7 @@ function StudioWorkbench() {
         theme={theme}
         onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
         onOpenDatasetClick={() => setOpenModal(true)}
+        onOpenMergeClick={() => setMergeModal(true)}
         onEditMappingClick={
           session?.media_kind === 'frames'
             ? () => void handleOpenDataset({ kind: 'local', path: session.root_path, force_probe: true })
@@ -569,6 +703,7 @@ function StudioWorkbench() {
             onSelect={selectEpisode}
             onPrefetch={prefetchEpisode}
             onBatchAction={handleBatchAction}
+            onOpenRelabelClick={() => setRelabelModal(true)}
             busyBatch={busyBatch}
             filteredEpisodesRef={filteredEpisodesRef}
           />
@@ -584,6 +719,11 @@ function StudioWorkbench() {
                   playbackRate={playbackRate}
                   trim={currentTrim}
                   decision={currentDecision}
+                  taskText={currentTaskText}
+                  taskOverridden={Boolean(currentTaskOverride)}
+                  segmentCount={currentSegments.length}
+                  onTaskChange={handleTaskOverrideChange}
+                  onSplitSubtask={handleSplitSubtaskAtPlayhead}
                   onFrameChange={setCurrentFrame}
                   onTogglePlay={() => setPlaying((p) => !p)}
                   onPlaybackRateChange={setPlaybackRate}
@@ -602,6 +742,18 @@ function StudioWorkbench() {
                     setCurrentFrame(f);
                   }}
                   onTrimChange={handleTrimChange}
+                />
+                <SubtaskBar
+                  segments={currentSegments}
+                  currentFrame={currentFrame}
+                  onSeekFrame={(f) => {
+                    setPlaying(false);
+                    setCurrentFrame(f);
+                  }}
+                  onSplitAtPlayhead={handleSplitSubtaskAtPlayhead}
+                  onUpdateSegmentTask={handleUpdateSegmentTask}
+                  onDeleteSegment={handleDeleteSegment}
+                  onClearSegments={handleClearSegments}
                 />
               </>
             ) : (
@@ -662,6 +814,23 @@ function StudioWorkbench() {
           onExport={(payload) => studioApi.exportDataset(session.session_id, payload)}
         />
       )}
+
+      {session && (
+        <RelabelModal
+          open={relabelModal}
+          onOpenChange={setRelabelModal}
+          keptCount={session.summary.episodes_after}
+          onApply={handleBatchRelabel}
+        />
+      )}
+
+      <MergeModal
+        open={mergeModal}
+        onOpenChange={setMergeModal}
+        initialSourcePath={session?.source_kind === 'local' ? session.root_path : undefined}
+        defaultExportRoot={defaultExportRoot}
+        onOpenMergedDataset={(path) => void handleOpenDataset({ kind: 'local', path })}
+      />
     </div>
   );
 }

@@ -3,12 +3,15 @@ import type {
   DecisionState,
   ExportResponse,
   FieldMapping,
+  MergeProbeResponse,
+  MergeRunResponse,
   OpenDatasetResponse,
   StudioEpisodeDetail,
   StudioEpisodeSummary,
   StudioHealthResponse,
   StudioRecipe,
   StudioSessionSnapshot,
+  SubtaskSegment,
 } from './types';
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -62,6 +65,8 @@ export const studioApi = {
     payload: {
       decisions?: Record<string, DecisionState>;
       trims?: Record<string, [number, number] | null>;
+      task_overrides?: Record<string, string | null>;
+      segments?: Record<string, SubtaskSegment[] | null>;
     },
   ) =>
     requestJson<{ recipe: StudioRecipe; summary: BeforeAfterSummary }>(
@@ -75,8 +80,12 @@ export const studioApi = {
   batchAction: (
     sessionId: string,
     payload: {
-      action: 'drop_below_score' | 'drop_hard_errors' | 'adopt_all_trims' | 'reset_all';
+      action: 'drop_below_score' | 'drop_hard_errors' | 'adopt_all_trims' | 'relabel_tasks' | 'reset_all';
       score_threshold?: number;
+      task_text?: string;
+      find_text?: string;
+      replace_text?: string;
+      episode_indices?: number[];
     },
   ) =>
     requestJson<{ affected: number; recipe: StudioRecipe; summary: BeforeAfterSummary }>(
@@ -89,7 +98,14 @@ export const studioApi = {
 
   exportDataset: (
     sessionId: string,
-    payload: { output_dir?: string; mode: 'logical' | 'physical' },
+    payload: {
+      output_dir?: string;
+      mode: 'logical' | 'physical';
+      subtask_mode?: 'split_episodes' | 'dense_task_index';
+      min_frames?: number;
+      skip_short?: boolean;
+      val_ratio?: number;
+    },
   ) =>
     requestJson<ExportResponse>(
       `/api/studio/sessions/${encodeURIComponent(sessionId)}/export`,
@@ -98,6 +114,27 @@ export const studioApi = {
         body: JSON.stringify(payload),
       },
     ),
+
+  probeMerge: (sources: string[]) =>
+    requestJson<MergeProbeResponse>('/api/studio/merge/probe', {
+      method: 'POST',
+      body: JSON.stringify({ sources }),
+    }),
+
+  runMerge: (payload: {
+    sources: string[];
+    output_dir?: string;
+    mode: 'safe_sharded' | 'reencode_h264';
+    camera_remaps?: Record<string, Record<string, string>>;
+    task_overrides?: Record<string, string>;
+    min_frames?: number;
+    skip_short?: boolean;
+    val_ratio?: number;
+  }) =>
+    requestJson<MergeRunResponse>('/api/studio/merge/run', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 };
 
 export function subscribeSessionEvents(

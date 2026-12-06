@@ -51,8 +51,13 @@ await snap(page, '04_ep3_idle_deadzone', 1600);
 
 // Press A to adopt suggested trim [45-104]
 await page.keyboard.press('a');
-await page.waitForTimeout(500);
-await snap(page, '05_ep3_trimmed', 1600);
+await page.waitForTimeout(450);
+await snap(page, '05_ep3_trimmed', 1400);
+
+// Press C to split into 2 subtask segments right at playhead!
+await page.keyboard.press('c');
+await page.waitForTimeout(450);
+await snap(page, '05b_ep3_subtask_split', 1700);
 
 // One-click batch drop <70 & batch adopt all trims
 await page.getByRole('button', { name: /剔除 <70 分/ }).click();

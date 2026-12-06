@@ -1,5 +1,6 @@
 import {
   Download,
+  FolderGit2,
   FolderOpen,
   Loader2,
   Moon,
@@ -20,6 +21,7 @@ interface TopBarProps {
   theme: 'dark' | 'light';
   onToggleTheme: () => void;
   onOpenDatasetClick: () => void;
+  onOpenMergeClick: () => void;
   onEditMappingClick?: () => void;
   onOpenExportClick: () => void;
   inspectorOpen: boolean;
@@ -33,6 +35,7 @@ export function TopBar({
   theme,
   onToggleTheme,
   onOpenDatasetClick,
+  onOpenMergeClick,
   onEditMappingClick,
   onOpenExportClick,
   inspectorOpen,
@@ -59,9 +62,19 @@ export function TopBar({
 
         <div className="h-4 w-px bg-[var(--border-subtle)]" />
 
-        <Button variant="secondary" size="sm" onClick={onOpenDatasetClick} className="max-w-[300px]">
+        <Button variant="secondary" size="sm" onClick={onOpenDatasetClick} className="max-w-[260px]">
           <FolderOpen className="h-3.5 w-3.5 text-sky-400 shrink-0" />
           <span className="truncate">{session ? session.label : '打开数据集 / 体验 Demo'}</span>
+        </Button>
+
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={onOpenMergeClick}
+          title="多批次安全合并多个 LeRobot 数据集（支持相机重映射、规避 FrameTimestampError）"
+        >
+          <FolderGit2 className="h-3.5 w-3.5 text-sky-400" />
+          <span className="hidden sm:inline">合并批次</span>
         </Button>
 
         {session?.media_kind === 'frames' && onEditMappingClick && (

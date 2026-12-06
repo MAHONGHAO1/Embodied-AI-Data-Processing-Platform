@@ -126,6 +126,34 @@ def main(argv=None):
     open_cmd.add_argument("--host", default="127.0.0.1", help="监听地址（默认 127.0.0.1）")
     open_cmd.add_argument("--port", type=int, default=8765, help="监听端口（默认 8765）")
     open_cmd.add_argument("--no-browser", action="store_true", help="仅启动服务，不自动弹出浏览器")
+    merge_cmd = sub.add_parser(
+        "merge",
+        help="多批次安全合并多个 LeRobot 数据集（支持相机重映射、自动重算 stats.json、规避 FrameTimestampError）",
+    )
+    merge_cmd.add_argument("sources", nargs="+", type=Path, help="要合并的 2 个及以上本地 LeRobot 数据集目录")
+    merge_cmd.add_argument("-o", "--output", type=Path, required=True, help="合并输出目录（必须为空或不存在）")
+    merge_cmd.add_argument(
+        "--mode",
+        choices=("safe_sharded", "reencode_h264"),
+        default="safe_sharded",
+        help="合并视频模式：safe_sharded（默认，极速独立分片零漂移）或 reencode_h264（统一 H.264 整数 PTS 重编码）",
+    )
+    merge_cmd.add_argument(
+        "--camera-remap",
+        action="append",
+        default=[],
+        help="源集相机名映射，格式 src_idx:old_cam=new_cam（可重复传参）",
+    )
+    merge_cmd.add_argument(
+        "--task-override",
+        action="append",
+        default=[],
+        help="按源集覆写任务指令，格式 src_idx=任务描述（可重复传参）",
+    )
+    merge_cmd.add_argument("--min-frames", type=int, default=1, help="最短轨迹帧数保护（默认 1，设为 16 可防 ACT/Diffusion chunk 崩溃）")
+    merge_cmd.add_argument("--skip-short", action="store_true", help="自动跳过短于 --min-frames 的轨迹而非报错")
+    merge_cmd.add_argument("--val-ratio", type=float, default=0.0, help="验证集切分比例 [0.0, 0.5)，如 0.1")
+    merge_cmd.add_argument("--probe-only", action="store_true", help="仅执行兼容预检，不写出合并文件")
     process.add_argument("--business-root", type=Path, default=None)
     process.add_argument("--runs-root", type=Path, default=None)
     process.add_argument("--timeout", type=float, default=None, help="单次运行等待上限秒数")
@@ -486,6 +514,41 @@ def main(argv=None):
             from .runtime import get_run, read_events
             value = read_events(args.run_id, runs_root=args.runs_root) if args.events else get_run(args.run_id, runs_root=args.runs_root)
             print(json.dumps(value, ensure_ascii=False, indent=2, default=str))
+        elif args.command == "merge":
+            from .studio.merge import merge_lerobot_datasets, probe_merge_sources
+
+            if args.probe_only:
+                report = probe_merge_sources(args.sources)
+                print(json.dumps(report, ensure_ascii=False, indent=2))
+                return 0 if report["can_merge"] else 3
+
+            cam_remaps: dict[int, dict[str, str]] = {}
+            for item in args.camera_remap:
+                if ":" not in item or "=" not in item:
+                    raise ValueError(f"无效的 --camera-remap 格式（应为 src_idx:old=new）：{item}")
+                idx_part, mapping_part = item.split(":", 1)
+                old_c, new_c = mapping_part.split("=", 1)
+                cam_remaps.setdefault(int(idx_part.strip()), {})[old_c.strip()] = new_c.strip()
+
+            task_ov: dict[int, str] = {}
+            for item in args.task_override:
+                if "=" not in item:
+                    raise ValueError(f"无效的 --task-override 格式（应为 src_idx=任务描述）：{item}")
+                idx_part, text_part = item.split("=", 1)
+                task_ov[int(idx_part.strip())] = text_part.strip()
+
+            result = merge_lerobot_datasets(
+                args.sources,
+                output_dir=args.output,
+                mode=args.mode,
+                camera_remaps=cam_remaps or None,
+                task_overrides=task_ov or None,
+                min_frames=args.min_frames,
+                skip_short=args.skip_short,
+                val_ratio=args.val_ratio,
+            )
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
         elif args.command == "open":
             import os
             import threading

@@ -1,5 +1,12 @@
 # 变更记录
 
+## v1.1.0（2026-12-06）· 真实工程痛点闭环：多批次安全合并、可视化改指令/切子任务与零崩溃导出
+
+- **多批次安全合并（CLI `robodata merge` + Studio「合并批次」弹窗）**：专治 `lerobot` 社区高频痛点 `#5576 / #3177 / #4976 / #2326`。自动预检多源集的 FPS、状态/动作维度、相机名与视频 `time_base` 差异；FPS 或关节维度不一致时严格拦截绝不静默混脏；支持跨源相机名映射对齐（如 `cam_top → cam_high`）与按源覆写任务指令；提供 **极速分片安全模式（`safe_sharded`，默认，硬链接保留独立分片从数学上消灭异构 time_base 漂移）** 与 **统一 H.264 整数 PTS 重编码模式（`reencode_h264`，自动统一编码与分辨率）**。
+- **可视化改任务指令 + 长轨迹按帧切分子任务**：支持在 Studio 顶部直接行内修改当前轨迹任务指令，以及左侧「批量改任务指令」（统一覆写或查找替换错别字）；播放头停在任意帧按 **`C` 键**即可将长轨迹切分为多段彩色子任务片段（无损持久化至 `recipe.json`，支持 `Ctrl+Z` 撤销），导出时自由切换 **「拆成独立子轨迹（通用兼容 ACT/Diffusion/VLA）」** 或 **「保留单条连续长轨迹按帧写 `task_index`（长程 VLA 模式）」**。
+- **零崩溃开训导出保障**：导出与合并均基于最终保留/裁剪/切段后的真实数据自动重算完整 **`meta/stats.json`**（含 `min/max/mean/std/q01/q99` 与相机 RGB 统计），自动扫描并标红**零方差常量通道**（防归一化除零 `NaN`）；新增 **最短帧数保护（`min_frames`）** 防裁得比 `chunk_size` 更短导致训练崩溃、可选 **`train / val` 切分（`val_ratio`）**，以及导出后视频时间戳容差自检。
+- **额外修复**：修复 Parquet 列表列在 pandas 转 dict 后变为 `np.ndarray` 导致部分 LeRobot v3.0 轨迹真实 `task` 文本回退为默认占位文案的问题。
+
 ## v1.0.1（2026-12-06）· 红队深度审计与仿真压测修复（21 项 P0/P1/P2 根治）
 
 - **PyPI Wheel 前端打包修复（P0-1）**：在 `pyproject.toml` 为 Hatchling 显式添加 `artifacts = ["robodata/_frontend_dist/**"]` 并在 `release.yml` 增加 Wheel 内置 `index.html` 强断言，彻底修复 `.gitignore` 导致 PyPI 干净安装后 `robodata open` 报 404 的问题。

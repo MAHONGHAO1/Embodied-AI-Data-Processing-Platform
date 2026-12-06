@@ -24,6 +24,7 @@ from ..config import APP_VERSION, RULE_VERSION, runtime_home
 from ..errors import explain_error
 from .engine import NeedsMappingError, get_studio_manager
 from .formats import MissingFormatDependencyError
+from .merge import merge_lerobot_datasets, probe_merge_sources
 
 router = APIRouter(prefix="/api/studio", tags=["studio"])
 
@@ -42,19 +43,52 @@ class ProbeRequest(BaseModel):
     path: str
 
 
+class SubtaskSegmentPayload(BaseModel):
+    start: int = Field(ge=0)
+    end: int = Field(ge=0)
+    task: str = ""
+
+
 class CurationPatchRequest(BaseModel):
     decisions: dict[str, Literal["keep", "drop", "unreviewed"]] | None = None
     trims: dict[str, list[int] | None] | None = None
+    task_overrides: dict[str, str | None] | None = None
+    segments: dict[str, list[SubtaskSegmentPayload] | None] | None = None
 
 
 class BatchActionRequest(BaseModel):
-    action: Literal["drop_below_score", "drop_hard_errors", "adopt_all_trims", "reset_all"]
+    action: Literal["drop_below_score", "drop_hard_errors", "adopt_all_trims", "relabel_tasks", "reset_all"]
     score_threshold: int = Field(default=60, ge=0, le=100)
+    task_text: str | None = None
+    find_text: str | None = None
+    replace_text: str | None = None
+    episode_indices: list[int] | None = None
 
 
 class ExportRequest(BaseModel):
     output_dir: str | None = None
     mode: Literal["logical", "physical"] = "logical"
+    subtask_mode: Literal["split_episodes", "dense_task_index"] = "split_episodes"
+    min_frames: int = Field(default=1, ge=1, le=10000)
+    skip_short: bool = False
+    val_ratio: float = Field(default=0.0, ge=0.0, lt=0.5)
+
+
+class MergeProbeRequest(BaseModel):
+    sources: list[str] = Field(min_length=2)
+
+
+class MergeRunRequest(BaseModel):
+    sources: list[str] = Field(min_length=2)
+    output_dir: str | None = None
+    mode: Literal["safe_sharded", "reencode_h264"] = "safe_sharded"
+    camera_remaps: dict[str, dict[str, str]] | None = None
+    task_overrides: dict[str, str] | None = None
+    min_frames: int = Field(default=1, ge=1, le=10000)
+    skip_short: bool = False
+    val_ratio: float = Field(default=0.0, ge=0.0, lt=0.5)
+    target_width: int | None = Field(default=None, ge=16, le=4096)
+    target_height: int | None = Field(default=None, ge=16, le=4096)
 
 
 @router.get("/health")
@@ -259,10 +293,18 @@ async def stream_episode_frame(session_id: str, episode_index: int, camera_name:
 @router.patch("/sessions/{session_id}/curation")
 def patch_curation(session_id: str, request: CurationPatchRequest):
     try:
+        segs_dict = None
+        if request.segments is not None:
+            segs_dict = {
+                k: ([s.model_dump() for s in v] if v is not None else None)
+                for k, v in request.segments.items()
+            }
         return get_studio_manager().update_curation(
             session_id,
             decisions=request.decisions,
             trims=request.trims,
+            task_overrides=request.task_overrides,
+            segments=segs_dict,
         )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -277,6 +319,10 @@ def run_batch_action(session_id: str, request: BatchActionRequest):
             session_id,
             action=request.action,
             score_threshold=request.score_threshold,
+            task_text=request.task_text,
+            find_text=request.find_text,
+            replace_text=request.replace_text,
+            episode_indices=request.episode_indices,
         )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -305,6 +351,49 @@ async def export_dataset(session_id: str, request: ExportRequest):
             session_id,
             output_dir=out_path,
             mode=request.mode,
+            subtask_mode=request.subtask_mode,
+            min_frames=request.min_frames,
+            skip_short=request.skip_short,
+            val_ratio=request.val_ratio,
         )
+    except (ValueError, OSError, RuntimeError, av.error.FFmpegError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/merge/probe")
+async def probe_merge_endpoint(request: MergeProbeRequest):
+    try:
+        return await asyncio.to_thread(probe_merge_sources, request.sources)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except (ValueError, OSError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/merge/run")
+async def run_merge_endpoint(request: MergeRunRequest):
+    if request.output_dir and request.output_dir.strip():
+        out_path = Path(request.output_dir.strip()).expanduser().resolve()
+    else:
+        ts_tag = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+        out_path = (runtime_home() / "exports" / f"merged_{ts_tag}_{uuid.uuid4().hex[:4]}").resolve()
+    remaps = {int(k): v for k, v in (request.camera_remaps or {}).items()}
+    t_ov = {int(k): v for k, v in (request.task_overrides or {}).items()}
+    try:
+        return await asyncio.to_thread(
+            merge_lerobot_datasets,
+            request.sources,
+            output_dir=out_path,
+            mode=request.mode,
+            camera_remaps=remaps,
+            task_overrides=t_ov,
+            min_frames=request.min_frames,
+            skip_short=request.skip_short,
+            val_ratio=request.val_ratio,
+            target_width=request.target_width,
+            target_height=request.target_height,
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     except (ValueError, OSError, RuntimeError, av.error.FFmpegError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

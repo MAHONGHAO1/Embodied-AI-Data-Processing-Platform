@@ -12,9 +12,9 @@
 
 `robodata` bridges the gap between raw teleoperation capture and VLA training: open **LeRobot v2/v3**, **HuggingFace Hub**, **ALOHA/Robomimic/custom `.hdf5`**, or **ROS 2 `.mcap`** in place (zero copy, 100% read-only source), automatically float the worst demos to the top with **17 quality checks**, trim idle head/tail dead-zones with keyboard shortcuts, and export a clean **LeRobot v3.0** dataset ready for `lerobot-train` or OpenPI.
 
-![RoboData Studio v1.0.1 live workflow demo](docs/assets/studio-demo-v1.gif)
+![RoboData Studio v1.1.0 live workflow demo](docs/assets/studio-demo-v1.gif)
 
-> **RoboData Studio v1.0.1** — Built with `Tailwind CSS + shadcn/ui + TanStack Query/Virtual + uPlot`: `<500 ms` zero-copy Stage-1 open across 9 real HuggingFace LeRobot v3.0 datasets, `<50 ms` zero-flash episode switching, background SSE video deep scan, 60fps synchronized multi-camera + joint telemetry scrubbing, and 1-click Before/After LeRobot v3.0 export.
+> **RoboData Studio v1.1.0** — Built for real LeRobot & OpenPI production pipelines (`Tailwind CSS + shadcn/ui + TanStack Query/Virtual + uPlot`): `<500 ms` zero-copy Stage-1 open across 9 real HF datasets, `<50 ms` episode switching, **safe multi-dataset merge (`robodata merge`, curing LeRobot `#5576` / `#3177` `FrameTimestampError`)**, **inline/batch task relabeling & `C`-key subtask segmentation (`split_episodes` or `dense_task_index`)**, and **zero-crash LeRobot v3.0 export with auto-recomputed `meta/stats.json` (`q01/q99`), zero-variance `NaN` warnings & `min_frames` protection**.
 
 ---
 
@@ -32,7 +32,12 @@ robodata open demo
 # 3. Open any local LeRobot v2/v3 directory, ALOHA/Robomimic .hdf5, or ROS 2 .mcap
 robodata open /path/to/dataset_or_mcap
 
-# 4. Or inspect a HuggingFace dataset directly in Studio or CLI
+# 4. Safely merge multi-day / multi-robot LeRobot datasets without FrameTimestampError (#5576/#3177)
+robodata merge ./day1_am ./day2_pm -o ./merged_v3 \
+  --camera-remap 1:observation.images.cam_top=observation.images.cam_high \
+  --min-frames 16 --val-ratio 0.1
+
+# 5. Or inspect a HuggingFace dataset directly in Studio or CLI
 robodata open --hf-repo lerobot/aloha_static_coffee
 robodata check --hf-repo lerobot/svla_so101_pickplace --max-episodes 5
 ```
@@ -58,13 +63,14 @@ Every episode receives a deterministic **0–100 quality score** (bad episodes a
 | **Video Integrity (3 / cam)** | `video_decode`, `video_frame_count`, `video_timestamp_mapping` | Corrupt/missing MP4s, frame-count mismatch vs Parquet rows, PTS drift beyond `max(1e-5, 0.5 / fps)` s |
 | **Teleop Quality & Auto-Trim (4)** | `head_tail_idle`, `high_action_jerk`, `gripper_chatter`, `camera_blackout_or_freeze` | Leading/trailing idle dead-zones (auto-suggests `[trim_in, trim_out]`), high-frequency hand tremor/jerk, rapid gripper hesitation, motion-correlated camera blackout or USB freeze |
 
-### Keyboard-First Curation & Non-Destructive Export
+### Keyboard-First Curation, Subtask Segmentation & Safe Multi-Dataset Merge
 
 - **Navigate & Scrub**: `↑ / ↓` or `W / S` switch episodes · `Space` play/pause · `← / →` frame step · `1 / 2 / 4` speed (`0.5x–4x`)
-- **Trim & Decide**: `[` / `]` set trim in/out · `A` adopt suggested head/tail trim · `K` keep & next · `X` drop & next · `Ctrl+Z` undo
-- **100% Read-Only Source + Dual-Mode Export**:
-  - **Instant Logical Export (`~0.2s`)**: hardlinks source LeRobot MP4 shards, tightens v3.0 `[from_timestamp, to_timestamp)` windows, rewrites clean Parquet — zero re-encoding loss.
-  - **Physical Compact / Unified Format Export**: re-encodes kept & trimmed frames (from LeRobot, HDF5, or ROS 2 `.mcap`) into a clean, self-contained **LeRobot v3.0** dataset with `QUALITY_REPORT.json/.md` and copyable `lerobot-edit-dataset` command.
+- **Trim, Relabel & Split Subtasks**: `[` / `]` set trim in/out · `A` adopt suggested head/tail trim · **`C` split long trajectory into subtask segments at playhead** · inline & batch task relabeling · `K` keep & next · `X` drop & next · `Ctrl+Z` undo
+- **Safe Multi-Dataset Merge (`robodata merge` & Studio Merge Modal)**: combines multi-day / multi-collector LeRobot v2/v3 datasets with **camera key remapping**, strict **FPS/DoF mismatch blocking**, and dual zero-drift video modes (`safe_sharded` hardlinks separate MP4 shards so heterogeneous `time_base` never collides — curing LeRobot `#5576` & `#3177`; `reencode_h264` unifies codec & resolution with integer PTS).
+- **Zero-Crash Training Handoff (100% Read-Only Source)**:
+  - Automatically recomputes **`meta/stats.json`** (`min/max/mean/std/q01/q99` + RGB stats) with **zero-variance `NaN` channel warnings**, **`min_frames` chunk-size protection**, optional **`train/val` split**, dual subtask export (`split_episodes` or `dense_task_index`), and post-export timestamp tolerance verification.
+  - **Instant Logical Export (`~0.2s`)** or **Physical Compact / Unified HDF5 & MCAP Export** into standard **LeRobot v3.0**.
 
 ---
 

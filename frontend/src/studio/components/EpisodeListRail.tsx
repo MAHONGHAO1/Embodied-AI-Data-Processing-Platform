@@ -4,8 +4,10 @@ import {
   AlertTriangle,
   ArrowDownUp,
   CheckCircle2,
+  Layers,
   RotateCcw,
   Scissors,
+  Tags,
   Trash2,
   XCircle,
 } from 'lucide-react';
@@ -24,6 +26,7 @@ interface EpisodeListRailProps {
   onSelect: (episodeIndex: number) => void;
   onPrefetch: (episodeIndex: number) => void;
   onBatchAction: (action: 'drop_below_score' | 'drop_hard_errors' | 'adopt_all_trims' | 'reset_all', threshold?: number) => void;
+  onOpenRelabelClick: () => void;
   busyBatch?: boolean;
   filteredEpisodesRef?: React.MutableRefObject<number[]>;
 }
@@ -35,6 +38,7 @@ export function EpisodeListRail({
   onSelect,
   onPrefetch,
   onBatchAction,
+  onOpenRelabelClick,
   busyBatch = false,
   filteredEpisodesRef,
 }: EpisodeListRailProps) {
@@ -146,6 +150,17 @@ export function EpisodeListRail({
             <Scissors className="h-3 w-3" />
             <span>全集掐头去尾 ({suggestTrimCount})</span>
           </Button>
+          <Button
+            variant="secondary"
+            size="xs"
+            disabled={busyBatch}
+            onClick={onOpenRelabelClick}
+            className="col-span-2"
+            title="批量统一修改或查找替换任务语言指令"
+          >
+            <Tags className="h-3 w-3 text-sky-400" />
+            <span>批量改任务指令</span>
+          </Button>
         </div>
       </div>
 
@@ -168,6 +183,7 @@ export function EpisodeListRail({
               const isSelected = ep.episode_index === selectedIndex;
               const decision = recipe.decisions?.[String(ep.episode_index)] ?? 'unreviewed';
               const trim = recipe.trims?.[String(ep.episode_index)];
+              const segs = recipe.segments?.[String(ep.episode_index)];
               const primaryIssue = ep.issues[0];
 
               return (
@@ -206,12 +222,17 @@ export function EpisodeListRail({
                         {decision === 'drop' && (
                           <XCircle className="h-3.5 w-3.5 text-[var(--danger)] shrink-0" aria-label="已剔除" />
                         )}
-                        {trim && (
+                        {segs && segs.length > 0 ? (
+                          <span className="inline-flex items-center gap-0.5 rounded bg-sky-500/15 px-1 py-0.5 text-[10px] font-mono text-sky-400">
+                            <Layers className="h-2.5 w-2.5" />
+                            {segs.length}段
+                          </span>
+                        ) : trim ? (
                           <span className="inline-flex items-center gap-0.5 rounded bg-amber-500/15 px-1 py-0.5 text-[10px] font-mono text-amber-400">
                             <Scissors className="h-2.5 w-2.5" />
                             {trim[1] - trim[0] + 1}f
                           </span>
-                        )}
+                        ) : null}
                       </div>
 
                       <Badge variant={ep.grade === 'error' ? 'error' : ep.grade === 'warn' ? 'warn' : 'good'}>
@@ -248,7 +269,10 @@ export function EpisodeListRail({
       </div>
 
       {/* Reset footer */}
-      {(Object.keys(recipe.decisions || {}).length > 0 || Object.keys(recipe.trims || {}).length > 0) && (
+      {(Object.keys(recipe.decisions || {}).length > 0 ||
+        Object.keys(recipe.trims || {}).length > 0 ||
+        Object.keys(recipe.task_overrides || {}).length > 0 ||
+        Object.keys(recipe.segments || {}).length > 0) && (
         <div className="border-t border-[var(--border-subtle)] p-2">
           <Button
             variant="ghost"

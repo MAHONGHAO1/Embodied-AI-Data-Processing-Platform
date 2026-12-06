@@ -307,3 +307,133 @@ test('Studio opens 3-second ROS 2 MCAP Topic MappingModal and renders lazy JPEG 
   await page.getByRole('button', { name: /确认映射并秒开/ }).click();
   await expect(page.getByText('JPEG 懒流')).toBeVisible();
 });
+
+test('Studio v1.1 supports C-key subtask split, inline task relabel, dual-mode export & MergeModal', async ({ page }) => {
+  const segments: Record<string, Array<{ start: number; end: number; task: string }>> = {};
+  const taskOverrides: Record<string, string> = {};
+
+  await page.route('**/api/studio/health', (route) =>
+    route.fulfill({
+      json: {
+        ok: true,
+        version: '1.1.0',
+        rule_version: '1.0.0',
+        studio: 'v1',
+        initial_open: null,
+        default_export_root: '/tmp/exports',
+      },
+    }),
+  );
+  await page.route('**/api/studio/open', (route) => route.fulfill({ json: mockSession }));
+  await page.route('**/api/studio/sessions/e2e-demo-1/episodes/*', async (route) => {
+    const epIdx = Number(route.request().url().split('/').pop());
+    const ep = mockSession.episodes.find((e) => e.episode_index === epIdx) ?? mockSession.episodes[0];
+    await route.fulfill({
+      json: {
+        ...ep,
+        decision: 'unreviewed',
+        trim: null,
+        channel_names: mockSession.feature_names,
+        timestamps: Array.from({ length: ep.row_count }, (_, i) => i / 20),
+        frame_indices: Array.from({ length: ep.row_count }, (_, i) => i),
+        state_series: [Array.from({ length: ep.row_count }, (_, i) => Math.sin(i / 10))],
+        action_series: [Array.from({ length: ep.row_count }, (_, i) => Math.sin(i / 10))],
+        cameras: [],
+      },
+    });
+  });
+  await page.route('**/api/studio/sessions/e2e-demo-1/curation', async (route) => {
+    const body = route.request().postDataJSON();
+    if (body.segments) Object.assign(segments, body.segments);
+    if (body.task_overrides) Object.assign(taskOverrides, body.task_overrides);
+    const segTotal = Object.values(segments).reduce((acc, s) => acc + (s?.length ?? 0), 0);
+    await route.fulfill({
+      json: {
+        recipe: {
+          ...mockSession.recipe,
+          segments: { ...segments },
+          task_overrides: { ...taskOverrides },
+        },
+        summary: {
+          ...mockSession.summary,
+          segmented_episodes: Object.keys(segments).length,
+          subtask_segments_total: segTotal,
+          exported_episodes_split: 2 + Math.max(0, segTotal - Object.keys(segments).length),
+          relabeled_episodes: Object.keys(taskOverrides).length,
+        },
+      },
+    });
+  });
+  await page.route('**/api/studio/merge/probe', (route) =>
+    route.fulfill({
+      json: {
+        can_merge: true,
+        blocking_errors: [],
+        warnings: ['检测到跨源集视频 time_base/编码异构'],
+        canonical_fps: 20,
+        canonical_state_dim: 6,
+        canonical_action_dim: 6,
+        canonical_cameras: ['observation.images.cam_high'],
+        suggested_camera_remaps: { '1': { 'observation.images.cam_top': 'observation.images.cam_high' } },
+        time_base_heterogeneous: true,
+        time_bases_seen: ['1/15360', '1/90000'],
+        codecs_seen: ['h264'],
+        total_episodes: 4,
+        total_frames: 200,
+        sources: [
+          {
+            path: '/tmp/day1',
+            name: 'day1',
+            codebase_version: 'v3.0',
+            robot_type: 'so100',
+            fps: 20,
+            total_episodes: 2,
+            total_frames: 100,
+            state_dim: 6,
+            action_dim: 6,
+            cameras: ['observation.images.cam_high'],
+            camera_details: {},
+            tasks_sample: [],
+          },
+          {
+            path: '/tmp/day2',
+            name: 'day2',
+            codebase_version: 'v3.0',
+            robot_type: 'so100',
+            fps: 20,
+            total_episodes: 2,
+            total_frames: 100,
+            state_dim: 6,
+            action_dim: 6,
+            cameras: ['observation.images.cam_top'],
+            camera_details: {},
+            tasks_sample: [],
+          },
+        ],
+      },
+    }),
+  );
+
+  await page.goto('/');
+  await page.getByRole('button', { name: /一键体验内置坏片 Demo/ }).click();
+  await expect(page.getByText('Episode #001')).toBeVisible();
+
+  // Split episode #001 into 2 subtask segments using C key
+  await page.keyboard.press('c');
+  await expect(page.getByText(/子任务切段 \(2 段\)/)).toBeVisible();
+
+  // Open ExportModal and verify subtask dual-mode toggle + min_frames guardrail are visible
+  await page.getByRole('button', { name: /导出干净数据集/ }).click();
+  await expect(page.getByRole('button', { name: /拆成独立子轨迹/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /保留连续长轨迹按帧写 task_index/ })).toBeVisible();
+  await page.getByRole('button', { name: '关闭', exact: true }).click();
+
+  // Open Multi-Dataset MergeModal and run preflight probe
+  await page.getByRole('button', { name: /合并批次/ }).click();
+  await expect(page.getByText(/多批次安全合并为标准 LeRobot v3.0/)).toBeVisible();
+  await page.getByPlaceholder(/基准数据集目录路径/).fill('/tmp/day1');
+  await page.getByPlaceholder(/第 2 个待合并数据集目录路径/).fill('/tmp/day2');
+  await page.getByRole('button', { name: /预检 FPS/ }).click();
+  await expect(page.getByText(/可安全合并/)).toBeVisible();
+  await expect(page.getByText(/相机映射对齐/)).toBeVisible();
+});

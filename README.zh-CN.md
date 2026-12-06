@@ -12,9 +12,9 @@
 
 `robodata` 专注解决「真机遥操作采完数据 → 开训 VLA 之前」的脏数据清洗痛点：原地零拷贝秒开 **LeRobot v2/v3**、**HuggingFace 仓库**、**ALOHA/Robomimic/自定义 `.hdf5`** 与 **ROS 2 `.mcap`**（原目录 100% 只读零修改），自动执行 **17 项具身遥操作体检**并把烂片排到最前，用剪映式快捷键极速剔除废片、掐头去尾裁掉发呆死区，一键导出干净的标准 **LeRobot v3.0** 训练集。
 
-![RoboData Studio v1.0.1 端到端实录动图](docs/assets/studio-demo-v1.gif)
+![RoboData Studio v1.1.0 端到端实录动图](docs/assets/studio-demo-v1.gif)
 
-> **RoboData Studio v1.0.1** —— 基于 `Tailwind CSS + shadcn/ui + TanStack Query/Virtual + uPlot` 重构：9 个公开 HuggingFace LeRobot v3.0 数据集 Stage 1 首屏全部 `<500 ms` 零拷贝秒开、切集 `<50 ms` 零白屏、后台常驻线程池 SSE 流式视频深检、60fps 多视角视频与波形联动，并附带清洗前后对比战报卡。
+> **RoboData Studio v1.1.0** —— 面向 LeRobot & OpenPI 一线生产链路打造：9 个公开 HF 集 `<500 ms` 零拷贝秒开、切集 `<50 ms` 零白屏、**多批次安全合并（`robodata merge`，专治 LeRobot `#5576 / #3177` 合并时间戳漂移崩溃）**、**单条/批量改指令与 `C` 键长轨迹切分子任务（独立子轨迹 / 长程按帧 `task_index` 双模式）**，以及**导出自动重算完整 `meta/stats.json`（含 `q01/q99` + 零方差防 NaN 预警）与 `min_frames` 最短帧保护**。
 
 ---
 
@@ -32,7 +32,12 @@ robodata open demo
 # 3. 零拷贝秒开本地 LeRobot v2/v3 目录、ALOHA/Robomimic .hdf5 或 ROS 2 .mcap
 robodata open /path/to/dataset_or_mcap
 
-# 4. 或直接拉取 HuggingFace 数据集进入工作台 / 跑命令行体检
+# 4. 多天 / 多机 LeRobot 数据安全合并（带相机名重映射，根治 FrameTimestampError #5576/#3177）
+robodata merge ./day1_am ./day2_pm -o ./merged_v3 \
+  --camera-remap 1:observation.images.cam_top=observation.images.cam_high \
+  --min-frames 16 --val-ratio 0.1
+
+# 5. 或直接拉取 HuggingFace 数据集进入工作台 / 跑命令行体检
 robodata open --hf-repo lerobot/aloha_static_coffee
 robodata check --hf-repo lerobot/svla_so101_pickplace --max-episodes 5
 ```
@@ -58,13 +63,14 @@ robodata check --hf-repo lerobot/svla_so101_pickplace --max-episodes 5
 | **视频完整性（每路 3 条）** | `video_decode`, `video_frame_count`, `video_timestamp_mapping` | 视频损坏/缺失、帧数与 Parquet 不符、PTS 漂移超 `max(1e-5, 0.5 / fps)` 秒 |
 | **遥操作软质量与自动裁剪（4 条）** | `head_tail_idle`, `high_action_jerk`, `gripper_chatter`, `camera_blackout_or_freeze` | 首尾静止发呆死区（自动计算 `[suggested_trim_in, suggested_trim_out]`）、高频手抖 Jerk、夹爪反复开合犹豫、机械臂运动期间相机黑屏或 USB 冻帧 |
 
-### 键盘流极速洗片与双模式无损导出
+### 键盘流极速洗片、切子任务与多批次安全合并
 
 - **审片快捷键**：`↑ / ↓` 或 `W / S` 切集 · `Space` 播停 · `← / →` 逐帧步进 · `1 / 2 / 4` 倍速（`0.5x–4x`）
-- **裁剪与决策**：`[` / `]` 设入出点 · `A` 一键采纳首尾死区裁剪 · `K` 保留并跳下一条 · `X` 剔除并跳下一条 · `Ctrl+Z` 撤销
-- **源目录 100% 只读 + 统一导出标准 LeRobot v3.0**：
-  - **极速逻辑导出（LeRobot 源默认，~0.2s）**：硬链接源 MP4 零重编码损耗，精准收紧 v3.0 起止时间戳与干净 Parquet；
-  - **物理瘦身 / 异构统一转码导出**：将 LeRobot、HDF5 或 ROS 2 `.mcap` 的保留与裁剪帧统一封装为干净的 **LeRobot v3.0** 目录，附带 `QUALITY_REPORT.json/.md` 与可复制的 `lerobot-edit-dataset` 命令。
+- **裁剪、改指令与切子任务**：`[` / `]` 设入出点 · `A` 一键采纳首尾死区裁剪 · **`C` 键在当前播放头一刀切分子任务** · 行内与批量查找替换任务指令 · `K` 保留 · `X` 剔除 · `Ctrl+Z` 撤销
+- **多批次安全合并（`robodata merge` 与 Studio「合并批次」弹窗）**：支持跨源相机名映射对齐（如 `cam_top → cam_high`），严格拦截 FPS / 关节维度不一致；默认 **`safe_sharded` 独立分片硬链接零拼接** 从根上消灭异构 `time_base` 与 `FrameTimestampError`（#5576 / #3177），也可选 `reencode_h264` 统一编码与分辨率。
+- **零崩溃开训导出（原目录 100% 只读）**：
+  - 自动重算完整 **`meta/stats.json`**（含 `q01/q99` 与相机 RGB 统计）并标红**零方差常量通道防 NaN**；支持 **`min_frames` 防 `chunk_size` 崩溃保护**、可选 `train/val` 切分、子任务双模式导出（拆成独立子轨迹 / 长程按帧 `task_index`），并自动校验导出视频时间戳容差。
+  - 支持 **极速逻辑导出（~0.2s 硬链接零重编码）** 与 **物理瘦身 / HDF5 / MCAP 统一转码导出标准 LeRobot v3.0**。
 
 ---
 

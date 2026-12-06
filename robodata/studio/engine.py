@@ -33,7 +33,13 @@ import pyarrow.parquet as pq
 
 from ..dataset import episode_camera_paths, episode_paths, load_metadata
 from ..hf_hub import fetch_hf_dataset
-from .curation import compute_before_after_summary, export_clean_lerobot_v3, load_recipe, save_recipe
+from .curation import (
+    compute_before_after_summary,
+    export_clean_lerobot_v3,
+    load_recipe,
+    normalize_segments,
+    save_recipe,
+)
 from .demo_data import ensure_studio_demo
 from .formats import (
     detect_local_format,
@@ -147,7 +153,7 @@ def _extract_task_text(metadata: dict[str, Any], ep_entry: dict[str, Any]) -> st
     tasks = ep_entry.get("tasks")
     if isinstance(tasks, str) and tasks.strip():
         return tasks.strip()
-    if isinstance(tasks, list) and tasks:
+    if isinstance(tasks, (list, tuple, np.ndarray)) and len(tasks) > 0:
         first = tasks[0]
         if isinstance(first, str) and first.strip():
             return first.strip()
@@ -968,11 +974,15 @@ class StudioManager:
         *,
         decisions: dict[str, str] | None = None,
         trims: dict[str, list[int] | None] | None = None,
+        task_overrides: dict[str, str | None] | None = None,
+        segments: dict[str, list[dict[str, Any]] | None] | None = None,
     ) -> dict[str, Any]:
         session = self.get_session(session_id)
         with session._lock:
             cur_decisions = dict(session.recipe.get("decisions") or {})
             cur_trims = dict(session.recipe.get("trims") or {})
+            cur_tasks = dict(session.recipe.get("task_overrides") or {})
+            cur_segments = dict(session.recipe.get("segments") or {})
 
             if decisions:
                 for ep_str, val in decisions.items():
@@ -999,8 +1009,38 @@ class StudioManager:
                         else:
                             cur_trims[str(ep_str)] = [t_in, t_out]
 
+            if task_overrides:
+                for ep_str, text in task_overrides.items():
+                    ep_idx = int(ep_str)
+                    if ep_idx not in session.episodes:
+                        raise KeyError(f"未找到轨迹 #{ep_idx}")
+                    cleaned = (text or "").strip() if text is not None else ""
+                    orig_task = str(session.episodes[ep_idx].get("task") or "").strip()
+                    if not cleaned or cleaned == orig_task:
+                        cur_tasks.pop(str(ep_str), None)
+                    else:
+                        cur_tasks[str(ep_str)] = cleaned
+
+            if segments:
+                for ep_str, raw_segs in segments.items():
+                    ep_idx = int(ep_str)
+                    if ep_idx not in session.episodes:
+                        raise KeyError(f"未找到轨迹 #{ep_idx}")
+                    if not raw_segs:
+                        cur_segments.pop(str(ep_str), None)
+                    else:
+                        n_frames = int(session.episodes[ep_idx]["row_count"])
+                        base_task = cur_tasks.get(str(ep_str)) or str(session.episodes[ep_idx].get("task") or "robot demonstration")
+                        norm = normalize_segments(raw_segs, n_frames, base_task)
+                        if norm:
+                            cur_segments[str(ep_str)] = norm
+                        else:
+                            cur_segments.pop(str(ep_str), None)
+
             session.recipe["decisions"] = cur_decisions
             session.recipe["trims"] = cur_trims
+            session.recipe["task_overrides"] = cur_tasks
+            session.recipe["segments"] = cur_segments
             save_recipe(session.recipe, self._recipe_cache_root)
             ep_list = _sort_episodes_bad_first(list(session.episodes.values()))
             summary = compute_before_after_summary(ep_list, session.recipe, repo_or_path=session.repo_or_path)
@@ -1012,12 +1052,18 @@ class StudioManager:
         *,
         action: str,
         score_threshold: int = 60,
+        task_text: str | None = None,
+        find_text: str | None = None,
+        replace_text: str | None = None,
+        episode_indices: list[int] | None = None,
     ) -> dict[str, Any]:
-        """One-click batch curation: drop below score, drop hard errors, adopt all suggested trims, or reset."""
+        """One-click batch curation: drop below score, drop hard errors, adopt all suggested trims, relabel, or reset."""
         session = self.get_session(session_id)
         with session._lock:
             decisions = dict(session.recipe.get("decisions") or {})
             trims = dict(session.recipe.get("trims") or {})
+            task_overrides = dict(session.recipe.get("task_overrides") or {})
+            segments = dict(session.recipe.get("segments") or {})
             affected = 0
 
             if action == "drop_below_score":
@@ -1040,15 +1086,41 @@ class StudioManager:
                     if t_in is not None and t_out is not None:
                         trims[str(ep_idx)] = [int(t_in), int(t_out)]
                         affected += 1
+            elif action == "relabel_tasks":
+                target_set = set(int(i) for i in episode_indices) if episode_indices else None
+                new_val = (task_text or "").strip()
+                needle = (find_text or "").strip()
+                repl = replace_text if replace_text is not None else ""
+                if not new_val and not needle:
+                    raise ValueError("批量改指令需要提供新的任务文本或查找替换关键词")
+                for ep_idx, ep in session.episodes.items():
+                    if decisions.get(str(ep_idx)) == "drop":
+                        continue
+                    if target_set is not None and ep_idx not in target_set:
+                        continue
+                    key = str(ep_idx)
+                    cur_t = task_overrides.get(key) or str(ep.get("task") or "")
+                    if needle:
+                        updated_t = cur_t.replace(needle, repl).strip()
+                        if updated_t and updated_t != cur_t:
+                            task_overrides[key] = updated_t
+                            affected += 1
+                    elif new_val and new_val != cur_t:
+                        task_overrides[key] = new_val
+                        affected += 1
             elif action == "reset_all":
-                affected = len(decisions) + len(trims)
+                affected = len(decisions) + len(trims) + len(task_overrides) + len(segments)
                 decisions = {}
                 trims = {}
+                task_overrides = {}
+                segments = {}
             else:
                 raise ValueError(f"未知批量操作：{action}")
 
             session.recipe["decisions"] = decisions
             session.recipe["trims"] = trims
+            session.recipe["task_overrides"] = task_overrides
+            session.recipe["segments"] = segments
             save_recipe(session.recipe, self._recipe_cache_root)
             ep_list = _sort_episodes_bad_first(list(session.episodes.values()))
             summary = compute_before_after_summary(ep_list, session.recipe, repo_or_path=session.repo_or_path)
@@ -1060,6 +1132,10 @@ class StudioManager:
         *,
         output_dir: Path,
         mode: str = "logical",
+        subtask_mode: str = "split_episodes",
+        min_frames: int = 1,
+        skip_short: bool = False,
+        val_ratio: float = 0.0,
     ) -> dict[str, Any]:
         session = self.get_session(session_id)
         with session._lock:
@@ -1082,6 +1158,10 @@ class StudioManager:
             recipe_copy,
             output_dir=output_dir,
             mode=mode,
+            subtask_mode=subtask_mode,
+            min_frames=min_frames,
+            skip_short=skip_short,
+            val_ratio=val_ratio,
         )
 
 

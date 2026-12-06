@@ -1,6 +1,12 @@
 export type DecisionState = 'keep' | 'drop' | 'unreviewed';
 export type EpisodeGrade = 'error' | 'warn' | 'good';
 
+export interface SubtaskSegment {
+  start: number;
+  end: number;
+  task: string;
+}
+
 export interface StudioIssue {
   rule: string;
   label: string;
@@ -74,15 +80,23 @@ export interface StudioRecipe {
   updated_at: string | null;
   decisions: Record<string, DecisionState>;
   trims: Record<string, [number, number]>;
+  task_overrides?: Record<string, string>;
+  segments?: Record<string, SubtaskSegment[]>;
 }
 
 export interface BeforeAfterSummary {
   episodes_before: number;
   episodes_after: number;
+  exported_episodes_split?: number;
   dropped_count: number;
   dropped_indices: number[];
   trimmed_episodes: number;
   trimmed_frames: number;
+  relabeled_episodes?: number;
+  segmented_episodes?: number;
+  subtask_segments_total?: number;
+  short_episodes_count?: number;
+  short_episode_indices?: number[];
   frames_before: number;
   frames_after: number;
   removed_frames: number;
@@ -173,12 +187,82 @@ export interface StudioHealthResponse {
   default_export_root: string;
 }
 
+export interface StatsWarning {
+  kind: string;
+  field: string;
+  channels: string[];
+  message: string;
+}
+
+export interface TimestampVerification {
+  ok: boolean;
+  checked_segments: number;
+  max_duration_drift_s: number;
+  issues: string[];
+}
+
 export interface ExportResponse {
   output_dir: string;
   mode: 'logical' | 'physical';
+  subtask_mode?: 'split_episodes' | 'dense_task_index';
   elapsed_ms: number;
   episodes_exported: number;
   frames_exported: number;
+  tasks_exported?: number;
+  splits?: Record<string, string>;
+  skipped_short?: string[];
+  stats_warnings?: StatsWarning[];
+  timestamp_verification?: TimestampVerification;
   video_link_modes: string[];
   summary: BeforeAfterSummary;
+}
+
+export interface MergeSourceSummary {
+  path: string;
+  name: string;
+  codebase_version: string;
+  robot_type: string;
+  fps: number;
+  total_episodes: number;
+  total_frames: number;
+  state_dim: number;
+  action_dim: number;
+  cameras: string[];
+  camera_details: Record<
+    string,
+    { codec: string; width: number | null; height: number | null; time_base: string; fps: number | null }
+  >;
+  tasks_sample: string[];
+}
+
+export interface MergeProbeResponse {
+  can_merge: boolean;
+  blocking_errors: string[];
+  warnings: string[];
+  canonical_fps: number;
+  canonical_state_dim: number;
+  canonical_action_dim: number;
+  canonical_cameras: string[];
+  suggested_camera_remaps: Record<string, Record<string, string>>;
+  time_base_heterogeneous: boolean;
+  time_bases_seen: string[];
+  codecs_seen: string[];
+  total_episodes: number;
+  total_frames: number;
+  sources: MergeSourceSummary[];
+}
+
+export interface MergeRunResponse {
+  output_dir: string;
+  mode: 'safe_sharded' | 'reencode_h264';
+  elapsed_ms: number;
+  sources_count: number;
+  episodes_merged: number;
+  frames_merged: number;
+  tasks_merged: number;
+  splits: Record<string, string>;
+  skipped_short: string[];
+  stats_warnings: StatsWarning[];
+  timestamp_verification: TimestampVerification;
+  video_link_modes: string[];
 }

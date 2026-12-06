@@ -3,9 +3,11 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Layers,
   Maximize2,
   Minimize2,
   Pause,
+  Pencil,
   Play,
   Scissors,
   Sparkles,
@@ -24,6 +26,11 @@ interface CameraStageProps {
   playbackRate: number;
   trim: [number, number] | null;
   decision: DecisionState;
+  taskText: string;
+  taskOverridden?: boolean;
+  segmentCount?: number;
+  onTaskChange: (nextTask: string) => void;
+  onSplitSubtask: () => void;
   onFrameChange: (frame: number) => void;
   onTogglePlay: () => void;
   onPlaybackRateChange: (rate: number) => void;
@@ -43,6 +50,11 @@ export function CameraStage({
   playbackRate,
   trim,
   decision,
+  taskText,
+  taskOverridden = false,
+  segmentCount = 0,
+  onTaskChange,
+  onSplitSubtask,
   onFrameChange,
   onTogglePlay,
   onPlaybackRateChange,
@@ -52,7 +64,14 @@ export function CameraStage({
   onAdoptSuggestedTrim,
 }: CameraStageProps) {
   const [soloCamera, setSoloCamera] = useState<string | null>(null);
+  const [editingTask, setEditingTask] = useState(false);
+  const [draftTask, setDraftTask] = useState(taskText);
   const videoRefs = useRef<Record<string, HTMLVideoElement | null>>({});
+
+  useEffect(() => {
+    setEditingTask(false);
+    setDraftTask(taskText);
+  }, [episode.episode_index, taskText]);
   const lastFrameRef = useRef(currentFrame);
   lastFrameRef.current = currentFrame;
 
@@ -199,18 +218,65 @@ export function CameraStage({
       {/* Episode Context Strip */}
       <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)]/70 px-3">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="font-mono text-xs font-semibold text-[var(--fg-primary)]">
+          <span className="font-mono text-xs font-semibold text-[var(--fg-primary)] shrink-0">
             Episode #{String(episode.episode_index).padStart(3, '0')}
           </span>
-          <span className="truncate text-xs text-[var(--fg-secondary)]">{episode.task}</span>
+          {editingTask ? (
+            <form
+              className="flex min-w-0 items-center gap-1"
+              onSubmit={(e) => {
+                e.preventDefault();
+                onTaskChange(draftTask.trim());
+                setEditingTask(false);
+              }}
+            >
+              <input
+                type="text"
+                autoFocus
+                value={draftTask}
+                onChange={(e) => setDraftTask(e.target.value)}
+                onBlur={() => {
+                  onTaskChange(draftTask.trim());
+                  setEditingTask(false);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    setDraftTask(taskText);
+                    setEditingTask(false);
+                  }
+                }}
+                aria-label="编辑当前轨迹任务指令"
+                className="w-56 rounded border border-sky-500/60 bg-[var(--bg-elevated)] px-2 py-0.5 text-xs text-[var(--fg-primary)] outline-none"
+              />
+            </form>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setDraftTask(taskText);
+                setEditingTask(true);
+              }}
+              title="点击修改当前轨迹的任务语言指令"
+              className="group inline-flex min-w-0 items-center gap-1 rounded px-1.5 py-0.5 text-xs text-[var(--fg-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--fg-primary)] cursor-pointer"
+            >
+              <span className="truncate max-w-[260px]">{taskText}</span>
+              <Pencil className="h-3 w-3 shrink-0 opacity-60 group-hover:opacity-100 text-sky-400" />
+              {taskOverridden && <Badge variant="accent">已重标</Badge>}
+            </button>
+          )}
           {decision === 'keep' && <Badge variant="good">已保留</Badge>}
           {decision === 'drop' && <Badge variant="error">已剔除</Badge>}
-          {trim && (
+          {segmentCount > 0 ? (
+            <Badge variant="accent">
+              <Layers className="h-2.5 w-2.5" />
+              {segmentCount} 段子任务
+            </Badge>
+          ) : trim ? (
             <Badge variant="warn">
               <Scissors className="h-2.5 w-2.5" />
               裁剪 [{trim[0]}–{trim[1]}] ({trim[1] - trim[0] + 1}f)
             </Badge>
-          )}
+          ) : null}
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
@@ -384,8 +450,17 @@ export function CameraStage({
           </span>
         </div>
 
-        {/* Quick In / Out Trim Buttons */}
+        {/* Quick In / Out Trim + Subtask Split Buttons */}
         <div className="flex items-center gap-1.5">
+          <Button
+            variant="secondary"
+            size="xs"
+            onClick={onSplitSubtask}
+            title="在当前播放头按帧切分子任务 (快捷键 C)"
+          >
+            <Layers className="h-3 w-3 text-sky-400" />
+            <span>切子任务 (C)</span>
+          </Button>
           <Button variant="secondary" size="xs" onClick={onSetTrimIn} title="将当前帧设为裁剪起点 ([)">
             <span>设入点 [</span>
           </Button>

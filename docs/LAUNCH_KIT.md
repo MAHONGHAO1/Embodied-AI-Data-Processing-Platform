@@ -1,9 +1,10 @@
-# RoboData Studio v1.0.1 — Open-Source Launch Kit & Resume Bullets
+# RoboData Studio v1.1.0 — Open-Source Launch Kit & Resume Bullets
 
 > **Zero Fabricated Metrics**: Every single number below is directly backed by reproducible artifacts in this repository:
+> - **Real GitHub Pain-Driven `v1.1.0` Features**: Safe multi-dataset merge (`robodata merge`, curing LeRobot `#5576` time_base collision & `#3177` `FrameTimestampError`), visual task relabeling & `C`-key subtask segmentation (`split_episodes` or `dense_task_index`), automatic `meta/stats.json` (`q01/q99`) recomputation + zero-variance `NaN` warnings + `min_frames` guard (`tests/test_v110_production_workflows.py`).
 > - **9-Dataset Public HuggingFace Audit**: [`docs/PUBLIC_STUDIO_AUDIT.md`](PUBLIC_STUDIO_AUDIT.md) (`scripts/audit_studio_v1_public.py`)
 > - **Closed-Loop PushT Diffusion Policy Ablation**: [`docs/ABLATION_PUSHT.md`](ABLATION_PUSHT.md) (`scripts/ablation_pusht_cleaning.py`, RTX 3060, 50 fixed `gym-pusht/PushT-v0` seeds)
-> - **Live Studio Workflow GIF**: [`docs/assets/studio-demo-v1.gif`](assets/studio-demo-v1.gif) (1.18 MB, 16s)
+> - **Live Studio Workflow GIF**: [`docs/assets/studio-demo-v1.gif`](assets/studio-demo-v1.gif)
 
 ---
 
@@ -11,9 +12,14 @@
 
 **Attach**: `docs/assets/studio-demo-v1.gif` and `docs/assets/ablation-pusht-chart.png`
 
-> **Show & Tell: I audited 9 public LeRobot v3.0 datasets (84,566 frames) + ran a 50-seed PushT closed-loop cleaning ablation — built `RoboData Studio v1.0.1` (`pip install "robodata-workbench[all]"`)**
+> **Show & Tell: I built `RoboData Studio v1.1.0` — a zero-copy visual trimmer, subtask splitter & safe multi-dataset merger for LeRobot/OpenPI (`#5576`/`#3177`/`#2326`) + 50-seed PushT ablation proof (`pip install "robodata-workbench[all]"`)**
 >
-> Hey everyone! After repeatedly burning GPU hours training VLA/Diffusion policies on teleop datasets with silent dead-zones, frozen frames, and sensor spikes, I built **RoboData Studio** — a local, zero-copy visual dataset doctor & NLE trimmer for **LeRobot v2/v3, HuggingFace Hub, HDF5 (ALOHA/Robomimic), and ROS 2 MCAP** (pure Python, no ROS 2 install required).
+> Hey everyone! After seeing how often LeRobot/OpenPI teams get bitten by `FrameTimestampError` when merging multi-day datasets (`#5576`/`#3177`), stale `meta/stats.json` after trimming, painful task relabeling (`#2326`), and silent dead-zones/spikes in raw teleop runs, I shipped **RoboData Studio v1.1.0** (MIT, 100% read-only on source data, supports **LeRobot v2/v3, HF Hub, HDF5, and pure-Python ROS 2 `.mcap`**).
+>
+> **What it actually replaces in daily workflows:**
+> - **Safe Multi-Dataset Merge (`robodata merge` + UI modal)**: remaps mismatched camera keys (`cam_top -> cam_high`), blocks mismatched FPS/DoF, and preserves separate hardlinked v3.0 MP4 shards in `safe_sharded` mode (or integer-PTS `reencode_h264`) so heterogeneous video time-bases never trigger `FrameTimestampError`.
+> - **Keyboard NLE Trim, Task Relabel & `C`-Key Subtask Segmentation**: inline/batch relabeling + split long episodes into subtask segments exported either as separate episodes (universal ACT/Diffusion/VLA) or continuous episodes with per-frame `task_index` (long-horizon VLA).
+> - **Zero-Crash Training Handoff**: auto-recomputes full `meta/stats.json` (`q01/q99` + RGB stats), flags zero-variance `NaN` channels, enforces `min_frames` chunk protection, and supports `train/val` splits.
 >
 > **Two real experiments I ran to validate it:**
 > 1. **9 Public HF LeRobot v3.0 Audit (`389 episodes / 84,566 frames`)**: Every dataset opened zero-copy in `<500 ms` (Stage 1). **83/389 episodes (21.3%)** contain trimmable leading/trailing idle dead-zones — including **13.8% (1,650 frames)** in official `lerobot/svla_so101_pickplace` and **47.6%** in a community SO-101 dataset. Stage-2 SSE deep scan also flagged **3 camera blackout/freeze episodes** in a public ReBot dataset and single-frame tactile spikes in xHand sets.
@@ -113,6 +119,6 @@
 
 ## 5. 升级版简历 STAR 话术（3 条可直接替换）
 
-- **开源产品架构（零拷贝与全格式）**：主导设计并发布开源具身数据工作台 **RoboData Studio v1.0.1**（MIT，PyPI `robodata-workbench`），基于 FastAPI 常驻线程池 SSE + PyArrow 向量化 + `Tailwind/shadcn/TanStack/uPlot` 重构单屏审片与掐头去尾引擎；原生支持 LeRobot v2/v3、HuggingFace、HDF5 及纯 Python CDR 解析 ROS 2 `.mcap`（免装 ROS 2），源目录 100% 只读，9 个公开 HF 集 Stage 1 首屏全部 `< 500 ms`、切集 `< 50 ms`，支持 0.2s 硬链接逻辑导出或物理重切统一导出标准 LeRobot v3.0。
+- **开源产品架构（真实痛点闭环：零拷贝洗片 + 切子任务 + 多批次安全合并）**：主导设计并发布开源具身数据工作台 **RoboData Studio v1.1.0**（MIT，PyPI `robodata-workbench`），基于 FastAPI 常驻线程池 SSE + PyArrow 向量化 + `Tailwind/shadcn/TanStack/uPlot` 重构单屏工作台，原生支持 LeRobot v2/v3、HuggingFace、HDF5 及纯 Python ROS 2 `.mcap`（9 个公开 HF 集首屏 `< 500 ms`、切集 `< 50 ms`）；针对 LeRobot 社区高频崩溃痛点（`#5576/#3177/#2326`）落地**多批次安全合并**（支持跨源相机重映射、FPS/DoF 严格拦截与独立分片零漂移/统一整数 PTS 重编码）、**行内/批量改指令与 `C` 键长轨迹切分子任务**（独立子轨迹 / 长程按帧 `task_index` 双模式导出），以及导出自动重算完整 **`meta/stats.json`（含 `q01/q99` + 零方差防 NaN 预警）** 与 `min_frames` 保护。
 - **17 项具身质检与公开集审计**：建立涵盖 13 条确定性硬规则与 4 项遥操作软指标（首尾静止死区自动裁剪、动作 Jerk、夹爪抽搐、运动关联相机黑屏/冻帧）的 0–100 坏片置顶评分体系；在 9 个固定 SHA 的 HuggingFace 公开 LeRobot v3.0 数据集（389 条轨迹 / 84,566 帧）上端到端实测，检出 21.3%（83/389）轨迹含可无损裁减首尾死区（官方 `svla_so101_pickplace` 可省 13.8%）及社区集真实相机黑屏与单帧触觉毛刺，并通过 8/8 已知坏样本回归与跨平台 CI（Ubuntu/Windows + Playwright E2E）。
 - **下游策略闭环清洗消融实证**：基于 `lerobot/pusht` 与 `gym-pusht/PushT-v0` 在本地 RTX 3060 搭建 3 组对照闭环实验（相同 Visual DDIM Diffusion Policy、种子与 5,000 步预算），验证 RoboData Studio 在零真值标签下 6.81s 自动洗片实现坏片检测 Precision 98.1% / Recall 92.9% / F1 95.4% 并裁除 2,800 发呆帧，使 50 个相同评估种子的闭环平均峰值覆盖率由 **12.5% 提升至 58.8%（+46.3 pp，4.7×）**、成功率由 **0.0% 提升至 14.0%**、评估动作抖动 Jerk 降低 **56%**。
