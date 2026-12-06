@@ -96,7 +96,7 @@ def test_registry_ignores_unregistered_changed_and_outside_outputs(tmp_path):
               "fingerprint": dataset_fingerprint(staging)}
     marker.write_text(json.dumps(record), encoding="utf-8")
     found = conversion.latest_export(outputs)
-    assert found["path"] == found["output_path"] == str(staging)
+    assert Path(found["path"]).resolve() == Path(found["output_path"]).resolve() == staging.resolve()
     info.write_text("modified after fixture registration", encoding="utf-8")
     assert conversion.latest_export(outputs) is None
     record.update(output_path=str(tmp_path), fingerprint=dataset_fingerprint(tmp_path))

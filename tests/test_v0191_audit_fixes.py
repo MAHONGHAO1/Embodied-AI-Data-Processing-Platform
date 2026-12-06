@@ -281,7 +281,7 @@ def test_c3_verify_delivery_api_without_batch_id_returns_202(
     response = client.post("/api/runs", json={"operation": "verify_delivery", "archive_path": str(archive)})
     assert response.status_code == 202, response.text
     assert response.json()["run_id"] == "20261206T000000_verifydemo"
-    assert called["archive_path"] == str(archive)
+    assert Path(str(called["archive_path"])).resolve() == archive.resolve()
 
 
 def test_c4_cli_sarif_and_junit_write_into_output_dir_and_action_exports_report_dir(

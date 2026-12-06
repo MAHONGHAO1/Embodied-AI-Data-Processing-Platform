@@ -102,13 +102,21 @@ def pick_available_port(host: str, preferred_port: int, *, max_tries: int = 20) 
     """Return `(chosen_port, shifted)` finding the first bindable TCP port starting at `preferred_port`."""
     bind_host = host.strip() or "127.0.0.1"
     family = socket.AF_INET6 if ":" in bind_host else socket.AF_INET
+    probe_connect_host = "::1" if bind_host in {"::", "::0"} else ("127.0.0.1" if bind_host == "0.0.0.0" else bind_host)
     for offset in range(max(1, max_tries)):
         cand = preferred_port + offset
         if cand > 65535:
             break
+        # 1. Active listener check (works identically across Windows, Linux, and macOS BSD sockets)
+        with socket.socket(family, socket.SOCK_STREAM) as probe:
+            probe.settimeout(0.08)
+            try:
+                if probe.connect_ex((probe_connect_host, cand)) == 0:
+                    continue
+            except OSError:
+                pass
+        # 2. Exclusive bind check WITHOUT SO_REUSEADDR so occupied ports never slip through on macOS
         with socket.socket(family, socket.SOCK_STREAM) as sock:
-            if detect_os_family() != "windows":
-                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
                 sock.bind((bind_host, cand))
                 return cand, offset > 0
