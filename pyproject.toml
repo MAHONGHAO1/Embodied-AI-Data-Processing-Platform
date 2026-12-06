@@ -78,9 +78,11 @@ robodata = "robodata.cli:main"
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+[tool.hatch.build]
+artifacts = ["robodata/_frontend_dist/**"]
+
 [tool.hatch.build.targets.wheel]
 packages = ["robodata", "robodata_business"]
-artifacts = ["robodata/_frontend_dist/**"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
