@@ -12,9 +12,9 @@
 
 `robodata` bridges the gap between raw teleoperation capture and VLA training: open **LeRobot v2/v3**, **HuggingFace Hub**, **ALOHA/Robomimic/custom `.hdf5`**, or **ROS 2 `.mcap`** in place (zero copy, 100% read-only source), automatically float the worst demos to the top with **17 quality checks**, trim idle head/tail dead-zones with keyboard shortcuts, and export a clean **LeRobot v3.0** dataset ready for `lerobot-train` or OpenPI.
 
-![RoboData Studio v1.0 single-screen NLE workbench](docs/assets/studio-v1.0.0.png)
+![RoboData Studio v1.0.1 live workflow demo](docs/assets/studio-demo-v1.gif)
 
-> **RoboData Studio v1.0** — Built with `Tailwind CSS + shadcn/ui + TanStack Query/Virtual + uPlot`: `<800 ms` zero-copy Stage-1 open on 100 episodes, `<50 ms` zero-flash episode switching, background SSE video deep scan, 60fps synchronized multi-camera + joint telemetry scrubbing, and 1-click Before/After LeRobot v3.0 export.
+> **RoboData Studio v1.0.1** — Built with `Tailwind CSS + shadcn/ui + TanStack Query/Virtual + uPlot`: `<500 ms` zero-copy Stage-1 open across 9 real HuggingFace LeRobot v3.0 datasets, `<50 ms` zero-flash episode switching, background SSE video deep scan, 60fps synchronized multi-camera + joint telemetry scrubbing, and 1-click Before/After LeRobot v3.0 export.
 
 ---
 
@@ -68,10 +68,32 @@ Every episode receives a deterministic **0–100 quality score** (bad episodes a
 
 ---
 
-## Real-World Audit & Benchmarks
+## Real-World Proof: Closed-Loop Policy Ablation & 9-Dataset Audit
 
-- **Studio Engine Benchmark (100-episode LeRobot v3.0, Windows 11 / Python 3.12)**: Stage-1 zero-copy open **`< 800 ms`**, cached episode switch **`< 50 ms`**, 100-episode Stage-2 multi-thread SSE video deep scan **`< 6 s`**.
-- **Public HuggingFace LeRobot v3.0 Audit** (**9 datasets / 389 episodes / 84,566 frames**; [docs/CASE_STUDY.md](docs/CASE_STUDY.md)): 306/306 official episodes passed cleanly; `signal_step_spike` caught **3 genuine single-frame hardware tactile glitches** (`0 → -15 → 0`) in community xHand datasets with **0 false positives** across all 329 arm episodes.
+### 1. Closed-Loop PushT Diffusion Policy Ablation ([docs/ABLATION_PUSHT.md](docs/ABLATION_PUSHT.md))
+
+Injecting realistic teleop faults into HuggingFace `lerobot/pusht` (27.2% frozen/spike/high-jerk/blackout episodes + 70 head/tail idle dead-zones), **two clicks in RoboData Studio v1.0.1** (`drop_below_score < 80` + `adopt_all_trims`, **6.81 s**, zero ground-truth labels -> **98.1% precision / 92.9% recall / 95.4% F1**) lifted closed-loop **Visual DDIM Diffusion Policy** performance over **50 identical `gym-pusht/PushT-v0` seeds** (identical 5,000-step RTX 3060 budget):
+
+| Training Arm | Train Ep / Frames | Success Rate (50 seeds) | Mean Max Coverage | Eval Action Jerk |
+| --- | ---: | ---: | ---: | ---: |
+| **Arm A — Raw Dirty Teleop** | 206 / 28,730 | 0.0% | 12.5% | 15.27 px/s² |
+| **Arm B — RoboData Studio Auto-Cleaned** | 153 / 19,484 | **14.0% (+14.0 pp)** | **58.8% (+46.3 pp, 4.7×)** | **6.72 px/s² (-56%)** |
+| **Arm C — Clean `lerobot/pusht` Reference** | 206 / 25,650 | 10.0% | 57.1% | 7.07 px/s² |
+
+![PushT Closed-Loop Ablation Chart](docs/assets/ablation-pusht-chart.png)
+
+<details>
+<summary>Watch same-seed closed-loop PushT rollout comparison (Seed #1039: Arm A Dirty vs Arm B RoboData Cleaned)</summary>
+
+![Arm A Dirty vs Arm B RoboData Cleaned Rollout](docs/assets/ablation-pusht-rollout.gif)
+
+</details>
+
+### 2. 9 Public HuggingFace LeRobot v3.0 Datasets 17-Check Audit ([docs/PUBLIC_STUDIO_AUDIT.md](docs/PUBLIC_STUDIO_AUDIT.md))
+
+- **389 episodes / 84,566 frames** across 9 pinned official & community datasets: every dataset opened zero-copy in **`< 500 ms`** (Stage 1, max `478 ms`).
+- **Head/Tail Idle Dead-Zone Waste**: **83/389 episodes (21.3%)** carry redundant idle frames — including **13.8% (1,650f)** in official `lerobot/svla_so101_pickplace` and **47.6%** in community `Lemon139143/so101-task001`.
+- **Real-World Anomalies Surfaced**: Stage-2 deep scan flagged **3 camera freeze/blackout episodes** in `geonmin-kim/rebot-5shot-train-noaruco`, plus tactile spikes & gripper chatter in `TAPTIC` / `NOHAPTIC` xHand datasets (see also [docs/CASE_STUDY.md](docs/CASE_STUDY.md)).
 
 Drop the composite GitHub Action into any repository ([docs/CI_INTEGRATION.md](docs/CI_INTEGRATION.md)):
 
@@ -92,7 +114,9 @@ Drop the composite GitHub Action into any repository ([docs/CI_INTEGRATION.md](d
 | --- | --- |
 | [spec.md](spec.md) | RoboData v1.0 Studio product & architecture specification |
 | [docs/RULES.md](docs/RULES.md) | Deterministic quality rules, exact formulas, and tolerances |
-| [docs/CASE_STUDY.md](docs/CASE_STUDY.md) | Real-world HuggingFace LeRobot v3.0 audit report |
+| [docs/ABLATION_PUSHT.md](docs/ABLATION_PUSHT.md) | Closed-loop PushT Diffusion Policy cleaning ablation (RTX 3060, 50 seeds) |
+| [docs/PUBLIC_STUDIO_AUDIT.md](docs/PUBLIC_STUDIO_AUDIT.md) | Studio v1.0.1 17-check audit across 9 public HuggingFace LeRobot v3.0 datasets |
+| [docs/CASE_STUDY.md](docs/CASE_STUDY.md) | Hard-gate CLI HuggingFace audit report (`RULE_VERSION 0.4.0`) |
 | [docs/DATA_CONTRACT.md](docs/DATA_CONTRACT.md) | `QUALITY_REPORT.json` / `QUALITY_REPORT.md` schema |
 | [docs/ADAPTER_CONTRACT.md](docs/ADAPTER_CONTRACT.md) | Source adapter interface (`detect`, `preflight`, `prepare`) |
 | [docs/CI_INTEGRATION.md](docs/CI_INTEGRATION.md) | Exit codes, JUnit/SARIF output, and GitHub Action |

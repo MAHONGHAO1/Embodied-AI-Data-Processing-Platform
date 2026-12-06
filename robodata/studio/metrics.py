@@ -138,8 +138,9 @@ def _detect_signal_spikes(matrix: np.ndarray, max_step_delta: float = 0.0) -> li
         out_jump = diffs[1:]   # (n-2, D): step out of frame t
         bridge = np.abs(matrix[2:] - matrix[:-2])  # distance between neighbors t-1 and t+1
         min_edge = np.minimum(in_jump, out_jump)
-        # Bilateral impulse candidate: both sides are >= 3.5x the bridge across t
-        bilateral = (min_edge >= 0.25) & (min_edge > np.maximum(bridge * 3.5, 1e-4))
+        # Bilateral impulse candidate: both sides are >= 2.5 AND >= 5.0x the bridge across t
+        # (aligned with quality.py's proven 0-false-positive calibration across radian & degree arms!)
+        bilateral = (min_edge >= 2.5) & (min_edge > np.maximum(bridge * 5.0, 1e-4))
         # Mask out candidate spike edges when computing per-channel baseline step
         edge_is_candidate = np.zeros_like(diffs, dtype=bool)
         edge_is_candidate[:-1] |= bilateral
@@ -154,7 +155,9 @@ def _detect_signal_spikes(matrix: np.ndarray, max_step_delta: float = 0.0) -> li
                 baseline[d] = float(np.median(diffs[:, d]))
 
         scale = np.maximum(baseline, 1e-3)
-        spike_mask = bilateral & (min_edge > np.maximum(scale * 12.0, 1.5))
+        # Also guard against normal large-span degree motion (require >= 15x baseline AND >= 0.08 * channel span)
+        chan_span = np.ptp(matrix, axis=0)
+        spike_mask = bilateral & (min_edge > np.maximum.reduce([scale * 15.0, np.full_like(scale, 2.5), chan_span * 0.08]))
         hit_rows = np.flatnonzero(spike_mask.any(axis=1))
         seen_rows = {f["row_index"] for f in findings}
         for r in hit_rows[:12]:

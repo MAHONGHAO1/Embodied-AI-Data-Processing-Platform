@@ -12,9 +12,9 @@
 
 `robodata` 专注解决「真机遥操作采完数据 → 开训 VLA 之前」的脏数据清洗痛点：原地零拷贝秒开 **LeRobot v2/v3**、**HuggingFace 仓库**、**ALOHA/Robomimic/自定义 `.hdf5`** 与 **ROS 2 `.mcap`**（原目录 100% 只读零修改），自动执行 **17 项具身遥操作体检**并把烂片排到最前，用剪映式快捷键极速剔除废片、掐头去尾裁掉发呆死区，一键导出干净的标准 **LeRobot v3.0** 训练集。
 
-![RoboData Studio v1.0 单屏导播台](docs/assets/studio-v1.0.0.png)
+![RoboData Studio v1.0.1 端到端实录动图](docs/assets/studio-demo-v1.gif)
 
-> **RoboData Studio v1.0** —— 基于 `Tailwind CSS + shadcn/ui + TanStack Query/Virtual + uPlot` 重构：百条数据集首屏 `<800 ms` 零拷贝秒开、切集 `<50 ms` 零白屏、后台常驻线程池 SSE 流式视频深检、60fps 多视角视频与波形联动，并附带清洗前后对比战报卡。
+> **RoboData Studio v1.0.1** —— 基于 `Tailwind CSS + shadcn/ui + TanStack Query/Virtual + uPlot` 重构：9 个公开 HuggingFace LeRobot v3.0 数据集 Stage 1 首屏全部 `<500 ms` 零拷贝秒开、切集 `<50 ms` 零白屏、后台常驻线程池 SSE 流式视频深检、60fps 多视角视频与波形联动，并附带清洗前后对比战报卡。
 
 ---
 
@@ -68,10 +68,32 @@ robodata check --hf-repo lerobot/svla_so101_pickplace --max-episodes 5
 
 ---
 
-## 实测性能与公开集审计
+## 硬核实证：闭环策略训练消融实验 & 9 个公开集 17 项审计
 
-- **Studio 百条性能基准（Windows 11 / Python 3.12）**：Stage 1 首屏零拷贝秒开 **`< 800 ms`**，切集响应 **`< 50 ms`**（0 白屏），100 条后台 SSE 视频深检 **`< 6 s`**。
-- **HuggingFace LeRobot v3.0 公开集审计**（**9 个数据集 / 389 条轨迹 / 84,566 帧**，详见 [docs/CASE_STUDY.md](docs/CASE_STUDY.md)）：官方集 306/306 全部通过；在社区灵巧手数据集中精准抓出 **3 条真实单帧触觉毛刺**（`0 → -15 → 0`），全部 329 条机械臂轨迹保持 **0 误报**。
+### 1. PushT 闭环扩散策略清洗消融实验（[docs/ABLATION_PUSHT.md](docs/ABLATION_PUSHT.md)）
+
+在 HuggingFace 官方 `lerobot/pusht` 注入真实数采故障（27.2% 死锁/单帧毛刺/高频抖动/黑屏脏轨迹 + 70 条首尾发呆死区），在**完全不给任何真值标签**的前提下，用 **RoboData Studio v1.0.1 两键自动洗片**（`剔除 <80 分` + `全集掐头去尾`，耗时 **6.81 秒**，坏片捕获 **Precision 98.1% / Recall 92.9% / F1 95.4%**）。三组数据用**完全相同的 Visual DDIM Diffusion Policy、随机种子与 RTX 3060 5,000 步算力预算**训练，在 **50 个固定 `gym-pusht/PushT-v0` 闭环仿真种子**上实测：
+
+| 实验组 | 训练轨迹 / 帧数 | 50-Seed 闭环成功率 | 平均峰值覆盖率 | 评估动作抖动 Jerk |
+| --- | ---: | ---: | ---: | ---: |
+| **Arm A — 未清洗脏遥操作数据** | 206 / 28,730 | 0.0% | 12.5% | 15.27 px/s² |
+| **Arm B — RoboData Studio 两键自动清洗** | 153 / 19,484 | **14.0%（+14.0 pp）** | **58.8%（+46.3 pp，提升 4.7×）** | **6.72 px/s²（-56%）** |
+| **Arm C — Clean `lerobot/pusht` 基准上限** | 206 / 25,650 | 10.0% | 57.1% | 7.07 px/s² |
+
+![PushT 闭环清洗消融实验对比图](docs/assets/ablation-pusht-chart.png)
+
+<details>
+<summary>展开查看同种子（Seed #1039）闭环仿真对比动图：Arm A 未清洗 vs Arm B RoboData 自动清洗</summary>
+
+![Arm A 未清洗 vs Arm B RoboData 自动清洗同种子对比](docs/assets/ablation-pusht-rollout.gif)
+
+</details>
+
+### 2. 9 个公开 HuggingFace LeRobot v3.0 数据集 17 项实测（[docs/PUBLIC_STUDIO_AUDIT.md](docs/PUBLIC_STUDIO_AUDIT.md)）
+
+- **389 条轨迹 / 84,566 帧**全量体检：全部 9 个公开集 Stage 1 零拷贝秒开耗时均 **`< 500 ms`**（最大 `478 ms`）。
+- **首尾静止死区普遍浪费算力**：**83/389 条轨迹（21.3%）**存在显著首尾发呆帧——其中官方 `lerobot/svla_so101_pickplace` 可无损裁掉 **13.8%（1,650 帧）**，社区 `Lemon139143/so101-task001` 高达 **47.6%**。
+- **真实坏片自动浮出**：后台 Stage 2 深检在 `geonmin-kim/rebot-5shot-train-noaruco` 检出 **3 条相机黑屏/冻帧轨迹**，并在 `TAPTIC` / `NOHAPTIC` 灵巧手数据集中检出单帧触觉毛刺与夹爪抽搐（历史硬门禁详报见 [docs/CASE_STUDY.md](docs/CASE_STUDY.md)）。
 
 ---
 
@@ -81,7 +103,9 @@ robodata check --hf-repo lerobot/svla_so101_pickplace --max-episodes 5
 | --- | --- |
 | [spec.md](spec.md) | RoboData v1.0 Studio 产品与架构方案定稿 |
 | [docs/RULES.md](docs/RULES.md) | 确定性判据公式与容差 |
-| [docs/CASE_STUDY.md](docs/CASE_STUDY.md) | HuggingFace 公开 LeRobot v3.0 实测审计报告 |
+| [docs/ABLATION_PUSHT.md](docs/ABLATION_PUSHT.md) | PushT 扩散策略闭环清洗消融实验报告（RTX 3060，50-seed） |
+| [docs/PUBLIC_STUDIO_AUDIT.md](docs/PUBLIC_STUDIO_AUDIT.md) | Studio v1.0.1 对 9 个公开 HuggingFace LeRobot v3.0 集的 17 项实测审计 |
+| [docs/CASE_STUDY.md](docs/CASE_STUDY.md) | 命令行硬门禁公开集实测报告（`RULE_VERSION 0.4.0`） |
 | [docs/DATA_CONTRACT.md](docs/DATA_CONTRACT.md) | `QUALITY_REPORT.json` / `.md` 交付契约结构 |
 | [docs/ADAPTER_CONTRACT.md](docs/ADAPTER_CONTRACT.md) | 数据源适配器接口契约 |
 | [docs/CI_INTEGRATION.md](docs/CI_INTEGRATION.md) | CI 退出码、JUnit/SARIF 输出与 GitHub Action 接入 |
