@@ -114,6 +114,26 @@ def _identity(pid: int | None) -> str | None:
             return str((created.dwHighDateTime << 32) | created.dwLowDateTime)
         finally:
             kernel.CloseHandle(handle)
+    if sys.platform == "darwin":
+        try:
+            proc = subprocess.run(
+                ["ps", "-o", "state=,lstart=", "-p", str(int(pid))],
+                capture_output=True,
+                text=True,
+                timeout=3,
+                check=False,
+            )
+            if proc.returncode != 0:
+                return None
+            line = proc.stdout.strip()
+            if not line:
+                return None
+            parts = line.split(None, 1)
+            if not parts or "Z" in parts[0]:
+                return None
+            return parts[1].strip() if len(parts) > 1 else line
+        except (OSError, subprocess.SubprocessError):
+            return None
     try:
         stat = Path(f"/proc/{pid}/stat").read_text()
         parts = stat[stat.rfind(")") + 2:].split()
@@ -277,7 +297,7 @@ class _ProcessTree:
             import signal
             try:
                 os.killpg(self.pid, signal.SIGKILL)
-            except ProcessLookupError:
+            except (ProcessLookupError, PermissionError):
                 pass
             self.pid = None
 
@@ -422,7 +442,10 @@ def _terminate_identity(pid: int, identity: str | None) -> None:
                 kernel.CloseHandle(handle)
     else:
         import signal
-        os.kill(pid, signal.SIGKILL)
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
 
 
 def _state_from_directory(directory: Path, *, mark_interrupted: bool = True) -> dict:

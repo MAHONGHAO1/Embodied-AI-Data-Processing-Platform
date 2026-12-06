@@ -62,7 +62,21 @@ jobs:
       - name: Install locked dependencies
         run: uv sync --locked --extra all
       - name: Run tests
-        run: uv run --locked --extra all python -m pytest -q
+        run: uv run --locked --extra all python -m pytest -q --junitxml=pytest-results.xml
+      - name: Emit failure annotations
+        if: failure()
+        shell: bash
+        run: |
+          python -c "
+          import xml.etree.ElementTree as ET, pathlib
+          p = pathlib.Path('pytest-results.xml')
+          if p.is_file():
+            for tc in ET.parse(p).findall('.//testcase'):
+              f = tc.find('failure') or tc.find('error')
+              if f is not None:
+                msg = (f.get('message') or f.text or '').replace('\n', ' ')[:300]
+                print(f'::error title={tc.get(\"classname\")}.{tc.get(\"name\")}::{msg}')
+          "
       - name: Verify the known-bad fixtures
         # 判据引擎改坏了，pytest 未必看得出来；这一步直接验 8 个反例是否仍被拦下。
         run: uv run --locked --extra all robodata verify-fixtures
