@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { Layers, Scissors, Trash2, X } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { cn } from '../../lib/utils';
@@ -30,7 +31,37 @@ export function SubtaskBar({
   onDeleteSegment,
   onClearSegments,
 }: SubtaskBarProps) {
+  const [drafts, setDrafts] = useState<string[]>(() => segments.map((s) => s.task));
+  const [focusedIdx, setFocusedIdx] = useState<number | null>(null);
+
+  const segSignature = segments.map((s) => `${s.start}:${s.end}:${s.task}`).join('|');
+
+  useEffect(() => {
+    setDrafts((prev) =>
+      segments.map((seg, idx) =>
+        focusedIdx === idx && prev[idx] !== undefined ? prev[idx] : seg.task,
+      ),
+    );
+  }, [segSignature, focusedIdx]); // eslint-disable-line react-hooks/exhaustive-deps
+
   if (segments.length === 0) return null;
+
+  const commitDraft = (idx: number) => {
+    const seg = segments[idx];
+    if (!seg) return;
+    const raw = drafts[idx] ?? seg.task;
+    const cleaned = raw.trim();
+    if (!cleaned) {
+      // Revert blank input back to previous valid task label
+      setDrafts((prev) => prev.map((v, i) => (i === idx ? seg.task : v)));
+      return;
+    }
+    if (cleaned !== seg.task) {
+      onUpdateSegmentTask(idx, cleaned);
+    } else if (raw !== cleaned) {
+      setDrafts((prev) => prev.map((v, i) => (i === idx ? cleaned : v)));
+    }
+  };
 
   return (
     <div className="shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-elevated)]/80 px-3 py-1.5">
@@ -39,7 +70,7 @@ export function SubtaskBar({
           <Layers className="h-3.5 w-3.5 text-sky-400" />
           <span>子任务切段 ({segments.length} 段)</span>
           <span className="text-[10px] text-[var(--fg-muted)]">
-            · 播放头停在任意帧按 C 继续切分，导出时可选拆成独立子轨迹或长程按帧 task_index
+            · 播放头停在任意帧按 C 继续切分，输入后按回车或失焦保存
           </span>
         </div>
         <div className="flex items-center gap-1">
@@ -58,6 +89,7 @@ export function SubtaskBar({
         {segments.map((seg, idx) => {
           const isActive = currentFrame >= seg.start && currentFrame <= seg.end;
           const len = seg.end - seg.start + 1;
+          const value = drafts[idx] ?? seg.task;
           return (
             <div
               key={`${seg.start}-${seg.end}-${idx}`}
@@ -77,8 +109,31 @@ export function SubtaskBar({
               </button>
               <input
                 type="text"
-                value={seg.task}
-                onChange={(e) => onUpdateSegmentTask(idx, e.target.value)}
+                value={value}
+                onFocus={() => setFocusedIdx(idx)}
+                onChange={(e) => {
+                  const nextVal = e.target.value;
+                  setDrafts((prev) => {
+                    const copy = [...prev];
+                    copy[idx] = nextVal;
+                    return copy;
+                  });
+                }}
+                onBlur={() => {
+                  setFocusedIdx((cur) => (cur === idx ? null : cur));
+                  commitDraft(idx);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    commitDraft(idx);
+                    (e.currentTarget as HTMLInputElement).blur();
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setDrafts((prev) => prev.map((v, i) => (i === idx ? seg.task : v)));
+                    (e.currentTarget as HTMLInputElement).blur();
+                  }
+                }}
                 aria-label={`子任务 ${idx + 1} 指令`}
                 className="min-w-[90px] flex-1 rounded bg-black/20 px-1.5 py-0.5 text-[11px] text-[var(--fg-primary)] outline-none focus:ring-1 focus:ring-sky-400"
                 placeholder="输入该段子任务指令…"

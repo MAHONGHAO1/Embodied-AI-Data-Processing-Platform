@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   FolderGit2,
@@ -46,15 +46,39 @@ export function MergeModal({
   const [minFrames, setMinFrames] = useState('16');
   const [skipShort, setSkipShort] = useState(true);
   const [valRatio, setValRatio] = useState('0');
+  const [targetWidth, setTargetWidth] = useState('');
+  const [targetHeight, setTargetHeight] = useState('');
 
   const [merging, setMerging] = useState(false);
   const [mergeError, setMergeError] = useState('');
   const [result, setResult] = useState<MergeRunResponse | null>(null);
 
+  useEffect(() => {
+    if (!open) return;
+    setResult(null);
+    setMergeError('');
+    setProbeError('');
+    if (initialSourcePath) {
+      setSources((prev) => {
+        if (!prev[0]?.trim()) {
+          return [initialSourcePath, ...prev.slice(1)];
+        }
+        return prev;
+      });
+    }
+  }, [open, initialSourcePath]);
+
+  const invalidateProbe = () => {
+    setProbe(null);
+    setCameraRemaps({});
+    setTaskOverrides({});
+    setMergeError('');
+    setResult(null);
+  };
+
   const updateSource = (idx: number, val: string) => {
     setSources((prev) => prev.map((s, i) => (i === idx ? val : s)));
-    setProbe(null);
-    setResult(null);
+    invalidateProbe();
   };
 
   const handleProbe = async () => {
@@ -71,6 +95,7 @@ export function MergeModal({
       const res = await studioApi.probeMerge(clean);
       setProbe(res);
       setCameraRemaps(res.suggested_camera_remaps || {});
+      setTaskOverrides({});
     } catch (err) {
       setProbeError(err instanceof Error ? err.message : '预检失败');
     } finally {
@@ -85,15 +110,19 @@ export function MergeModal({
     setMergeError('');
     setResult(null);
     try {
+      const parsedW = targetWidth.trim() ? Math.max(16, Number(targetWidth) || 0) : undefined;
+      const parsedH = targetHeight.trim() ? Math.max(16, Number(targetHeight) || 0) : undefined;
       const res = await studioApi.runMerge({
         sources: clean,
         output_dir: outputDir.trim() || undefined,
         mode,
         camera_remaps: cameraRemaps,
         task_overrides: taskOverrides,
-        min_frames: Math.max(1, Number(minFrames) || 1),
+        min_frames: Math.max(1, Math.min(10000, Number(minFrames) || 1)),
         skip_short: skipShort,
         val_ratio: Math.max(0, Math.min(0.45, Number(valRatio) || 0)),
+        target_width: mode === 'reencode_h264' && parsedW ? parsedW : undefined,
+        target_height: mode === 'reencode_h264' && parsedH ? parsedH : undefined,
       });
       setResult(res);
     } catch (err) {
@@ -125,7 +154,10 @@ export function MergeModal({
             <Button
               variant="ghost"
               size="xs"
-              onClick={() => setSources((prev) => [...prev, ''])}
+              onClick={() => {
+                setSources((prev) => [...prev, '']);
+                invalidateProbe();
+              }}
             >
               <Plus className="h-3 w-3" />
               <span>增加源集</span>
@@ -147,7 +179,7 @@ export function MergeModal({
                   size="icon"
                   onClick={() => {
                     setSources((prev) => prev.filter((_, i) => i !== idx));
-                    setProbe(null);
+                    invalidateProbe();
                   }}
                 >
                   <Trash2 className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
@@ -209,7 +241,7 @@ export function MergeModal({
             <div className="space-y-2">
               {probe.sources.map((src, sIdx) => (
                 <div
-                  key={src.path}
+                  key={`${sIdx}-${src.path}`}
                   className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-2.5 text-[11px]"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -229,7 +261,9 @@ export function MergeModal({
                       className="w-56 rounded border border-[var(--border-subtle)] bg-black/20 px-2 py-0.5 text-[11px] text-[var(--fg-primary)] outline-none focus:border-sky-400"
                     />
                   </div>
-                  {sIdx > 0 && src.cameras.some((c) => !probe.canonical_cameras.includes(c)) && (
+                  {sIdx > 0 &&
+                    (src.cameras.some((c) => !probe.canonical_cameras.includes(c)) ||
+                      probe.canonical_cameras.some((c) => !src.cameras.includes(c))) && (
                     <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-[var(--border-subtle)] pt-2">
                       <span className="text-[var(--warn)]">相机映射对齐：</span>
                       {src.cameras.map((srcCam) => {
@@ -320,11 +354,26 @@ export function MergeModal({
             <div className="grid grid-cols-3 gap-2 text-xs">
               <div className="space-y-1">
                 <label className="text-[11px] text-[var(--fg-muted)]">最短轨迹保护 (min_frames)</label>
-                <Input type="number" min={1} value={minFrames} onChange={(e) => setMinFrames(e.target.value)} />
+                <Input
+                  type="number"
+                  min={1}
+                  max={10000}
+                  aria-label="合并最短轨迹保护"
+                  value={minFrames}
+                  onChange={(e) => setMinFrames(e.target.value)}
+                />
               </div>
               <div className="space-y-1">
                 <label className="text-[11px] text-[var(--fg-muted)]">验证集切分比例 (0–0.45)</label>
-                <Input type="number" step="0.05" min={0} max={0.45} value={valRatio} onChange={(e) => setValRatio(e.target.value)} />
+                <Input
+                  type="number"
+                  step="0.05"
+                  min={0}
+                  max={0.45}
+                  aria-label="合并验证集切分比例"
+                  value={valRatio}
+                  onChange={(e) => setValRatio(e.target.value)}
+                />
               </div>
               <div className="flex items-end pb-2">
                 <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--fg-secondary)] cursor-pointer">
@@ -338,6 +387,35 @@ export function MergeModal({
                 </label>
               </div>
             </div>
+
+            {mode === 'reencode_h264' && (
+              <div className="grid grid-cols-2 gap-2 text-xs">
+                <div className="space-y-1">
+                  <label className="text-[11px] text-[var(--fg-muted)]">目标宽度（可选，留空沿用源 #0）</label>
+                  <Input
+                    type="number"
+                    min={16}
+                    max={4096}
+                    aria-label="目标视频宽度"
+                    placeholder="例如：640"
+                    value={targetWidth}
+                    onChange={(e) => setTargetWidth(e.target.value)}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[11px] text-[var(--fg-muted)]">目标高度（可选，留空沿用源 #0）</label>
+                  <Input
+                    type="number"
+                    min={16}
+                    max={4096}
+                    aria-label="目标视频高度"
+                    placeholder="例如：480"
+                    value={targetHeight}
+                    onChange={(e) => setTargetHeight(e.target.value)}
+                  />
+                </div>
+              </div>
+            )}
 
             <div className="space-y-1">
               <label className="text-[11px] text-[var(--fg-muted)]">目标合并目录（留空则自动写入默认导出目录）</label>

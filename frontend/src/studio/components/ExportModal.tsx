@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -53,6 +53,13 @@ export function ExportModal({
   const [error, setError] = useState('');
   const [copiedCmd, setCopiedCmd] = useState(false);
 
+  useEffect(() => {
+    if (open) {
+      setResult(null);
+      setError('');
+    }
+  }, [open]);
+
   const s = session.summary;
   const hasSegments = (s.segmented_episodes ?? 0) > 0;
   const plannedEpisodes =
@@ -69,7 +76,7 @@ export function ExportModal({
         output_dir: outputDir.trim() || undefined,
         mode,
         subtask_mode: subtaskMode,
-        min_frames: Math.max(1, Number(minFrames) || 1),
+        min_frames: Math.max(1, Math.min(10000, Number(minFrames) || 1)),
         skip_short: skipShort,
         val_ratio: Math.max(0, Math.min(0.45, Number(valRatio) || 0)),
       });
@@ -262,16 +269,39 @@ export function ExportModal({
         )}
 
         {/* Zero-Crash Training Guardrails */}
+        {(s.short_episodes_count ?? 0) > 0 && (
+          <div className="mb-3 flex items-center gap-2 rounded-md border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-300">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+            <span>
+              检测到 <strong>{s.short_episodes_count}</strong> 条轨迹或切段短于 16 帧（低于常见 ACT/Diffusion chunk_size），勾选“自动跳过过短片段”可防训练采样崩溃。
+            </span>
+          </div>
+        )}
         <div className="mb-3 grid grid-cols-3 gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-2.5 text-xs">
           <div className="space-y-1">
             <label className="text-[11px] text-[var(--fg-muted)]" title="防 ACT/Diffusion chunk_size 采样崩溃">
               最短帧保护 (min_frames)
             </label>
-            <Input type="number" min={1} value={minFrames} onChange={(e) => setMinFrames(e.target.value)} />
+            <Input
+              type="number"
+              min={1}
+              max={10000}
+              aria-label="最短帧保护"
+              value={minFrames}
+              onChange={(e) => setMinFrames(e.target.value)}
+            />
           </div>
           <div className="space-y-1">
             <label className="text-[11px] text-[var(--fg-muted)]">验证集切分比例 (val_ratio)</label>
-            <Input type="number" step="0.05" min={0} max={0.45} value={valRatio} onChange={(e) => setValRatio(e.target.value)} />
+            <Input
+              type="number"
+              step="0.05"
+              min={0}
+              max={0.45}
+              aria-label="验证集切分比例"
+              value={valRatio}
+              onChange={(e) => setValRatio(e.target.value)}
+            />
           </div>
           <div className="flex items-end pb-2">
             <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--fg-secondary)] cursor-pointer">

@@ -421,8 +421,12 @@ function StudioWorkbench() {
 
   const handleUpdateSegmentTask = useCallback(
     (idx: number, task: string) => {
-      const next = currentSegments.map((s, i) => (i === idx ? { ...s, task } : s));
-      void applyCurationPatch({ segments: { [String(selectedEp)]: next } }, false);
+      const cleaned = task.trim();
+      if (!cleaned) return;
+      const cur = currentSegments[idx];
+      if (!cur || cur.task === cleaned) return;
+      const next = currentSegments.map((s, i) => (i === idx ? { ...s, task: cleaned } : s));
+      void applyCurationPatch({ segments: { [String(selectedEp)]: next } }, true);
     },
     [currentSegments, applyCurationPatch, selectedEp],
   );
@@ -444,6 +448,7 @@ function StudioWorkbench() {
     async (payload: { task_text?: string; find_text?: string; replace_text?: string }) => {
       if (!session) return;
       const targetSessionId = session.session_id;
+      await patchQueueRef.current.catch(() => {});
       const res = await studioApi.batchAction(targetSessionId, {
         action: 'relabel_tasks',
         ...payload,
@@ -453,6 +458,7 @@ function StudioWorkbench() {
           ? { ...prev, recipe: res.recipe, summary: res.summary }
           : prev,
       );
+      setUndoStack([]);
       showToast(`已批量修改 ${res.affected} 条轨迹的任务指令`);
     },
     [session, showToast],
@@ -497,6 +503,7 @@ function StudioWorkbench() {
       const targetSessionId = session.session_id;
       setBusyBatch(true);
       try {
+        await patchQueueRef.current.catch(() => {});
         const res = await studioApi.batchAction(targetSessionId, { action, score_threshold });
         setSession((prev) =>
           prev && prev.session_id === targetSessionId
@@ -532,6 +539,8 @@ function StudioWorkbench() {
         handleUndo();
         return;
       }
+      // Never hijack browser/OS modifier shortcuts like Ctrl+C, Ctrl+X, Ctrl+A, Ctrl+S, Alt+...
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
 
       switch (e.key) {
         case 'ArrowUp':
@@ -806,7 +815,7 @@ function StudioWorkbench() {
 
       {session && (
         <ExportModal
-          key={session.session_id}
+          key={`export-${session.session_id}`}
           open={exportModal}
           onOpenChange={setExportModal}
           session={session}
@@ -817,6 +826,7 @@ function StudioWorkbench() {
 
       {session && (
         <RelabelModal
+          key={`relabel-${session.session_id}`}
           open={relabelModal}
           onOpenChange={setRelabelModal}
           keptCount={session.summary.episodes_after}
@@ -827,7 +837,11 @@ function StudioWorkbench() {
       <MergeModal
         open={mergeModal}
         onOpenChange={setMergeModal}
-        initialSourcePath={session?.source_kind === 'local' ? session.root_path : undefined}
+        initialSourcePath={
+          session && (session.source_kind === 'local' || session.source_kind === 'demo')
+            ? session.root_path
+            : undefined
+        }
         defaultExportRoot={defaultExportRoot}
         onOpenMergedDataset={(path) => void handleOpenDataset({ kind: 'local', path })}
       />

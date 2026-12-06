@@ -16,11 +16,13 @@ from pathlib import Path
 import av
 from fastapi.testclient import TestClient
 import numpy as np
+import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
 from robodata.cli import main as cli_main
+from robodata.studio.curation import verify_exported_timestamps
 from robodata.studio.engine import StudioManager
 from robodata.studio.merge import merge_lerobot_datasets, probe_merge_sources
 from robodata.web import create_app
@@ -215,9 +217,11 @@ def test_relabel_subtask_dual_modes_stats_json_and_min_frames(tmp_path: Path) ->
         assert key in stats["action"]
     assert len(stats["observation.images.cam_high"]["mean"]) == 3
 
-    tasks_tbl = pq.read_table(out_split / "meta" / "tasks.parquet").to_pylist()
-    task_texts = {r["task"] for r in tasks_tbl}
+    tasks_df = pd.read_parquet(out_split / "meta" / "tasks.parquet")
+    assert "task_index" in tasks_df.columns
+    task_texts = {str(t) for t in tasks_df.index.tolist()}
     assert task_texts == {"reach and grasp", "pour water", "place back", "pick red cube"}
+    assert int(tasks_df.loc["reach and grasp", "task_index"]) == 0
 
     # 5. Export Mode B: dense_task_index -> keeps 2 continuous episodes, ep #0 switches task_index 0->1->2 per frame!
     out_dense = tmp_path / "out_dense"
@@ -367,3 +371,178 @@ def test_cli_merge_and_studio_api_merge(tmp_path: Path) -> None:
     assert r_run.status_code == 200
     assert r_run.json()["episodes_merged"] == 2
     assert r_run.json()["timestamp_verification"]["ok"] is True
+
+    # Red-team: --probe-only must succeed WITHOUT -o
+    assert cli_main(["merge", str(ds_a), str(ds_b), "--probe-only"]) == 0
+
+    # Red-team: invalid non-integer remap key returns clean 422, not 500
+    r_bad_key = client.post(
+        "/api/studio/merge/run",
+        json={
+            "sources": [str(ds_a), str(ds_b)],
+            "output_dir": str(tmp_path / "bad_key_out"),
+            "camera_remaps": {"not_an_int": {"a": "b"}},
+        },
+    )
+    assert r_bad_key.status_code == 422
+    assert not (tmp_path / "bad_key_out").exists()
+
+
+def test_v111_redteam_regressions_tasks_nan_gaps_remaps_and_cleanup(tmp_path: Path) -> None:
+    # 1. Official LeRobot v3.0 index-based tasks.parquet with multi-subtask frames survives merge!
+    ds_idx = _make_synthetic_lerobot_v3(
+        tmp_path / "idx_tasks_a",
+        fps=20,
+        n_episodes=1,
+        frames_per_ep=40,
+        camera_key="observation.images.up",
+        task_text="phase one",
+    )
+    # Rewrite meta/tasks.parquet in official index-based format with 2 subtasks
+    pd.DataFrame({"task_index": [0, 1]}, index=pd.Index(["phase one", "phase two"])).to_parquet(
+        ds_idx / "meta" / "tasks.parquet", index=True
+    )
+    data_path = ds_idx / "data" / "chunk-000" / "file-000.parquet"
+    df_data = pd.read_parquet(data_path)
+    df_data.loc[df_data["frame_index"] >= 20, "task_index"] = 1
+    df_data.to_parquet(data_path, index=False)
+
+    ds_other_cam = _make_synthetic_lerobot_v3(
+        tmp_path / "idx_tasks_b",
+        fps=20,
+        n_episodes=1,
+        frames_per_ep=40,
+        camera_key="observation.images.front",
+        task_text="other batch task",
+    )
+
+    # Positional 1-to-1 fallback must suggest mapping "front" -> "up" even when names don't share keywords
+    probe = probe_merge_sources([ds_idx, ds_other_cam])
+    assert probe["can_merge"] is True
+    assert probe["suggested_camera_remaps"]["1"]["observation.images.front"] == "observation.images.up"
+
+    out_merged = tmp_path / "merged_idx_tasks"
+    res_m = merge_lerobot_datasets(
+        [ds_idx, ds_other_cam],
+        output_dir=out_merged,
+        camera_remaps={1: {"observation.images.front": "observation.images.up"}},
+    )
+    assert res_m["episodes_merged"] == 2
+    merged_tasks = pd.read_parquet(out_merged / "meta" / "tasks.parquet")
+    assert set(merged_tasks.index.tolist()) == {"phase one", "phase two", "other batch task"}
+    merged_df = pd.read_parquet(out_merged / "data" / "chunk-000" / "file-000.parquet")
+    ep0_tidx = merged_df.loc[merged_df["episode_index"] == 0, "task_index"].tolist()
+    assert len(set(ep0_tidx[:20])) == 1 and len(set(ep0_tidx[20:])) == 1 and ep0_tidx[0] != ep0_tidx[20]
+
+    # 2. Duplicate target camera remap collision must be rejected cleanly with zero leftover dir
+    ds_two_cams = _make_synthetic_lerobot_v3(
+        tmp_path / "two_cams",
+        fps=20,
+        n_episodes=1,
+        frames_per_ep=30,
+        camera_key="observation.images.up",
+    )
+    with pytest.raises(ValueError, match="同时映射到了同一个目标相机"):
+        merge_lerobot_datasets(
+            [ds_two_cams, ds_other_cam],
+            output_dir=tmp_path / "dup_cam_out",
+            camera_remaps={
+                1: {
+                    "observation.images.front": "observation.images.up",
+                    "observation.images.wrist": "observation.images.up",
+                }
+            },
+        )
+    assert not (tmp_path / "dup_cam_out").exists()
+
+    # 3. Skip-short filtering out ALL episodes must raise ValueError AND clean up output_dir
+    with pytest.raises(ValueError, match="没有保留任何有效轨迹"):
+        merge_lerobot_datasets(
+            [ds_idx, ds_other_cam],
+            output_dir=tmp_path / "all_skipped_out",
+            camera_remaps={1: {"observation.images.front": "observation.images.up"}},
+            min_frames=999,
+            skip_short=True,
+        )
+    assert not (tmp_path / "all_skipped_out").exists()
+
+    # 4. Null/ragged state row must raise clean ValueError (not TypeError/500) + clean up
+    ds_ragged = _make_synthetic_lerobot_v3(
+        tmp_path / "ragged_ds",
+        fps=20,
+        n_episodes=1,
+        frames_per_ep=24,
+        camera_key="observation.images.up",
+    )
+    ragged_pq = ds_ragged / "data" / "chunk-000" / "file-000.parquet"
+    tbl_r = pq.read_table(ragged_pq)
+    states_py = tbl_r["observation.state"].to_pylist()
+    states_py[5] = None
+    tbl_r = tbl_r.set_column(
+        tbl_r.schema.get_field_index("observation.state"),
+        "observation.state",
+        pa.array(states_py, type=pa.list_(pa.float32())),
+    )
+    pq.write_table(tbl_r, ragged_pq)
+    with pytest.raises(ValueError, match="observation.state"):
+        merge_lerobot_datasets([ds_idx, ds_ragged], output_dir=tmp_path / "ragged_out")
+    assert not (tmp_path / "ragged_out").exists()
+
+    # 5. dense_task_index gap fills with preceding segment (no phantom base_task), trims intersect segments,
+    #    batch relabel updates segments, and episode_detail returns task_override & segments
+    mgr = StudioManager(recipe_cache_root=tmp_path / "recipes_v111")
+    sess = mgr.open_dataset(kind="local", path=str(ds_other_cam), start_deep_scan=False)
+    sid = sess.session_id
+    mgr.update_curation(
+        sid,
+        trims={"0": [5, 34]},
+        segments={
+            "0": [
+                {"start": 0, "end": 14, "task": "step A old"},
+                {"start": 25, "end": 39, "task": "step B old"},
+            ]
+        },
+    )
+    mgr.batch_action(sid, action="relabel_tasks", find_text="old", replace_text="new")
+    detail = sess.episode_detail(0)
+    assert [s["task"] for s in detail["segments"]] == ["step A new", "step B new"]
+
+    out_dense_trim = tmp_path / "out_dense_trim"
+    exp = mgr.export_session(
+        sid,
+        output_dir=out_dense_trim,
+        mode="logical",
+        subtask_mode="dense_task_index",
+        min_frames=10,
+    )
+    # Trim [5..34] -> 30 frames total!
+    assert exp["frames_exported"] == 30
+    dt_tasks = pd.read_parquet(out_dense_trim / "meta" / "tasks.parquet")
+    # Gap [15..24] must inherit "step A new", NEVER leak phantom "other batch task"
+    assert set(dt_tasks.index.tolist()) == {"step A new", "step B new"}
+    dt_df = pd.read_parquet(out_dense_trim / "data" / "chunk-000" / "file-000.parquet")
+    assert len(dt_df) == 30
+    idx_a = int(dt_tasks.loc["step A new", "task_index"])
+    idx_b = int(dt_tasks.loc["step B new", "task_index"])
+    # Local frames 0..19 (original 5..24, including gap 15..24) -> step A new; 20..29 (orig 25..34) -> step B new
+    assert set(dt_df["task_index"].tolist()[:20]) == {idx_a}
+    assert set(dt_df["task_index"].tolist()[20:]) == {idx_b}
+
+    # 6. NaN timestamps must be flagged by verify_exported_timestamps
+    v_res = verify_exported_timestamps(
+        out_dense_trim,
+        [
+            {
+                "episode_index": 0,
+                "length": 20,
+                "videos/observation.images.front/chunk_index": 0,
+                "videos/observation.images.front/file_index": 0,
+                "videos/observation.images.front/from_timestamp": float("nan"),
+                "videos/observation.images.front/to_timestamp": 1.0,
+            }
+        ],
+        ["observation.images.front"],
+        20.0,
+    )
+    assert v_res["ok"] is False
+    assert any("非有限时间戳" in issue for issue in v_res["issues"])

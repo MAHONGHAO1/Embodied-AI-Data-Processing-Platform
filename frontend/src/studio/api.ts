@@ -29,7 +29,24 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
     }
   }
   if (!res.ok) {
-    const detail = typeof data.detail === 'string' ? data.detail : `请求失败 (${res.status})`;
+    let detail = `请求失败 (${res.status})`;
+    if (typeof data.detail === 'string') {
+      detail = data.detail;
+    } else if (Array.isArray(data.detail)) {
+      const parts = data.detail
+        .map((item) => {
+          if (typeof item === 'string') return item;
+          if (item && typeof item === 'object') {
+            const rec = item as Record<string, unknown>;
+            const loc = Array.isArray(rec.loc) ? rec.loc.filter((x) => x !== 'body').join('.') : '';
+            const msg = typeof rec.msg === 'string' ? rec.msg : JSON.stringify(rec);
+            return loc ? `${loc}: ${msg}` : msg;
+          }
+          return '';
+        })
+        .filter(Boolean);
+      if (parts.length) detail = parts.join('；');
+    }
     throw new Error(detail);
   }
   return data as unknown as T;
@@ -130,6 +147,8 @@ export const studioApi = {
     min_frames?: number;
     skip_short?: boolean;
     val_ratio?: number;
+    target_width?: number;
+    target_height?: number;
   }) =>
     requestJson<MergeRunResponse>('/api/studio/merge/run', {
       method: 'POST',

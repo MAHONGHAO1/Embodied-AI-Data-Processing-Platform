@@ -362,6 +362,8 @@ class StudioSession:
             key = str(episode_index)
             decision = (self.recipe.get("decisions") or {}).get(key, "unreviewed")
             trim = (self.recipe.get("trims") or {}).get(key)
+            task_override = (self.recipe.get("task_overrides") or {}).get(key)
+            segments = (self.recipe.get("segments") or {}).get(key) or []
 
             ts_list = [
                 round(float(v), 4) if (isinstance(v, (int, float, np.number)) and math.isfinite(float(v)))
@@ -374,6 +376,8 @@ class StudioSession:
                 **ep,
                 "decision": decision,
                 "trim": trim,
+                "task_override": task_override,
+                "segments": segments,
                 "channel_names": channel_names,
                 "timestamps": ts_list,
                 "frame_indices": fi_list,
@@ -998,10 +1002,15 @@ class StudioManager:
                     if bounds is None:
                         cur_trims.pop(str(ep_str), None)
                     else:
+                        if not isinstance(bounds, (list, tuple)) or len(bounds) != 2:
+                            raise ValueError(f"无效的裁剪范围：{bounds}")
                         ep_idx = int(ep_str)
                         if ep_idx not in session.episodes:
                             raise KeyError(f"未找到轨迹 #{ep_idx}")
                         n_frames = int(session.episodes[ep_idx]["row_count"])
+                        if n_frames <= 0:
+                            cur_trims.pop(str(ep_str), None)
+                            continue
                         t_in = max(0, min(n_frames - 1, int(bounds[0])))
                         t_out = max(t_in, min(n_frames - 1, int(bounds[1])))
                         if t_in == 0 and t_out == n_frames - 1:
@@ -1089,7 +1098,7 @@ class StudioManager:
             elif action == "relabel_tasks":
                 target_set = set(int(i) for i in episode_indices) if episode_indices else None
                 new_val = (task_text or "").strip()
-                needle = (find_text or "").strip()
+                needle = find_text if (find_text is not None and find_text != "") else ""
                 repl = replace_text if replace_text is not None else ""
                 if not new_val and not needle:
                     raise ValueError("批量改指令需要提供新的任务文本或查找替换关键词")
@@ -1099,14 +1108,41 @@ class StudioManager:
                     if target_set is not None and ep_idx not in target_set:
                         continue
                     key = str(ep_idx)
-                    cur_t = task_overrides.get(key) or str(ep.get("task") or "")
+                    orig_t = str(ep.get("task") or "").strip()
+                    cur_t = task_overrides.get(key) or orig_t
+                    ep_changed = False
                     if needle:
                         updated_t = cur_t.replace(needle, repl).strip()
                         if updated_t and updated_t != cur_t:
-                            task_overrides[key] = updated_t
-                            affected += 1
-                    elif new_val and new_val != cur_t:
-                        task_overrides[key] = new_val
+                            if updated_t == orig_t:
+                                task_overrides.pop(key, None)
+                            else:
+                                task_overrides[key] = updated_t
+                            ep_changed = True
+                        # Also apply find/replace inside existing subtask segments!
+                        if key in segments:
+                            new_segs = []
+                            seg_changed = False
+                            for s in segments[key]:
+                                st_old = str(s.get("task") or "")
+                                st_new = st_old.replace(needle, repl).strip() or st_old
+                                if st_new != st_old:
+                                    seg_changed = True
+                                new_segs.append({**s, "task": st_new})
+                            if seg_changed:
+                                segments[key] = new_segs
+                                ep_changed = True
+                    elif new_val:
+                        if new_val != cur_t:
+                            if new_val == orig_t:
+                                task_overrides.pop(key, None)
+                            else:
+                                task_overrides[key] = new_val
+                            ep_changed = True
+                        if key in segments:
+                            segments[key] = [{**s, "task": new_val} for s in segments[key]]
+                            ep_changed = True
+                    if ep_changed:
                         affected += 1
             elif action == "reset_all":
                 affected = len(decisions) + len(trims) + len(task_overrides) + len(segments)

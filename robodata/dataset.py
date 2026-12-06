@@ -197,6 +197,9 @@ def _legacy_tasks(root: Path) -> dict[int, dict]:
         if "task" in table.columns:
             return {int(row["task_index"]): {"task_index": int(row["task_index"]), "task": str(row["task"])}
                     for row in table.to_dict("records")}
+        if "task_index" in table.columns:
+            return {int(row["task_index"]): {"task_index": int(row["task_index"]), "task": str(name)}
+                    for name, row in table.iterrows()}
         return {int(index): {"task_index": int(index), "task": str(index)} for index in table.index}
     raise FileNotFoundError("缺少 meta/tasks.jsonl 或 meta/tasks.parquet")
 

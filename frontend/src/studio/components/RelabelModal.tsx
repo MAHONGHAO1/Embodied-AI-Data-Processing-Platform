@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Loader2, Tags } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../../components/ui/dialog';
@@ -23,13 +23,22 @@ export function RelabelModal({ open, onOpenChange, keptCount, onApply }: Relabel
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
+  useEffect(() => {
+    if (open) {
+      setError('');
+      setTaskText('');
+      setFindText('');
+      setReplaceText('');
+    }
+  }, [open]);
+
   const handleSubmit = async () => {
     setError('');
     if (mode === 'set' && !taskText.trim()) {
       setError('请输入新的统一任务指令');
       return;
     }
-    if (mode === 'replace' && !findText.trim()) {
+    if (mode === 'replace' && !findText) {
       setError('请输入要查找替换的文本');
       return;
     }
@@ -38,7 +47,7 @@ export function RelabelModal({ open, onOpenChange, keptCount, onApply }: Relabel
       await onApply(
         mode === 'set'
           ? { task_text: taskText.trim() }
-          : { find_text: findText.trim(), replace_text: replaceText },
+          : { find_text: findText, replace_text: replaceText },
       );
       onOpenChange(false);
     } catch (err) {

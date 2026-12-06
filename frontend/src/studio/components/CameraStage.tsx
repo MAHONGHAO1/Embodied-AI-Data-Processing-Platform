@@ -226,7 +226,10 @@ export function CameraStage({
               className="flex min-w-0 items-center gap-1"
               onSubmit={(e) => {
                 e.preventDefault();
-                onTaskChange(draftTask.trim());
+                const cleaned = draftTask.trim();
+                if (cleaned !== taskText) {
+                  onTaskChange(cleaned);
+                }
                 setEditingTask(false);
               }}
             >
@@ -236,7 +239,10 @@ export function CameraStage({
                 value={draftTask}
                 onChange={(e) => setDraftTask(e.target.value)}
                 onBlur={() => {
-                  onTaskChange(draftTask.trim());
+                  const cleaned = draftTask.trim();
+                  if (cleaned !== taskText) {
+                    onTaskChange(cleaned);
+                  }
                   setEditingTask(false);
                 }}
                 onKeyDown={(e) => {

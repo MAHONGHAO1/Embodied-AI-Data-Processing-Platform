@@ -377,9 +377,9 @@ async def run_merge_endpoint(request: MergeRunRequest):
     else:
         ts_tag = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
         out_path = (runtime_home() / "exports" / f"merged_{ts_tag}_{uuid.uuid4().hex[:4]}").resolve()
-    remaps = {int(k): v for k, v in (request.camera_remaps or {}).items()}
-    t_ov = {int(k): v for k, v in (request.task_overrides or {}).items()}
     try:
+        remaps = {int(k): v for k, v in (request.camera_remaps or {}).items()}
+        t_ov = {int(k): v for k, v in (request.task_overrides or {}).items()}
         return await asyncio.to_thread(
             merge_lerobot_datasets,
             request.sources,
@@ -395,5 +395,5 @@ async def run_merge_endpoint(request: MergeRunRequest):
         )
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except (ValueError, OSError, RuntimeError, av.error.FFmpegError) as exc:
+    except (ValueError, TypeError, OSError, RuntimeError, av.error.FFmpegError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

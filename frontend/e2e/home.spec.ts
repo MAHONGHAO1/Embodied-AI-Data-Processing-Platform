@@ -418,9 +418,21 @@ test('Studio v1.1 supports C-key subtask split, inline task relabel, dual-mode e
   await page.getByRole('button', { name: /一键体验内置坏片 Demo/ }).click();
   await expect(page.getByText('Episode #001')).toBeVisible();
 
-  // Split episode #001 into 2 subtask segments using C key
+  // Ctrl+C must NOT trigger C-key subtask split (modifier guard!)
+  await page.keyboard.press('Control+c');
+  await expect(page.getByText(/子任务切段/)).toHaveCount(0);
+
+  // Split episode #001 into 2 subtask segments using bare C key
   await page.keyboard.press('c');
   await expect(page.getByText(/子任务切段 \(2 段\)/)).toBeVisible();
+
+  // Rapid typing with spaces inside SubtaskBar input must NOT garble text
+  const subInput = page.getByLabel('子任务 1 指令');
+  await subInput.click();
+  await subInput.fill('');
+  await page.keyboard.type('reach target fast', { delay: 15 });
+  await page.keyboard.press('Enter');
+  await expect(subInput).toHaveValue('reach target fast');
 
   // Open ExportModal and verify subtask dual-mode toggle + min_frames guardrail are visible
   await page.getByRole('button', { name: /导出干净数据集/ }).click();

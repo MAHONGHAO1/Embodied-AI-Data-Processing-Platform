@@ -1,5 +1,17 @@
 # 变更记录
 
+## v1.1.1（2026-12-06）· v1.1 红队深审、真数据集压测与实机导播台仿真修复（18 项加固）
+
+- **官方 LeRobot v3.0 `meta/tasks.parquet` 索引格式完全对齐（P0）**：导出与合并现在均按官方 LeRobot v3.0 索引格式（任务文本作为 DataFrame index、`task_index` 为列）写出 `meta/tasks.parquet`；多批次合并直接复用 `load_metadata` 解析出的索引式 `tasks.parquet` 与 v2.x `tasks.jsonl`，完整保留多子任务按帧标签。
+- **导播台输入、快捷键与弹窗体验修复（P0/P1）**：
+  - 修复 `SubtaskBar` 子任务输入框逐键异步 PATCH 导致的快速输入乱序与吃空格问题（改为本地草稿 + 回车/失焦提交，且支持 `Ctrl+Z` 撤销）；
+  - 修复全局快捷键拦截浏览器/系统组合键的问题（`Ctrl+C / Ctrl+X / Ctrl+A / Ctrl+S` 现不再误触发切段/剔除/采纳裁剪）；
+  - 修复 `CameraStage` 行内改任务无改动失焦时误发 PATCH 与入撤销栈；修复 `ExportModal` / `RelabelModal` / `MergeModal` 二次打开残留上次报错或状态、`MergeModal` 未自动预填当前数据集与重复 React key 警告；新增 `ExportModal` 短于 16 帧预警条、`MergeModal` 可选目标分辨率与 Pydantic 422 校验错误友好展示。
+- **合并与导出边界鲁棒性全面加固（P0/P1）**：
+  - `NaN/Inf` 全面过滤与 `json.dumps(..., allow_nan=False)` 严禁写出非法 JSON；`verify_exported_timestamps` 拦截 `NaN/Inf` 时间戳；
+  - 合并时校验 `null`/不等长 `state/action` 行（返回清晰 422 而非 500）、拦截多路相机重复映射到同一目标相机、源集相机数少于基准时正确阻止合并、新增跨相机名（如 `up/side ↔ front/wrist`）1-to-1 位置兜底映射建议；修复 v2.x 源在 `reencode_h264` 模式下因实际帧率略低被提前截断的问题；
+  - 合并与导出全生命周期异常（含 `skip_short` 过滤后 0 轨迹、目标为普通文件、HDF5/MCAP 图像帧不足）自动清理半截目录零残留；逻辑导出正确保留真实视频编码（如 `av1`）并在 0 相机时省略 `video_path`；`dense_task_index` 内部空洞继承前一段任务且与 `trims` 正确求交；批量改任务同步更新已切子任务段；`robodata merge --probe-only` 现无需传 `-o` 并新增 `--target-width / --target-height` 参数；Windows `save_recipe` 使用唯一临时文件名消除并发写入冲突。
+
 ## v1.1.0（2026-12-06）· 真实工程痛点闭环：多批次安全合并、可视化改指令/切子任务与零崩溃导出
 
 - **多批次安全合并（CLI `robodata merge` + Studio「合并批次」弹窗）**：专治 `lerobot` 社区高频痛点 `#5576 / #3177 / #4976 / #2326`。自动预检多源集的 FPS、状态/动作维度、相机名与视频 `time_base` 差异；FPS 或关节维度不一致时严格拦截绝不静默混脏；支持跨源相机名映射对齐（如 `cam_top → cam_high`）与按源覆写任务指令；提供 **极速分片安全模式（`safe_sharded`，默认，硬链接保留独立分片从数学上消灭异构 time_base 漂移）** 与 **统一 H.264 整数 PTS 重编码模式（`reencode_h264`，自动统一编码与分辨率）**。

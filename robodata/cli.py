@@ -131,7 +131,7 @@ def main(argv=None):
         help="多批次安全合并多个 LeRobot 数据集（支持相机重映射、自动重算 stats.json、规避 FrameTimestampError）",
     )
     merge_cmd.add_argument("sources", nargs="+", type=Path, help="要合并的 2 个及以上本地 LeRobot 数据集目录")
-    merge_cmd.add_argument("-o", "--output", type=Path, required=True, help="合并输出目录（必须为空或不存在）")
+    merge_cmd.add_argument("-o", "--output", type=Path, default=None, help="合并输出目录（必须为空或不存在；--probe-only 时可省略）")
     merge_cmd.add_argument(
         "--mode",
         choices=("safe_sharded", "reencode_h264"),
@@ -153,6 +153,8 @@ def main(argv=None):
     merge_cmd.add_argument("--min-frames", type=int, default=1, help="最短轨迹帧数保护（默认 1，设为 16 可防 ACT/Diffusion chunk 崩溃）")
     merge_cmd.add_argument("--skip-short", action="store_true", help="自动跳过短于 --min-frames 的轨迹而非报错")
     merge_cmd.add_argument("--val-ratio", type=float, default=0.0, help="验证集切分比例 [0.0, 0.5)，如 0.1")
+    merge_cmd.add_argument("--target-width", type=int, default=None, help="reencode_h264 模式下统一输出宽度（像素）")
+    merge_cmd.add_argument("--target-height", type=int, default=None, help="reencode_h264 模式下统一输出高度（像素）")
     merge_cmd.add_argument("--probe-only", action="store_true", help="仅执行兼容预检，不写出合并文件")
     process.add_argument("--business-root", type=Path, default=None)
     process.add_argument("--runs-root", type=Path, default=None)
@@ -522,6 +524,9 @@ def main(argv=None):
                 print(json.dumps(report, ensure_ascii=False, indent=2))
                 return 0 if report["can_merge"] else 3
 
+            if args.output is None:
+                raise ValueError("执行合并必须通过 -o / --output 指定输出目录（若仅预检请加 --probe-only）")
+
             cam_remaps: dict[int, dict[str, str]] = {}
             for item in args.camera_remap:
                 if ":" not in item or "=" not in item:
@@ -546,6 +551,8 @@ def main(argv=None):
                 min_frames=args.min_frames,
                 skip_short=args.skip_short,
                 val_ratio=args.val_ratio,
+                target_width=args.target_width,
+                target_height=args.target_height,
             )
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0
