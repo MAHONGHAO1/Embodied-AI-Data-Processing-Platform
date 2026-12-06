@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import time
 from typing import Callable
+from urllib.parse import quote
 
 import requests
 
@@ -58,10 +59,11 @@ def _resolve_repo_info(
     revision: str,
 ) -> dict:
     base = endpoint.rstrip("/")
+    encoded_rev = quote(revision, safe="")
     url = (
         f"{base}/api/datasets/{repo_id}"
         if revision == "main"
-        else f"{base}/api/datasets/{repo_id}/revision/{revision}"
+        else f"{base}/api/datasets/{repo_id}/revision/{encoded_rev}"
     )
     response = session.get(url, timeout=30)
     response.raise_for_status()
@@ -77,20 +79,33 @@ def _list_repo_files(
     repo_id: str,
     commit_sha: str,
 ) -> dict[str, int]:
-    url = f"{endpoint.rstrip('/')}/api/datasets/{repo_id}/tree/{commit_sha}?recursive=true"
-    response = session.get(url, timeout=30)
-    response.raise_for_status()
-    entries = response.json()
-    if not isinstance(entries, list):
-        raise ValueError(f"Unexpected tree response for {repo_id}@{commit_sha}")
+    base = endpoint.rstrip("/")
+    tree_base = f"{base}/api/datasets/{repo_id}/tree/{quote(commit_sha, safe='')}"
+    url: str | None = f"{tree_base}?recursive=true"
     files: dict[str, int] = {}
-    for item in entries:
-        if not isinstance(item, dict) or item.get("type") != "file":
-            continue
-        rel = _safe_relpath(str(item.get("path", "")))
-        if rel == ".gitattributes":
-            continue
-        files[rel] = int(item.get("size") or 0)
+    seen_urls: set[str] = set()
+    while url:
+        if url in seen_urls:
+            break
+        seen_urls.add(url)
+        response = session.get(url, timeout=30)
+        response.raise_for_status()
+        entries = response.json()
+        if not isinstance(entries, list):
+            raise ValueError(f"Unexpected tree response for {repo_id}@{commit_sha}")
+        for item in entries:
+            if not isinstance(item, dict) or item.get("type") != "file":
+                continue
+            rel = _safe_relpath(str(item.get("path", "")))
+            if rel == ".gitattributes":
+                continue
+            files[rel] = int(item.get("size") or 0)
+        links = getattr(response, "links", None) or {}
+        next_entry = links.get("next") if isinstance(links, dict) else None
+        next_url = next_entry.get("url") if isinstance(next_entry, dict) else None
+        if next_url and not str(next_url).startswith(base + "/"):
+            raise ValueError(f"Unexpected pagination URL for {repo_id}@{commit_sha}: {next_url}")
+        url = str(next_url) if next_url else None
     return files
 
 
@@ -107,10 +122,11 @@ def _download_one(
     if not target.resolve().is_relative_to(dest_root.resolve()):
         raise ValueError(f"Refusing path outside cache directory: {rel}")
     target.parent.mkdir(parents=True, exist_ok=True)
-    if target.is_file() and (expected_size == 0 or target.stat().st_size == expected_size):
+    if target.is_file() and expected_size > 0 and target.stat().st_size == expected_size:
         return target.stat().st_size, False
 
-    url = f"{endpoint.rstrip('/')}/datasets/{repo_id}/resolve/{commit_sha}/{rel}"
+    encoded_rel = quote(rel, safe="/")
+    url = f"{endpoint.rstrip('/')}/datasets/{repo_id}/resolve/{quote(commit_sha, safe='')}/{encoded_rel}"
     last_exc: Exception | None = None
     for attempt in range(4):
         try:
@@ -180,7 +196,7 @@ def fetch_hf_dataset(
     codebase_version = str(info.get("codebase_version") or "")
     robot_type = str(info.get("robot_type") or "unknown")
 
-    if codebase_version != "v3.0" and repo != "jmrog/so100_sweet_pick":
+    if codebase_version != "v3.0":
         marker_path = dest_root / GENERIC_MARKER
         if not marker_path.is_file():
             marker_path.write_text(
@@ -189,6 +205,7 @@ def fetch_hf_dataset(
             )
 
     manifest_payload = {
+        "fetched_via": "hf_hub",
         "source": {
             "repo_id": repo,
             "revision": commit_sha,
@@ -197,6 +214,7 @@ def fetch_hf_dataset(
             "robot": robot_type,
         },
         "files": [],
+        "synced_files": [],
     }
     (dest_root / MANIFEST_NAME).write_text(
         json.dumps(manifest_payload, ensure_ascii=False, indent=2) + "\n",
@@ -226,6 +244,11 @@ def fetch_hf_dataset(
                 needed_paths.add(cam_file.relative_to(dest_root).as_posix())
 
     ordered_needed = sorted(needed_paths)
+    manifest_payload["synced_files"] = ordered_needed
+    (dest_root / MANIFEST_NAME).write_text(
+        json.dumps(manifest_payload, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
     if progress:
         progress(
             f"[hf] Syncing {len(ordered_needed)} shard file(s) for {len(selected)}/{len(all_indices)} episode(s)"

@@ -179,7 +179,14 @@ export function OverviewView({
           </div>
           <label>
             数据来源
-            <select value={sourceKind} onChange={(event) => setSourceKind(event.target.value as SourceKindOption)}>
+            <select
+              value={sourceKind}
+              onChange={(event) => {
+                const nextKind = event.target.value as SourceKindOption;
+                setSourceKind(nextKind);
+                if (nextKind !== 'hdf5') setUploadFile(null);
+              }}
+            >
               <option value="aloha">ALOHA Coffee · 固定公开版本</option>
               <option value="so100">SO-100 本机目录</option>
               <option value="lerobot_v21">LeRobot v2.1 · 通用目录</option>
@@ -223,7 +230,7 @@ export function OverviewView({
           )}
           <button
             className="button primary full-button"
-            disabled={busy || !batchLabel.trim() || (sourceKind !== 'aloha' && !sourcePath.trim() && !uploadFile)}
+            disabled={busy || !batchLabel.trim() || (sourceKind !== 'aloha' && !sourcePath.trim() && !(sourceKind === 'hdf5' && uploadFile))}
             onClick={importBatch}
           >
             <Upload size={16} />

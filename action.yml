@@ -70,6 +70,7 @@ runs:
         report_dir="$ROBODATA_REPORT_DIR"
         if [[ "$report_dir" != /* ]]; then report_dir="${{ github.workspace }}/$report_dir"; fi
         mkdir -p "$report_dir"
+        echo "report-dir=$report_dir" >> "$GITHUB_OUTPUT"
         args=(check --source "$ROBODATA_SOURCE" --output "$report_dir" --format "$ROBODATA_FORMAT")
         if [[ -n "$ROBODATA_HF_REPO" ]]; then
           args+=(--hf-repo "$ROBODATA_HF_REPO")
@@ -86,4 +87,3 @@ runs:
         if [[ "$ROBODATA_FAIL_ON_INCOMPLETE" == "true" ]]; then args+=(--fail-on-incomplete); fi
         uv sync --locked --no-dev
         uv run --locked --no-dev robodata "${args[@]}"
-        echo "report-dir=$report_dir" >> "$GITHUB_OUTPUT"

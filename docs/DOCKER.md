@@ -43,7 +43,7 @@ docker compose up --build
 2. 启动容器并等待 `/api/health`；
 3. 断言版本与 `pyproject.toml` 一致、健康检查 scope 为 `container`；
 4. 请求 `/`，确认 React 页面由 FastAPI 同源托管；
-5. 在容器内运行 `robodata verify-fixtures`，确认 6 个已知坏样本仍命中预期判据；
+5. 在容器内运行 `robodata verify-fixtures`，确认 8 个已知坏样本（`8/8`）仍命中预期判据；
 6. 在镜像内启动一次 `robodata.worker --once`，确认 SQLite 队列能打开。
 
 `acceptance/linux-conversion` 另外在 Ubuntu 主机上安装隔离转换环境，跑 v2.1 官方转换/加载与 Episode 级预览续跑；这不是容器内转换。

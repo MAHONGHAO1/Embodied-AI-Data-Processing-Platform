@@ -9,14 +9,14 @@ import tempfile
 
 import numpy as np
 
-from .config import CAMERA, DEFAULT_DATA_ROOT, EPISODES, PROJECT_ROOT, REPO_ID, REVISION
+from .config import CAMERA, DEFAULT_DATA_ROOT, EPISODES, REPO_ID, REVISION, runtime_home
 from .dataset import dataset_fingerprint, load_episode, load_metadata
 from .source import DEMO_MANIFEST_NAME, MANIFEST_NAME, SAMPLE_FILES, file_sha256
 
 DEMO_VERSION = 1
 SCENARIOS = ("anomalies", "missing_video")
-DEFAULT_DEMO_ROOT = PROJECT_ROOT / "work" / "failure_demo"
-DEFAULT_MISSING_VIDEO_ROOT = PROJECT_ROOT / "work" / "missing_video_demo"
+DEFAULT_DEMO_ROOT = runtime_home() / "failure_demo"
+DEFAULT_MISSING_VIDEO_ROOT = runtime_home() / "missing_video_demo"
 DEMO_README = "故障注入说明.md"
 
 

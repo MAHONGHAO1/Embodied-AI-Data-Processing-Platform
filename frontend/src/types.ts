@@ -88,7 +88,24 @@ export interface RunRecord {
   status: string;
   message?: string;
   batch_id?: string;
-  request?: { operation?: string; kind?: string; label?: string };
-  nodes?: Array<{ node_id: string; label: string; status: string; message?: string; started_at?: string; completed_at?: string }>;
+  artifacts?: Record<string, unknown>;
+  request?: {
+    operation?: string;
+    kind?: string;
+    label?: string;
+    batch_id?: string;
+    archive_name?: string;
+    archive_path?: string;
+  };
+  nodes?: Array<{
+    id?: string;
+    episode_index?: number | null;
+    node_id: string;
+    label: string;
+    status: string;
+    message?: string;
+    started_at?: string;
+    completed_at?: string;
+  }>;
   business_registration?: { status?: string; message?: string; registration_operation?: string };
 }

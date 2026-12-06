@@ -88,8 +88,19 @@ def _frame_at(episode: Episode, row_index: int | None) -> int | None:
         return None
 
 
+def _as_array(value: Any) -> np.ndarray | None:
+    try:
+        if isinstance(value, np.ndarray) and value.dtype == object:
+            value = value.tolist()
+        return np.asarray(value)
+    except (TypeError, ValueError):
+        return None
+
+
 def _finite_vector(value: Any) -> np.ndarray | None:
     try:
+        if isinstance(value, np.ndarray) and value.dtype == object:
+            value = value.tolist()
         array = np.asarray(value, dtype=float)
         return array if np.isfinite(array).all() else None
     except (TypeError, ValueError, OverflowError):
@@ -175,10 +186,8 @@ def run_checks(episode: Episode, params: dict | None = None, check_video: bool =
         for field in vector_fields:
             expected_shape = tuple(features.get(field, {}).get("shape", [6]))
             for row, value in enumerate(table[field]):
-                try:
-                    shape = np.asarray(value).shape
-                except (ValueError, TypeError):
-                    shape = None
+                arr = _as_array(value)
+                shape = arr.shape if arr is not None else None
                 if shape != expected_shape:
                     issue("vector_shape", "字段维度与声明不一致",
                           {"field": field, "expected_shape": expected_shape, "actual_shape": shape}, row)
@@ -229,21 +238,35 @@ def run_checks(episode: Episode, params: dict | None = None, check_video: bool =
 
     features_meta = episode.metadata.get("info", {}).get("features", {})
 
-    def valid_vector_segments(name: str) -> tuple[np.ndarray, list[np.ndarray]] | None:
+    def valid_vector_segments(name: str) -> tuple[np.ndarray, list[tuple[list[int], np.ndarray]]] | None:
         if name not in table or not len(table):
             return None
-        declared_shape = tuple(features_meta.get(name, {}).get("shape", ()))
-        expected_dim = declared_shape[0] if len(declared_shape) == 1 else None
+        feat_spec = features_meta.get(name) if isinstance(features_meta.get(name), dict) else {}
+        has_declared_shape = "shape" in feat_spec and feat_spec["shape"] is not None
+        declared_shape: tuple[int, ...] | None = None
+        expected_dim: int | None = None
+        if has_declared_shape:
+            try:
+                declared_shape = tuple(int(dim) for dim in feat_spec["shape"])
+            except (TypeError, ValueError):
+                return None
+            if any(dim <= 0 for dim in declared_shape):
+                return None
+            expected_dim = int(np.prod(declared_shape, dtype=int))
+            if expected_dim <= 0:
+                return None
         raw_vecs = [_finite_vector(value) for value in table[name]]
         if expected_dim is None:
-            dims = [vec.shape[0] for vec in raw_vecs if vec is not None and vec.ndim == 1 and vec.size > 0]
+            dims = [vec.size for vec in raw_vecs if vec is not None and vec.size > 0]
             if not dims:
                 return None
             expected_dim = max(set(dims), key=dims.count)
         valid_pairs = [
-            (idx, vec.astype(float))
+            (idx, vec.reshape(-1).astype(float))
             for idx, vec in enumerate(raw_vecs)
-            if vec is not None and vec.ndim == 1 and vec.shape[0] == expected_dim
+            if vec is not None
+            and vec.size > 0
+            and (vec.shape == declared_shape if declared_shape is not None else vec.size == expected_dim)
         ]
         if not valid_pairs:
             return None
@@ -265,18 +288,28 @@ def run_checks(episode: Episode, params: dict | None = None, check_video: bool =
     state_info = valid_vector_segments("observation.state")
     action_info = valid_vector_segments("action")
     min_static_rows = max(2, int(round(options["static_min_frames"])))
-    if state_info is None or action_info is None:
+    if state_info is None and action_info is None:
         skipped("signal_non_static", "缺少有限状态与动作向量序列；参见字段、维度与数值检查")
-    elif len(state_info[0]) < min_static_rows or len(action_info[0]) < min_static_rows:
-        covered("signal_non_static", f"有效样本数少于最小死锁判定窗口 {min_static_rows} 帧")
     else:
-        covered("signal_non_static", f"窗口 >= {min_static_rows} 帧，极差上限阈值 {options['static_epsilon']:.2g}")
-        for field_name, mat in (("observation.state", state_info[0]), ("action", action_info[0])):
-            max_ptp = float(np.ptp(mat, axis=0).max())
-            if max_ptp <= options["static_epsilon"]:
-                issue("signal_non_static", "整条任务状态或动作信号完全静止（疑似编码器卡死或空录）",
-                      {"field": field_name, "row_count": len(mat),
-                       "max_peak_to_peak": max_ptp, "static_epsilon": options["static_epsilon"]}, 0)
+        checkable = [
+            (field_name, info[0])
+            for field_name, info in (("observation.state", state_info), ("action", action_info))
+            if info is not None and len(info[0]) >= min_static_rows
+        ]
+        if not checkable:
+            covered("signal_non_static", f"有效样本数少于最小死锁判定窗口 {min_static_rows} 帧")
+        else:
+            checked_names = "、".join(field_name for field_name, _ in checkable)
+            covered(
+                "signal_non_static",
+                f"窗口 >= {min_static_rows} 帧，极差上限阈值 {options['static_epsilon']:.2g}（检查字段：{checked_names}）",
+            )
+            for field_name, mat in checkable:
+                max_ptp = float(np.ptp(mat, axis=0).max())
+                if max_ptp <= options["static_epsilon"]:
+                    issue("signal_non_static", "整条任务状态或动作信号完全静止（疑似编码器卡死或空录）",
+                          {"field": field_name, "row_count": len(mat),
+                           "max_peak_to_peak": max_ptp, "static_epsilon": options["static_epsilon"]}, 0)
 
     if state_info is None:
         skipped("signal_step_spike", "缺少有限状态向量序列；参见字段、维度与数值检查")
@@ -287,6 +320,7 @@ def run_checks(episode: Episode, params: dict | None = None, check_video: bool =
                 + (f"，绝对步长上限 {options['max_step_delta']:.4g}" if options["max_step_delta"] > 0 else ""))
         for seg_rows, seg_mat in state_info[1]:
             reported_pairs: set[tuple[int, int]] = set()
+            use_state_names = len(state_names) == seg_mat.shape[1]
             if options["max_step_delta"] > 0 and len(seg_mat) >= 2:
                 step_diffs = np.abs(np.diff(seg_mat, axis=0))
                 step_rows, step_dims = np.nonzero(step_diffs > options["max_step_delta"])
@@ -294,11 +328,11 @@ def run_checks(episode: Episode, params: dict | None = None, check_video: bool =
                     row_i = int(seg_rows[int(r_idx) + 1])
                     dim_i = int(d_idx)
                     reported_pairs.add((row_i, dim_i))
-                    dim_label = state_names[dim_i] if dim_i < len(state_names) else f"dim_{dim_i}"
+                    dim_label = state_names[dim_i] if use_state_names else f"dim_{dim_i}"
                     issue("signal_step_spike", "相邻帧状态跳变超出物理上限",
                           {"field": "observation.state", "dim": dim_i, "field_name": dim_label,
-                           "previous": float(seg_mat[r_idx, dim_i]),
-                           "current": float(seg_mat[r_idx + 1, dim_i]),
+                           "previous_value": float(seg_mat[r_idx, dim_i]),
+                           "current_value": float(seg_mat[r_idx + 1, dim_i]),
                            "step_delta": float(step_diffs[r_idx, dim_i]),
                            "max_step_delta": options["max_step_delta"]}, row_i)
             if len(seg_mat) >= 5 and options["spike_min_abs"] > 0 and options["spike_ratio"] > 0:
@@ -307,15 +341,35 @@ def run_checks(episode: Episode, params: dict | None = None, check_video: bool =
                 same_sign = (prev_d * next_d) > 0
                 excursion = np.where(same_sign, np.minimum(np.abs(prev_d), np.abs(next_d)), 0.0)
                 bridge = np.abs(seg_mat[2:] - seg_mat[:-2])
+                candidate_impulse = (
+                    same_sign
+                    & (excursion >= options["spike_min_abs"])
+                    & (excursion > 2.0 * bridge)
+                )
                 left_flank = np.zeros_like(bridge)
                 right_flank = np.zeros_like(bridge)
                 left_flank[1:] = np.abs(seg_mat[1:-2] - seg_mat[:-3])
                 right_flank[:-1] = np.abs(seg_mat[3:] - seg_mat[2:-1])
+                if len(candidate_impulse) > 2:
+                    left_flank[2:] = np.where(candidate_impulse[:-2], 0.0, left_flank[2:])
+                    right_flank[:-2] = np.where(candidate_impulse[2:], 0.0, right_flank[:-2])
                 flank = np.maximum(left_flank, right_flank)
                 abs_diffs = np.abs(np.diff(seg_mat, axis=0))
-                p95 = np.percentile(abs_diffs, 95, axis=0)
-                third_max = np.sort(abs_diffs, axis=0)[-3] if len(abs_diffs) >= 3 else p95
-                ref_step = np.minimum(p95, third_max)[None, :]
+                impulse_edge = np.zeros_like(abs_diffs, dtype=bool)
+                impulse_edge[:-1] |= candidate_impulse
+                impulse_edge[1:] |= candidate_impulse
+                ref_cols = np.empty(seg_mat.shape[1], dtype=float)
+                for col_i in range(seg_mat.shape[1]):
+                    clean_diffs = abs_diffs[~impulse_edge[:, col_i], col_i]
+                    if len(clean_diffs) >= 3:
+                        c_p95 = float(np.percentile(clean_diffs, 95))
+                        c_third = float(np.sort(clean_diffs)[-3])
+                        ref_cols[col_i] = min(c_p95, c_third)
+                    elif len(clean_diffs) >= 1:
+                        ref_cols[col_i] = float(np.median(clean_diffs))
+                    else:
+                        ref_cols[col_i] = float(np.percentile(abs_diffs[:, col_i], 50))
+                ref_step = ref_cols[None, :]
                 scale = np.maximum(np.maximum(bridge, flank), np.maximum(ref_step, 1e-3))
                 ratio = excursion / scale
                 spike_rows, spike_dims = np.nonzero(
@@ -327,7 +381,7 @@ def run_checks(episode: Episode, params: dict | None = None, check_video: bool =
                     dim_i = int(d_idx)
                     if (row_i, dim_i) in reported_pairs:
                         continue
-                    dim_label = state_names[dim_i] if dim_i < len(state_names) else f"dim_{dim_i}"
+                    dim_label = state_names[dim_i] if use_state_names else f"dim_{dim_i}"
                     win_lo = max(0, local_i - 2)
                     win_hi = min(len(seg_mat), local_i + 3)
                     issue("signal_step_spike", "状态通道出现单帧孤立毛刺回跳（疑似总线错包或传感器瞬态跳变）",
@@ -484,7 +538,8 @@ def prepare_batch(root: Path, episode_indices=None, params: dict | None = None,
     source = metadata.get("source") or {"repo_id": REPO_ID, "revision": REVISION,
               "url": f"https://huggingface.co/datasets/{REPO_ID}/tree/{REVISION}",
               "license": "Apache-2.0（来源 README 声明）", "camera": CAMERA, "format_version": "v2.0"}
-    source_kind = "converted_public" if source.get("format_version") == "v3.0" and source_kind == "original_public" else source_kind
+    if source.get("format_version") == "v3.0" and source_kind == "original_public" and manifest.get("fetched_via") != "hf_hub":
+        source_kind = "converted_public"
     manifest_files = manifest.get("files", [])
     expected_hashes = {item.get("path"): item.get("sha256") for item in manifest_files if isinstance(item, dict)} if isinstance(manifest_files, list) else {}
     input_files = []

@@ -13,7 +13,7 @@ import re
 import tempfile
 
 from robodata_business import WorkflowError, ConflictError
-from .config import PROJECT_ROOT
+from .layout import Layout
 
 STAGES = (("import", "上传／导入"), ("clean", "数据清洗"), ("select", "数据筛选"),
           ("annotate", "数据标注"), ("review", "标注审核"), ("quality", "数据质检"),
@@ -28,7 +28,7 @@ _CONTENT_FREE = {"register_verified_output", "register_delivery"}
 
 
 def _root(root=None):
-    return Path(root or os.environ.get("ROBODATA_BUSINESS_ROOT") or PROJECT_ROOT / "work/business").resolve()
+    return Path(root).resolve() if root else Layout.current().business
 
 
 def _runs_root(root=None):

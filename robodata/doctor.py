@@ -11,7 +11,8 @@ import sys
 import tempfile
 
 from .adapters import descriptors
-from .config import APP_VERSION, PROJECT_ROOT
+from . import config
+from .config import APP_VERSION
 from .conversion import CONVERSION_PYTHON, CONVERSION_TOOL_ROOT
 
 
@@ -34,7 +35,7 @@ def _pinned_lerobot() -> str | None:
 
 
 def _project_version() -> str | None:
-    path = PROJECT_ROOT / "pyproject.toml"
+    path = config.PROJECT_ROOT / "pyproject.toml"
     if not path.is_file():
         return None
     text = path.read_text(encoding="utf-8")
@@ -65,25 +66,33 @@ def run_doctor() -> dict:
         adapters = []
         checks.append(_check("adapters", "fail", f"注册表加载失败：{exc}"))
 
-    pyproject_version = _project_version()
-    if pyproject_version is None:
-        # pip/uv 安装的包没有源码目录；版本链由发布流程与 test_version_consistency 保证。
+    if not config.IS_SOURCE_CHECKOUT:
         checks.append(_check("version_chain", "skip",
                              f"APP_VERSION={APP_VERSION}；当前不是源码目录，跳过版本链检查"))
+        checks.append(_check("conversion_env", "skip",
+                             "tools/conversion 仅随源码仓库提供；PyPI 安装包跳过独立转换环境检查"))
+        checks.append(_check("conversion_pin", "skip",
+                             "tools/conversion 仅随源码仓库提供；PyPI 安装包跳过 lerobot 版本固定检查"))
     else:
-        version_ok = pyproject_version == APP_VERSION
-        checks.append(_check("version_chain", "pass" if version_ok else "fail",
-                             f"APP_VERSION={APP_VERSION}，pyproject={pyproject_version}",
-                             None if version_ok else "运行 tests/test_version_consistency.py 定位漂移"))
+        pyproject_version = _project_version()
+        if pyproject_version is None:
+            # pip/uv 安装的包没有源码目录；版本链由发布流程与 test_version_consistency 保证。
+            checks.append(_check("version_chain", "skip",
+                                 f"APP_VERSION={APP_VERSION}；当前不是源码目录，跳过版本链检查"))
+        else:
+            version_ok = pyproject_version == APP_VERSION
+            checks.append(_check("version_chain", "pass" if version_ok else "fail",
+                                 f"APP_VERSION={APP_VERSION}，pyproject={pyproject_version}",
+                                 None if version_ok else "运行 tests/test_version_consistency.py 定位漂移"))
 
-    conversion_ok = CONVERSION_PYTHON.is_file()
-    checks.append(_check("conversion_env", "pass" if conversion_ok else "warn",
-                         f"{CONVERSION_PYTHON}" if conversion_ok else "未找到独立转换环境",
-                         None if conversion_ok else "执行 uv sync --project tools/conversion --locked"))
+        conversion_ok = CONVERSION_PYTHON.is_file()
+        checks.append(_check("conversion_env", "pass" if conversion_ok else "warn",
+                             f"{CONVERSION_PYTHON}" if conversion_ok else "未找到独立转换环境",
+                             None if conversion_ok else "执行 uv sync --project tools/conversion --locked"))
 
-    pinned = _pinned_lerobot()
-    checks.append(_check("conversion_pin", "pass" if pinned else "warn",
-                         f"lerobot=={pinned}" if pinned else "无法读取 tools/conversion/pyproject.toml 的 lerobot 固定版本"))
+        pinned = _pinned_lerobot()
+        checks.append(_check("conversion_pin", "pass" if pinned else "warn",
+                             f"lerobot=={pinned}" if pinned else "无法读取 tools/conversion/pyproject.toml 的 lerobot 固定版本"))
 
     from .layout import Layout
     layout = Layout.current()
@@ -106,7 +115,8 @@ def run_doctor() -> dict:
                              "检查 work/business 权限或删除损坏的 queue/jobs.sqlite3"))
 
     try:
-        free = shutil.disk_usage(PROJECT_ROOT).free
+        disk_target = config.PROJECT_ROOT if config.IS_SOURCE_CHECKOUT else layout.home
+        free = shutil.disk_usage(disk_target).free
         status = "pass" if free >= 30 * 1024 ** 3 else "warn"
         checks.append(_check("disk_free", status, f"{free / (1024 ** 3):.1f} GiB 可用",
                              None if status == "pass" else "全量 Matching Cable 建议至少 30–40 GB 空闲"))

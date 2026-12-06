@@ -1,6 +1,6 @@
 # 把 check 挂进 CI
 
-`robodata check` 的退出码和两种输出格式，都是为流水线准备的。这份文档给一段能直接抄的配置，以及它现在的限制。
+`robodata check` 的退出码和两种机器可读格式，都是为流水线准备的。CLI 核心已发布至 PyPI（`robodata-workbench`），仅含 6 个数据与音视频基础依赖（`numpy`、`pandas`、`pyarrow`、`av`、`requests`、`pillow`），不附带任何 Web 框架依赖。
 
 ---
 
@@ -20,18 +20,20 @@
 
 ```bash
 robodata check --data-root ./data \
+  --output ./robodata-report \
   --format junit \
   --emit-contract ./delivery \
   --fail-on-incomplete
 ```
 
-- `--format junit` → 在报告目录写 `quality_junit.xml`，测试面板能逐条显示哪条判据挂了。
-- `--format sarif` → `quality_sarif.sarif`，扫描视图用。
+- `--output ./robodata-report` → 输出 `quality_report.json` 与 `quality_report.html`（以及选定的 JUnit/SARIF 文件）。
+- `--format junit` → 在 `--output` 目录写 `quality_junit.xml`，测试面板能逐条显示哪条判据挂了。
+- `--format sarif` → 在 `--output` 目录写 `quality_sarif.sarif`，代码扫描面板用。
 - `--emit-contract ./delivery` → `QUALITY_REPORT.json` + `QUALITY_REPORT.md`，第一行就是结论，随交付包走。
 
 `--format` 一次只出一种。两个都要就跑两遍，或者从同一份 JSON 报告自己转。
 
-## 可复制的 workflow
+## 可复制的 workflow（直接用 PyPI 轻量安装）
 
 放在你自己的仓库 `.github/workflows/quality.yml`：
 
@@ -49,25 +51,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-python@v5
         with:
-          enable-cache: true
+          python-version: "3.12"
 
-      - name: Set up Python
-        run: uv python install 3.12
-
-      # 当前没有 PyPI 包，只能从仓库装。见下面的「现在的限制」。
-      - name: Install RoboData
-        run: |
-          git clone --depth 1 https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform.git .robodata
-          cd .robodata && uv sync
+      - name: Install RoboData CLI
+        run: pip install robodata-workbench
 
       - name: Check the dataset
         id: quality
-        working-directory: .robodata
         run: |
-          uv run robodata check \
+          robodata check \
             --data-root "$GITHUB_WORKSPACE/data" \
+            --output "$GITHUB_WORKSPACE/robodata-report" \
             --format junit \
             --emit-contract "$GITHUB_WORKSPACE/delivery" \
             --fail-on-incomplete
@@ -78,55 +74,50 @@ jobs:
         with:
           name: quality-reports
           path: |
-            .robodata/work/runs/*/reports/quality_junit.xml
+            robodata-report/
             delivery/
 
       - name: Publish test results
         if: always()
         uses: mikepenz/action-junit-report@v5
         with:
-          report_paths: .robodata/work/runs/*/reports/quality_junit.xml
+          report_paths: robodata-report/quality_junit.xml
           check_name: RoboData 判据
 ```
 
 `check` 返回 `2` / `3` / `4` 时这一步会红，`if: always()` 保证报告和契约仍然上传——**失败时恰恰最需要看报告**。
 
-`data/` 换成你自己的 LeRobot v2.0 或 v3.0 目录。没有数据想先看效果，把 `--data-root` 指到仓库里的 `fixtures/known-bad/frame-gap`，会稳定返回 `3`。
+`data/` 换成你自己的 LeRobot v2.0 或 v3.0 目录，或者直接传 `--hf-repo <owner/dataset>` 抽检 HuggingFace 仓库。没有数据想先在源码检出下看效果，把 `--data-root` 指到仓库里的 `fixtures/known-bad/frame-gap`，会稳定返回 `3`。
 
 ## 一行引用：仓库自带的 Action
 
-仓库根有 `action.yml`，别的仓库不必自己 clone、写安装步骤：
+仓库根有 [action.yml](../action.yml)，别的仓库不必手写安装步骤：
 
 ```yaml
-- uses: MAHONGHAO1/Embodied-AI-Data-Processing-Platform@main
+- id: gate
+  uses: MAHONGHAO1/Embodied-AI-Data-Processing-Platform@main
   with:
     data-root: data/my-dataset
     format: junit
     fail-on-incomplete: "true"
 ```
 
-它会检出本仓库、按 `uv.lock` 装依赖、跑 `robodata check`，退出码与上面的表一致；报告默认写到 `robodata-report/`，可以直接 `upload-artifact`。只支持 Linux runner。仓库自己的 `.github/workflows/action-self-test.yml` 会用 `fixtures/known-bad/nan-joint` 验证「判据命中时 Action 确实会红」。
+它会检出本仓库、按 `uv.lock` 装依赖、跑 `robodata check`，退出码与上面的表一致；即使门禁拦截失败，`steps.gate.outputs.report-dir` 仍会输出报告目录绝对路径（默认 `robodata-report/`），下游可配合 `if: always()` 直接 `upload-artifact`。该 Action 当前面向 Linux runner；仓库自己的 [.github/workflows/action-self-test.yml](../.github/workflows/action-self-test.yml) 会用 `fixtures/known-bad/nan-joint` 验证「判据命中时 Action 确实会红」。
 
 ## 判据改了怎么办
 
-报告里的 `rule_version` 和 `docs/RULES.md` 是配套的。规则版本变了，旧报告的结论不该被当新结论用——契约里带着 `rule_version`，下游可以据此决定要不要重跑。
+报告里的 `rule_version` 和 [docs/RULES.md](RULES.md) 是配套的。规则版本变了，旧报告的结论不该被当新结论用——契约里带着 `rule_version`，下游可以据此决定要不要重跑。
 
-想在自己的仓库里确认判据引擎没被改坏，跑：
+想在源码检出中确认判据引擎没被改坏，跑：
 
 ```bash
 robodata verify-fixtures
 ```
 
-它一条命令验完六个反例，有判据不触发就返回非 `0`。本仓库的 CI 已经在每次 push 跑这一步。
+它一条命令验完全部 8 个已知坏样本反例（`8/8`），有任何一条预期判据未触发就返回非 `0`。本仓库的 CI 已经在每次 push 跑这一步。
 
-## 现在的限制
+## 当前边界
 
-**包还没发到 PyPI。** 所以别人的 CI 只能 `git clone` 再 `uv sync`，会连带装上 Streamlit、FastAPI、PyAV 这一整套界面依赖——对一个只想在流水线里跑质检的人来说太重了。
-
-这是目前最大的接入摩擦。要解它，得把 `cli.py` / `quality.py` / `dataset.py` / `video.py` / `ci_output.py` / `contract.py` 这一条纯 Python 链路拆成一个不带 UI 依赖的独立包。在这之前，上面的 workflow 就是能用的写法，只是重。
-
-其余限制：
-
-- `check` 是单机的，没有并发任务队列；一次跑一个目录。
-- `--format junit` 和 `--format sarif` 不能同时出。
-- 报告落在 `work/runs/<运行号>/reports/`，路径带运行号，artifact 匹配要用通配。
+- `check` 是单机门禁命令，一次跑一个数据目录或一个 `--hf-repo` 目标。
+- `--format junit` 和 `--format sarif` 单次调用二选一；两者都会同步写入 `--output` 目录。
+- PyPI 安装包只包含核心质检与工作台 Python 代码；`fixtures/known-bad/` 回归样本与 `tools/conversion` 独立转换环境仅随 Git 源码检出提供。

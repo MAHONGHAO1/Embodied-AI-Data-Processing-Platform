@@ -12,9 +12,9 @@ from pathlib import Path
 import sys
 import threading
 
-from .config import PROJECT_ROOT
+from .config import PROJECT_ROOT, runtime_home
 
-DEFAULT_EXPORT_ROOT = PROJECT_ROOT / "work" / "exports"
+DEFAULT_EXPORT_ROOT = runtime_home() / "exports"
 CONVERSION_TOOL_ROOT = PROJECT_ROOT / "tools" / "conversion"
 CONVERSION_PYTHON = CONVERSION_TOOL_ROOT / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 CONVERSION_WORKER = CONVERSION_TOOL_ROOT / "worker.py"

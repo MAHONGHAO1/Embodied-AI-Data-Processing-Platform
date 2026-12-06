@@ -1,5 +1,12 @@
 # 变更记录
 
+## v0.19.1（2026-12-06）· PyPI 安装路径隔离、HF Hub 兼容修复与物理判据加固
+
+- **PyPI 安装运行目录隔离**：新增 `IS_SOURCE_CHECKOUT` 检测；非源码安装（`pip`/`uv` 安装至 `site-packages`）时将运行目录与业务存储自动指向用户可写目录（`ROBODATA_HOME` 或 `~/.cache/robodata`）、默认报告输出指向 `./robodata-reports`，并将后台子进程 `cwd` 切至可写运行目录；`robodata doctor` 在非源码环境下将 `conversion_env` 与 `conversion_pin` 标为 `skip`。
+- **HuggingFace Hub 直检与 LeRobot 兼容修复**：修复 `--hf-repo` 在 `lerobot/aloha_static_coffee`（跳过离线固定版本断言）与 `jmrog/so100_sweet_pick`（统一启用通用 v2 读取器）上的加载问题；补齐 `_list_repo_files` 递归分页、`revision`/路径 URL 编码、0 字节缓存重验、LeRobot v2 多 chunk 分片路径模板解析、`v3.0` `meta/tasks.parquet` 列优先解析，以及按已同步分片限定清单比对范围（避免 `--max-episodes` / `--skip-video` 误报未拉取分片缺失）。
+- **物理信号判据加固**：修复 `signal_step_spike` 在短轨迹多毛刺场景下的参考步长盲区（排除双侧脉冲候选边后再估计基线步长，9 个公开数据集 329 条机械臂轨迹保持 0 误报）；扩展 `valid_vector_segments` 支持 0D 标量与高维张量展平并防护空维度；`signal_non_static` 改为对 `observation.state` 与 `action` 独立判定。
+- **CI 输出、工作台与文档一致性**：`robodata check --output <dir> --format junit|sarif` 同步写入指定 `--output` 目录；`action.yml` 在门禁执行前提前导出 `report-dir`；修复工作台 `POST /api/runs` 独立验包 `verify_delivery` 误要求 `batch_id` 导致的 422、跨批次验包状态串扰、HDF5 上传文件残留、问题徽章样式与报告中文证据标签；清理全仓 25 处失效相对文档链接。
+
 ## v0.19.0（2026-12-06）· HuggingFace 直连抽检与真机物理信号判据
 
 - **HuggingFace Hub 一键直检**：`robodata check --hf-repo <owner/dataset>`（支持 `--hf-revision`、`--episodes`、`--max-episodes`、`--skip-video`、`--endpoint`）自动解析固定 commit SHA 并按需拉取分片缓存至 `~/.cache/robodata/hf`；根命令新增 `-V / --version`。
@@ -23,7 +30,7 @@
 - **转换校验**：`conversion.py` 的 174/9/3 提取为 `LEGACY_VERIFY_*`，失败信息说明旧入口适用 demo_0-2，扩容走业务链。
 - **文档**：README 首屏改为 30 秒自验；CI_INTEGRATION 补 Action 用法；新增 RELEASING；SOP 启动入口改 8765，旧版 Streamlit 标为「仅作对照」。
 - **实测**：本机 371 passed / 19 skipped；acceptance 带 `run_full=true` 四 job 全 success；Action 自测 success；命令行安装后 `doctor` 返回 `ok: true`。
-- 版本链统一到 0.17.0；发布说明：[v0.17.0 发布说明](docs/releases/RELEASE_NOTES_v0.17.0.md)
+- 版本链统一到 0.17.0。
 
 ## v0.16.1（2026-11-20 发布）· 队列可见：运行诊断页直接看任务、取消与重试
 
@@ -32,7 +39,7 @@
 - **任务队列面板**：运行诊断页显示任务编号、状态、创建时间、结果/错误；运行/排队可取消，失败/取消可重试；每 5 秒刷新。
 - **状态文案**：补齐 `succeeded` / `canceled`；界面仍只做查看、取消、重试，任务计划由 CLI 冻结提交。
 - **实测**：前端 **27 passed**；生产构建通过；Chromium **2 passed**；Python **374 passed / 16 skipped**。
-- 版本链统一到 0.16.1；发布说明：[v0.16.1 发布说明](docs/releases/RELEASE_NOTES_v0.16.1.md)
+- 版本链统一到 0.16.1。
 
 ## v0.16.0（2026-11-19 发布）· 可运维：单机队列、预览级续跑、目录治理
 
@@ -43,8 +50,8 @@
 - **目录治理**：新增 `layout.py`、`status`、`gc --dry-run|--apply`、磁盘预检；GC 只删失败/中断且未被批次或登记表引用的运行目录。
 - **Linux/Docker**：Python 测试改为 Ubuntu + Windows 矩阵；acceptance 新增 `linux-conversion`；Docker 增加 web + 一次性 worker，容器内验证队列可打开，但不含隔离转换环境。
 - **实测**：500 帧电信 Matching Cable 经队列完整业务链 218.27 s；重复提交返回已有任务；预览续跑 2×2 夹具复用 1 集、只编码 1 集；取消任务进入 `canceled`。
-- **测试**：Python 374 passed / 16 skipped；前端与 CI 见 `docs/EVIDENCE.md`。
-- 版本链统一到 0.16.0；发布说明：[v0.16.0 发布说明](docs/releases/RELEASE_NOTES_v0.16.0.md)
+- **测试**：Python 374 passed / 16 skipped。
+- 版本链统一到 0.16.0。
 
 ## v0.15.0（2026-11-19 发布）· 有选择的广度：LeRobot v2.1、MCAP 检查、Train 交接
 
@@ -56,8 +63,8 @@
 - **Train 交接**：新增 `scripts/verify_train_handoff.py`，安全解包、验卡、验结论、官方加载；新增 `docs/TRAIN_HANDOFF.md`。
 - **UI**：来源下拉新增 LeRobot v2.1；主布局未变。
 - **实测**：v2.1 2×5 合成夹具 `process` 97.00 s，幂等重跑 0.67 s；数据卡 `lerobot-v21-demo` v1；Train 交接 `status=passed`；MCAP 合成 fixture 检查通过，无真实样本。
-- **测试**：Python 359 passed / 16 skipped；前端与 CI 见 `docs/EVIDENCE.md`。
-- 版本链统一到 0.15.0；发布说明：[v0.15.0 发布说明](docs/releases/RELEASE_NOTES_v0.15.0.md)
+- **测试**：Python 359 passed / 16 skipped。
+- 版本链统一到 0.15.0。
 
 ## v0.14.0（2026-11-19 发布）· 契约化：适配器、无头计划与数据卡
 
@@ -72,7 +79,7 @@
 - **500 帧端到端**：`process` 209.67 s；数据卡 `telecom-matching-cable-500` v1；ZIP 26 个文件含数据卡；登记表 1 条；修复后视频 `std≈0.202`。
 - **全量转换链路**：7 Episode / 11,879 帧预览 1,354.58 s，复用 `format_write` 184.75 s，`official_verify` 28.10 s；11,879 行、28 个视频，视频 `std≈0.207`。完整 7 集 `process`（打包/交付/登记）未跑。
 - **测试**：Python 353 passed / 14 skipped；前端 26 passed；`verify-fixtures` 6/6；浏览器流程 2 passed。
-- 版本链统一到 0.14.0；发布说明：[v0.14.0 发布说明](docs/releases/RELEASE_NOTES_v0.14.0.md)
+- 版本链统一到 0.14.0。
 
 ## v0.13.0（2026-11-19 发布）· Matching Cable 编码一次
 
@@ -86,7 +93,7 @@
 - **500 帧 A/B**：预览 60.79 s；复用 `format_write` 18.28 s；强制重编码 58.71 s；数值逐列相等，4 路视频 SHA-256 逐字节相等。
 - **全量 7 集 / 11,879 帧**：预览 1,338.44 s；复用 `format_write` 206.46 s；干净重编码 1,072.68 s；复用约为重编码的 19.2%。复用输出 `official_verify` 28.51 s、`output_quality` 73.09 s（77/77 覆盖、0 issue）、`archive_verify` 27.89 s；11,879 行数值逐列相等，28/28 个视频 SHA-256 相同。
 - **测试**：`scripts/verify_matching_optional.py` 增加复用、子集重编号、篡改视频回退和 archive verify；Python 全量 328 passed / 14 skipped。
-- 版本链统一到 0.13.0；发布说明：[v0.13.0 发布说明](docs/releases/RELEASE_NOTES_v0.13.0.md)
+- 版本链统一到 0.13.0。
 
 ## v0.12.1（2026-11-19 发布）· 大样本编码提速与超时校准
 
@@ -96,8 +103,7 @@
 - **可选硬件编码**：新增 `ROBODATA_MATCHING_VCODEC`，本机 `h264_nvenc` 500 帧 63.59 s，仅比 4 线程 x264 快约 2%；没有 NVENC 的机器保持 `h264`。
 - **超时校准**：`format_write` 30→60 分钟，`official_verify` 20→30 分钟，`output_quality` 20→40 分钟，打包/验包 30→60 分钟，`file_validation` 10→20 分钟，`matching_validation`/`field_mapping` 20→30 分钟。
 - **真实数据基线**：电信 7 Episode / 11,879 帧 / 10.04 GB 结构兼容；2 Episode × 2 帧完整业务链与 500 帧格式写入/官方加载通过。
-- 文档更新：`docs/MATCHING_CABLE.md` 增加速度、环境变量与全量运行建议。
-- 发布说明：[v0.12.1 发布说明](docs/releases/RELEASE_NOTES_v0.12.1.md)
+- 版本链统一到 0.12.1。
 
 ## v0.12.0（2026-11-19 发布）· Matching Cable 缺失流可见
 
@@ -109,9 +115,8 @@
 - **验证语义**：官方验证字段改为 `output_loader_consistency_checked`，同时明确 `source_numeric_consistency_rechecked=false`；业务门禁同步，不再把输出加载检查冒充源数值重核。
 - **合成回归**：新增 `scripts/verify_matching_optional.py`，2 Episode × 2 帧、只有一路 RGB、无深度/触觉/可选字段，预览 + 六阶段通过；`acceptance.yml` 的 `full-windows` 增加该步骤。
 - **界面**：来源锁定面板显示已写入相机、缺失相机、缺失深度和触觉状态。
-- **文档**：新增 `docs/MATCHING_CABLE.md`，更新 README 数据配置、数据字典与证据总表；新增 `docs/REPRODUCTION.md` 五分钟复现页与外部复现 issue 模板。
-- 版本链统一到 0.12.0，并补齐 `docs/releases/RELEASE_NOTES_v0.12.0.md`。
-- 发布说明：[v0.12.0 发布说明](docs/releases/RELEASE_NOTES_v0.12.0.md)
+- **文档**：新增 `docs/REPRODUCTION.md` 五分钟复现页与外部复现 issue 模板。
+- 版本链统一到 0.12.0。
 
 ## v0.11.0（2026-11-18 发布）· 可复现验收
 
@@ -123,9 +128,8 @@
 - **官方加载器**：`scripts/probe_dataloader.py` 在 `lerobot 0.4.4` + `torch 2.7.1+cpu` 下检查动作/状态 `float32 [B,6]`、图像 `float32 [B,3,480,640]`、task 文本与不打乱顺序。
 - **实测**：`--mode full` 跑完 9 个阶段约 106.1 秒；2 Episode / 1,300 帧；DataLoader 读取 4 个 batch / 32 帧；ZIP 独立解包通过。
 - **Docker/Linux**：新增 `Dockerfile`、`.dockerignore` 与 `acceptance.yml` 的 `source-linux`、`full-windows`、`docker-linux` 三个 job；本机无 Docker，容器结论仅来自 CI。
-- **文档**：新增 `docs/ACCEPTANCE.md`、`docs/DOCKER.md`、`docs/SCORECARD.md` 与流水线性能基线。
-- 版本链统一到 0.11.0，并补齐 `docs/releases/RELEASE_NOTES_v0.11.0.md`。
-- 发布说明：[v0.11.0 发布说明](docs/releases/RELEASE_NOTES_v0.11.0.md)
+- **文档**：新增 [docs/DOCKER.md](docs/DOCKER.md) 容器边界说明。
+- 版本链统一到 0.11.0。
 
 ## v0.10.0（2026-11-18 发布）· Evidence-grade
 
@@ -136,8 +140,7 @@
 - **规模证据**：`scripts/benchmark_quality.py` 支持按规模指定重复次数；新增 10 万行 ×3 与 100 万行 ×1 实测，原始 JSON 与边界见 `docs/benchmarks/2026-11-18-scale-experiment.md`。100 万行为 61.245 秒、16,328 行/秒，仅表格检查。
 - **训练输入冒烟**：新增 `scripts/train_smoke.py` 与 `docs/TRAINING_SMOKE.md`；合成数据 100 步线性动作探针 MSE 0.71632246 → 0.00012241，明确不宣称策略训练效果。
 - **Linux**：新增 `.github/workflows/linux-smoke.yml`，在 ubuntu-latest 跑核心 Python 检查与 `verify-fixtures`；Docker 与 Linux 桌面未验证。
-- **README**：首屏增加「60 秒证据」，测试数量移入 `docs/EVIDENCE.md` 单一出处；v0.9.0 段落保留发布时 289 passed / 7 skipped 的历史记录。
-- 发布说明：[v0.10.0 发布说明](docs/releases/RELEASE_NOTES_v0.10.0.md)
+- 版本链统一到 0.10.0。
 
 ## v0.9.0（2026-11-14 发布）· 上线级审计与状态回退修复
 
@@ -149,7 +152,7 @@
 - **409 可操作兜底**：API 客户端保留 HTTP 状态码；质检重跑 / 恢复质检登记 / 修改筛选决定被后端门禁拒绝时，错误条提供「确认并重试」，先取服务器最新 `revision` 与 `content_version` 再带确认标记重发，消除重复 409 循环。
 - **产物失效提示**：保存标注、提交审核、审核、确认筛选在已有当前产物时先说清「产物与交付包将变为非当前版本」，成功后不再静默。
 - **归因纠正**：写成功后同步版本基准，`refresh` 的版本变更提示改为中性表述，不再把用户自己的操作报成「后台处理」。
-- **测试**：新增 `tests/test_launch_audit.py`（状态持久化、负向边界、并发幂等、性能压力、SSE 生命周期、双入口只读护栏）与 `frontend/src/progress.test.ts`、`session.test.ts`、`api.test.ts` 及扩展的 `App.test.tsx`（合计 26 项）。完整结论见[上线级审计报告](docs/LAUNCH_AUDIT_REPORT.md)。
+- **测试**：新增 `tests/test_launch_audit.py`（状态持久化、负向边界、并发幂等、性能压力、SSE 生命周期、只读护栏）与 `frontend/src/progress.test.ts`、`session.test.ts`、`api.test.ts` 及扩展的 `App.test.tsx`（合计 26 项）。
 - 验收：Python 全量 **289 passed, 7 skipped, 13 subtests passed**；审计套件 **43 passed**；前端 26 项单测与生产构建通过；真实 `uvicorn` 终态 SSE 8 ms 内闭环。发布为 **v0.9.0**，运行边界仍为本机单用户 loopback。
 
 ## 未发布 · 工程扩展实验（2026-11-12）
@@ -184,7 +187,7 @@
 - 增加 React + TypeScript 工作台、FastAPI 同源本地服务及 Node.js 24 锁定前端构建；旧 Streamlit 页面保留为回退入口。
 - 添加工作台、episode 与相机浏览、运行诊断和交付核验视图；README 展示实际 ALOHA 四路相机静态截图与短演示，并保留独立标注的 SO-100 流程演示。
 - 更新 E2E 流程、README、架构说明与启动器的 Node.js 24 检查。
-- 自动验收使用脚本明确标注的模拟审核门禁；完整真实数据处理范围和复现证据见 [V0.6 状态](docs/STATUS_v0.6.0.md) 与 [V0.6 验收记录](docs/VALIDATION_v0.6.0.md)。
+- 自动验收使用脚本明确标注的模拟审核门禁，覆盖固定 ALOHA Coffee Episode 0–4 全流程。
 
 ## v0.5.0
 

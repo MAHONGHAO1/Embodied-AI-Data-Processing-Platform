@@ -77,9 +77,11 @@ def _source(info: dict, manifest: dict, *, generic: bool = False) -> dict:
         cameras = _v30_cameras(info)
         robot = (declared.get('robot')
                  or declared.get('robot_type')
+                 or info.get('robot_type')
                  or HDF5_SOURCE.get('robot', 'Panda / Lift'))
         allowed_source_fields = {'repo_id', 'revision', 'url', 'license', 'timestamp_semantics'}
-        return {**HDF5_SOURCE, **{k: v for k, v in declared.items() if k in allowed_source_fields},
+        base_source = {} if manifest.get('fetched_via') == 'hf_hub' else HDF5_SOURCE
+        return {**base_source, **{k: v for k, v in declared.items() if k in allowed_source_fields},
                 'camera': cameras[0], 'cameras': cameras, 'format_version': 'v3.0',
                 'robot': str(robot), 'fps': float(info['fps']),
                 'camera_metadata': {camera: {'fps': float(info['fps']),
@@ -91,6 +93,33 @@ def _source(info: dict, manifest: dict, *, generic: bool = False) -> dict:
             'format_version': info.get('codebase_version', 'v2.0'), 'robot': 'SO-100 机械臂'}
 
 
+def _v2_chunk_index(info: dict, index: int) -> int:
+    raw = info.get('chunks_size', 1000)
+    chunks_size = int(raw) if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0 else 1000
+    return index // chunks_size
+
+
+def _v2_data_rel(info: dict, index: int) -> str:
+    chunk = _v2_chunk_index(info, index)
+    template = info.get('data_path')
+    if isinstance(template, str) and template.strip():
+        return template.format(
+            episode_chunk=chunk, episode_index=index, chunk_index=chunk, file_index=index,
+        )
+    return f'data/chunk-{chunk:03d}/episode_{index:06d}.parquet'
+
+
+def _v2_video_rel(info: dict, camera: str, index: int) -> str:
+    chunk = _v2_chunk_index(info, index)
+    template = info.get('video_path')
+    if isinstance(template, str) and template.strip():
+        return template.format(
+            episode_chunk=chunk, episode_index=index, chunk_index=chunk, file_index=index,
+            video_key=camera, camera=camera,
+        )
+    return f'videos/chunk-{chunk:03d}/{camera}/episode_{index:06d}.mp4'
+
+
 def episode_paths(root: Path, metadata: dict, index: int) -> tuple[Path, Path]:
     entry, info = metadata['episodes'][index], metadata['info']
     camera = metadata['source']['camera']
@@ -99,8 +128,8 @@ def episode_paths(root: Path, metadata: dict, index: int) -> tuple[Path, Path]:
         video = info['video_path'].format(video_key=camera,
             chunk_index=int(entry[f'videos/{camera}/chunk_index']), file_index=int(entry[f'videos/{camera}/file_index']))
     else:
-        data = f'data/chunk-000/episode_{index:06d}.parquet'
-        video = f'videos/chunk-000/{camera}/episode_{index:06d}.mp4'
+        data = _v2_data_rel(info, index)
+        video = _v2_video_rel(info, camera, index)
     return _safe_path(root, data), _safe_path(root, video)
 
 
@@ -111,7 +140,7 @@ def episode_camera_paths(root: Path, metadata: dict, index: int) -> dict[str, Pa
     entry = metadata['episodes'][index]
     if info.get('codebase_version') != 'v3.0':
         cameras = metadata['source'].get('cameras') or [metadata['source']['camera']]
-        return {camera: _safe_path(root, f'videos/chunk-000/{camera}/episode_{index:06d}.mp4')
+        return {camera: _safe_path(root, _v2_video_rel(info, camera, index))
                 for camera in cameras}
     paths = {}
     for camera in metadata['source'].get('cameras', [metadata['source']['camera']]):
@@ -182,7 +211,8 @@ def load_metadata(root: Path) -> dict:
     generic = bool(marker)
     declared_source = manifest.get('source', {})
     aloha_profile = manifest.get('profile')
-    if not generic and declared_source.get('repo_id') == 'lerobot/aloha_static_coffee':
+    fetched_via_hf = manifest.get('fetched_via') == 'hf_hub'
+    if not generic and not fetched_via_hf and declared_source.get('repo_id') == 'lerobot/aloha_static_coffee':
         from .aloha import ALOHA_CAMERAS, ALOHA_EPISODES, ALOHA_REVISION
         cameras = _v30_cameras(info) if info.get('codebase_version') == 'v3.0' else []
         if info.get('codebase_version') != 'v3.0':
@@ -211,10 +241,14 @@ def load_metadata(root: Path) -> dict:
             raise ValueError('v3.0 任务编号重复')
         episodes = {int(row['episode_index']): row for row in episode_table.to_dict('records')}
         task_table = pd.read_parquet(root / 'meta/tasks.parquet')
-        tasks = {int(row['task_index']): {'task_index': int(row['task_index']), 'task': str(name)}
-                 for name, row in task_table.iterrows()}
+        if 'task' in task_table.columns:
+            tasks = {int(row['task_index']): {'task_index': int(row['task_index']), 'task': str(row['task'])}
+                     for _, row in task_table.iterrows()}
+        else:
+            tasks = {int(row['task_index']): {'task_index': int(row['task_index']), 'task': str(name)}
+                     for name, row in task_table.iterrows()}
         indices = sorted(episodes)
-        if not generic and declared_source.get('repo_id') == 'lerobot/aloha_static_coffee':
+        if not generic and not fetched_via_hf and declared_source.get('repo_id') == 'lerobot/aloha_static_coffee':
             if aloha_profile == 'aloha_static_coffee_reviewed_v1':
                 records = manifest.get('episodes')
                 if not isinstance(records, list) or len(records) != len(ALOHA_EPISODES):
@@ -325,6 +359,17 @@ def input_relative_paths(root: Path, metadata: dict | None = None) -> tuple[str,
             metadata = load_metadata(root)
         except (ValueError, OSError, KeyError):
             metadata = None
+    manifest = (metadata or {}).get('manifest') if isinstance((metadata or {}).get('manifest'), dict) else {}
+    synced_files = manifest.get('synced_files')
+    if manifest.get('fetched_via') == 'hf_hub' and isinstance(synced_files, list) and synced_files:
+        paths = {MANIFEST_NAME}
+        if (root / 'README.md').is_file():
+            paths.add('README.md')
+        paths.update(p.relative_to(root).as_posix() for p in (root / 'meta').rglob('*') if p.is_file())
+        for rel in synced_files:
+            if isinstance(rel, str) and rel.strip():
+                paths.add(_safe_path(root, rel).relative_to(root).as_posix())
+        return tuple(sorted(paths))
     if metadata and metadata.get('generic'):
         paths = set()
         for folder in ('meta', 'data', 'videos'):

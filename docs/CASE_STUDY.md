@@ -20,7 +20,7 @@ This audit measures `robodata` against three pinned, full-scale public LeRobot v
 
 ## Observations
 
-1. **Zero silent passes in `--skip-video` mode**: In the tabular-only pass (11.48 s total, 3,211–10,806 frames/s), all 8 tabular rules executed per episode (2,448 checks total), while every episode stayed explicitly marked `incomplete` with 918 `not_checked` records across the 3 video rules (`--fail-on-incomplete` turns that into exit code `1` in CI).
+1. **Zero silent passes in `--skip-video` mode**: In the tabular-only pass (11.48 s total, 3,211–10,806 frames/s), all 8 tabular rules executed per episode (2,448 checks total), while every episode stayed explicitly marked `incomplete` with 918 `not_checked` records across the 3 video rules (`--fail-on-incomplete` turns that into exit code `4` in CI).
 2. **Video decode throughput scales with stream count and frame dimensions**: Single-camera `pusht` (`observation.image`, 10 FPS) decoded at **2,274.2 frames/s**; two-camera `svla_so101_pickplace` (`observation.images.up` + `observation.images.side`, 30 FPS, 82.13 MB MP4s) decoded at **926.3 frames/s**, verifying PTS-to-timestamp correspondence on both streams across all 50 episodes.
 3. **Multi-shard parquet indexing**: `aloha_sim_transfer_cube_human` spans three parquet shards (`file-000.parquet` through `file-002.parquet`) and 50 episodes at 50 FPS; global dataset index bounds (`dataset_from_index` / `dataset_to_index`), per-episode monotonicity, and `1/fps` interval tolerances held with zero violations.
 

@@ -63,7 +63,7 @@ uv run --locked robodata process --plan plan.json --dry-run
 | 字段 | 必填 | 说明 |
 | --- | --- | --- |
 | `input.path` | 是 | 本地文件或目录；`source=auto` 时用于适配器探测 |
-| `input.source` | 否 | 默认 `auto`；也可显式写 `hdf5` / `so100` / `aloha` / `matching_cable` |
+| `input.source` | 否 | 默认 `auto`；也可显式写 `hdf5` / `so100` / `aloha` / `lerobot_v21` / `matching_cable` |
 | `input.label` | 是 | 批次名；同名 + 同输入指纹视为同一批次 |
 | `input.test_label` | 否 | 仅用于明确标注的故障副本 |
 | `annotations` | 是 | 列表或模板对象，必须覆盖所有 keep Episode |
@@ -100,7 +100,7 @@ uv run --locked robodata process --plan plan.json --dry-run
 
 `format_write`、HDF5/SO-100/ALOHA 转换仍是**阶段级重跑**：中途失败会从该阶段开头重新执行。不要把它写成“全格式断点续跑”。
 
-`process` 可以通过本地队列执行：`robodata jobs submit --plan ...`，再由 `robodata worker --loop` 领取。队列是单机 SQLite，默认并发 1；租约、取消、重试与接管见 [OPERATIONS.md](OPERATIONS.md)。
+`process` 可以通过本地队列执行：`robodata jobs submit --plan ...`，再由 `robodata worker`（常驻轮询）或 `robodata worker --once`（单次执行）领取。队列是单机 SQLite，默认并发 1，支持租约续期、取消、重试与崩溃接管。
 
 计划内容变化会改变计划摘要，从而生成新的状态文件。修改标注时请同时换 `input.label` 或数据卡版本，避免把新标注套到旧批次上。
 
@@ -135,11 +135,11 @@ uv run --locked robodata process --plan plan.json --dry-run
 - 同一 `dataset_id + version` 重复登记且内容不同会**冲突**，不静默覆盖；
 - Train 侧应只读数据卡或登记表，不要把 `source_manifest.json` 的内部字段当成稳定 API。
 
-数据卡字段与登记命令见 [REGISTRY.md](REGISTRY.md)。
+数据卡交接验证与只读登记接口见 [TRAIN_HANDOFF.md](TRAIN_HANDOFF.md)，命令行可通过 `robodata registry list|show|register|verify` 查询或校验。
 
 ## 6. 明确不承诺
 
 - 不承诺任意中断后从节点继续；
 - 不承诺计划中的标注是“正确”的，只保证它们被完整、可追溯地应用到每个 keep Episode；
 - 不自动修复数据、不补造缺失流、不跳过最终质检；
-- 不把 `process` 当成调度器；并发、重试和队列是后续能力。
+- 不把 `process` 当成分布式调度器；本地队列仅提供单机并发 1 执行。

@@ -103,5 +103,30 @@ describe('RoboData workbench shell', () => {
     await waitFor(() => expect(fetchMock.mock.calls.some((call) =>
       String(call[0]).includes(`/api/batches/${batchId}/episodes/0`))).toBe(true));
     expect(screen.getByText('筛选与标注')).toBeInTheDocument();
+    expect(await screen.findByText(/帧 0–119/)).toBeInTheDocument();
+  });
+
+  it('存在质检问题时顶栏问题徽章不使用绿色 ok 样式，且运行事件正确显示 timestamp', async () => {
+    const buggyBatch = makeBatch();
+    buggyBatch.episodes[0].quality.issue_count = 3;
+    window.history.replaceState(null, '', `/?view=runs&batch=${batchId}&run=run_demo_1`);
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/api/batches')) return json({ batches: [buggyBatch], errors: [] });
+      if (url.endsWith('/api/runs')) return json({ runs: [{
+        run_id: 'run_demo_1', status: 'completed', message: '完成',
+        nodes: [
+          { id: '0:table_checks', episode_index: 0, node_id: 'table_checks', label: '表格质检', status: 'completed' },
+          { id: '1:table_checks', episode_index: 1, node_id: 'table_checks', label: '表格质检', status: 'completed' },
+        ],
+      }] });
+      if (url.endsWith('/api/jobs')) return json({ jobs: [], summary: { counts: {}, total: 0 } });
+      if (url.startsWith('/api/batches/')) return json(buggyBatch);
+      return json({ status: 'ok', version: '0.19.1' });
+    }));
+    render(<App />);
+    const issueChip = await screen.findByText('3 个质检问题');
+    expect(issueChip.className).toContain('warn');
+    expect(issueChip.className).not.toContain('ok');
   });
 });

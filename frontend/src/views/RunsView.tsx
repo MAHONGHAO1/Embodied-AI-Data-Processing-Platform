@@ -143,7 +143,7 @@ export function RunsView({
               )}
               <div className="run-nodes">
                 {(selectedRun.nodes || []).map((node, index) => (
-                  <div className="run-node" key={node.node_id}>
+                  <div className="run-node" key={node.id || `${node.episode_index ?? 'g'}-${node.node_id}`}>
                     <span className="node-number">{String(index + 1).padStart(2, '0')}</span>
                     <div>
                       <strong>{node.label}</strong>
@@ -158,12 +158,15 @@ export function RunsView({
                 {runEvents
                   .slice(-30)
                   .reverse()
-                  .map((event, index) => (
-                    <div key={`${String(event.at_utc || '')}-${index}`}>
-                      <time>{String(event.at_utc || '').replace('T', ' ').slice(0, 19)}</time>
-                      <span>{String(event.message || event.event || '')}</span>
-                    </div>
-                  ))}
+                  .map((event, index) => {
+                    const stamp = String(event.timestamp || event.at_utc || '');
+                    return (
+                      <div key={`${stamp}-${index}`}>
+                        <time>{stamp.replace('T', ' ').slice(0, 19)}</time>
+                        <span>{String(event.message || event.event || '')}</span>
+                      </div>
+                    );
+                  })}
               </div>
             </>
           ) : (

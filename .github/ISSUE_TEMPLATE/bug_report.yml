@@ -11,7 +11,7 @@ body:
     id: version
     attributes:
       label: 版本与入口
-      description: 例如 v0.17.0 / React 工作台，或 CLI 命令
+      description: 例如 v0.19.1 / React 工作台，或 CLI 命令
     validations:
       required: true
   - type: textarea

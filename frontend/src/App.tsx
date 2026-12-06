@@ -381,9 +381,13 @@ function App() {
     showNotice('处理已排队，运行证据会在此页更新。');
   }, intent);
 
+  useEffect(() => {
+    if (sourceKind !== 'hdf5' && uploadFile) setUploadFile(null);
+  }, [sourceKind, uploadFile]);
+
   const importBatch = () => exclusive(async () => {
     let result: { run_id: string };
-    if (uploadFile) {
+    if (sourceKind === 'hdf5' && uploadFile) {
       const form = new FormData();
       form.set('file', uploadFile);
       form.set('label', batchLabel);
@@ -391,6 +395,7 @@ function App() {
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.detail || '上传失败');
       result = payload;
+      setUploadFile(null);
     } else {
       result = await api.startRun({ operation: 'import', source_kind: sourceKind, path: sourcePath || undefined, label: batchLabel });
     }
@@ -563,10 +568,10 @@ function App() {
           <span className="brand-mark"><Activity size={17} strokeWidth={2.2} /></span>
           <span><strong>RoboData</strong><small>具身数据工作台</small></span>
         </a>
-        <span className="shell-chip version-chip">v0.19.0 · React 工作台</span>
+        <span className="shell-chip version-chip">v0.19.1 · React 工作台</span>
         <span className="shell-crumb">工作台 <ChevronRight size={13} /> {routeLabels[route]}</span>
         {batch && <span className="shell-chip">{batch.label}</span>}
-        {batch && <span className="shell-chip ok">{issueCount} 个质检问题</span>}
+        {batch && <span className={issueCount > 0 ? 'shell-chip warn' : 'shell-chip ok'}>{issueCount} 个质检问题</span>}
         <div className="topbar-actions">
           <button className="shell-toggle" onClick={() => setInspectorHidden(!inspectorHidden)}>{inspectorHidden ? '展开检视' : '收起检视'}</button>
           <span className="local-state"><span className="state-mark" />仅本机运行</span>
@@ -678,7 +683,7 @@ function App() {
         <button className="tl-btn" disabled={!timelineReady} onClick={() => { setPlaying(false); setCurrentFrame((value) => Math.min(lastFrame, value + 1)); }}>逐帧 ▶</button>
         <div className="tl-mid">
           <div className="tl-meta">
-            <span>{episode ? `Episode ${episodeIndex} · 帧 0–${episode.row_count.toLocaleString()} · ${episode.fps} FPS` : '打开数据浏览并选择一个批次后可回放'}</span>
+            <span>{episode ? `Episode ${episodeIndex} · 帧 0–${lastFrame.toLocaleString()} · ${episode.fps} FPS` : '打开数据浏览并选择一个批次后可回放'}</span>
             <span>空格播放 · ← → 逐帧 · 1–4 切相机 · Esc 退出放大</span>
           </div>
           <input type="range" min={0} max={lastFrame} step={1} value={timelineReady ? currentFrame : 0} disabled={!timelineReady} aria-label="时间轴帧位置" onChange={(event) => { setPlaying(false); setCurrentFrame(Number(event.target.value)); }} />

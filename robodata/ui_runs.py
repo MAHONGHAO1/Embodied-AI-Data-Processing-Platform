@@ -6,7 +6,7 @@ import json
 import os
 from pathlib import Path
 
-from .config import PROJECT_ROOT
+from .layout import Layout
 
 RUN_STATUS = {
     "queued": "等待启动", "running": "运行中", "completed": "运行完成",
@@ -22,7 +22,7 @@ ACTIVE_STATUSES = {"queued", "running"}
 
 
 def runs_root() -> Path:
-    return Path(os.environ.get("ROBODATA_RUNS_ROOT", str(PROJECT_ROOT / "work" / "runs"))).expanduser().resolve()
+    return Layout.current().runs
 
 
 def start_quality(data_root: Path, params: dict, *, source_kind: str, execution_demo: str,

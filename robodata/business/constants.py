@@ -7,8 +7,8 @@ from pathlib import Path
 
 from robodata_business import BatchStore
 
-from ..config import PROJECT_ROOT
 from ..conversion import CONVERSION_TOOL_ROOT
+from ..layout import Layout
 from ..matching import SOURCE_KIND as MATCHING_SOURCE_KIND
 
 BUSINESS_STAGES = {
@@ -124,7 +124,7 @@ def _lerobot_v21_worker_path() -> Path:
 
 
 def get_store(root=None) -> BatchStore:
-    return BatchStore(root or os.environ.get("ROBODATA_BUSINESS_ROOT") or PROJECT_ROOT / "work" / "business")
+    return BatchStore(root or Layout.current().business)
 
 
 def safe_list_batches(root=None) -> dict:

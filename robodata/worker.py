@@ -16,8 +16,9 @@ import sys
 import time
 import uuid
 
-from .config import PROJECT_ROOT
+from . import config
 from .jobs import DEFAULT_LEASE_SECONDS, JobStore, append_event, kill_job_process
+from .layout import Layout
 
 POLL_SECONDS = 2.0
 HEARTBEAT_SECONDS = 10.0
@@ -58,8 +59,9 @@ def _spawn(job_dir: Path, row) -> subprocess.Popen:
     stderr = (job_dir / "stderr.log").open("ab")
     options = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {
         "start_new_session": True}
+    cwd = config.PROJECT_ROOT if config.IS_SOURCE_CHECKOUT else Layout.current().ensure().home
     try:
-        process = subprocess.Popen(command, cwd=PROJECT_ROOT, env=_env(),
+        process = subprocess.Popen(command, cwd=cwd, env=_env(),
                                    stdin=subprocess.DEVNULL, stdout=stdout,
                                    stderr=stderr, close_fds=True, **options)
     finally:

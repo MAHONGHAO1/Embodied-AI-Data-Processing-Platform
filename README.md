@@ -49,7 +49,7 @@ robodata check --data-root <path-to-dataset> --emit-contract ./delivery
 robodata verify-fixtures
 ```
 
-CI exit codes: `0` pass · `2` load failure · `3` data anomaly · `1` runner error (add `--fail-on-incomplete` to fail when any rule is skipped, and `--format junit` or `--format sarif` for CI annotations).
+CI exit codes: `0` pass · `2` load failure · `3` data anomaly · `4` incomplete check (with `--fail-on-incomplete`) · `1` runner error (`--format junit` or `--format sarif` for CI annotations).
 
 ---
 
@@ -111,7 +111,7 @@ No-install static preview & timeline: [mahonghao1.github.io/robodata/](https://m
 
 | Document | Topic |
 | --- | --- |
-| [docs/RULES.md](docs/RULES.md) | 11 quality rules, exact formulas, and tolerances |
+| [docs/RULES.md](docs/RULES.md) | 13 quality rules, exact formulas, and tolerances |
 | [docs/CASE_STUDY.md](docs/CASE_STUDY.md) | Real-world HuggingFace LeRobot v3.0 audit report |
 | [docs/DATA_CONTRACT.md](docs/DATA_CONTRACT.md) | `QUALITY_REPORT.json` / `QUALITY_REPORT.md` schema |
 | [docs/ADAPTER_CONTRACT.md](docs/ADAPTER_CONTRACT.md) | Source adapter interface (`detect`, `preflight`, `prepare`) |

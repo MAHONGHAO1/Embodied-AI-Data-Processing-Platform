@@ -3,14 +3,14 @@ from pathlib import Path
 import os
 import time
 import requests
-from .config import PROJECT_ROOT
+from .config import IS_SOURCE_CHECKOUT, PROJECT_ROOT, runtime_home
 from .source import file_sha256
 
 HDF5_REPO_ID = 'robomimic/robomimic_datasets'
 HDF5_REVISION = '74fa018461f479cd9fd15b924a16103012096203'
 HDF5_SHA256 = '80dea9ca9bb99dd7b96109712fc6b46bb6fa6b87e9622b8aebbe1e4ee5fadbab'
 HDF5_SIZE = 45939724
-DEFAULT_HDF5_ROOT = PROJECT_ROOT / 'data' / 'robomimic'
+DEFAULT_HDF5_ROOT = (PROJECT_ROOT / 'data' / 'robomimic') if IS_SOURCE_CHECKOUT else (runtime_home() / 'data' / 'robomimic')
 HDF5_PATH = DEFAULT_HDF5_ROOT / 'test.hdf5'
 V3_CAMERA = 'observation.images.agentview'
 HDF5_SOURCE = {'repo_id': HDF5_REPO_ID, 'revision': HDF5_REVISION,

@@ -1,6 +1,6 @@
 # 独立转换与官方加载环境
 
-本文说明独立转换环境、已验收的固定 HDF5 流程以及 v0.6.0 固定 ALOHA 适配目标。ALOHA 的当前状态见 [v0.6.0 说明](../../docs/STATUS_v0.6.0.md) 和 [验收记录](../../docs/VALIDATION_v0.6.0.md)，完整页面操作见 [SOP](../../docs/SOP.md)。
+本文说明独立转换环境、已验收的固定 HDF5 流程以及固定 ALOHA / 通用 LeRobot v2.1 转换组件。整体使用入口见 [README.md](../../README.md)，适配器输入边界见 [ADAPTER_CONTRACT.md](../../docs/ADAPTER_CONTRACT.md)。
 
 本目录为 Windows x64、Python 3.12 CPU 环境。依赖装入 `tools/conversion/.venv`，不会向工作台主环境添加 PyTorch。锁定 LeRobot 0.4.4 输出的 LeRobotDataset v3.0；这里没有使用模型训练、CUDA 或机器人硬件。
 
@@ -51,7 +51,7 @@ uv sync --project tools/conversion --locked
 
 第一次探针 `work/conversion-compat/gate-001` 因上述拼接清单编码问题失败。日志保留了失败位置和原始异常。设置子进程 UTF-8 后，第二次 `work/conversion-compat/gate-002/compatibility.json` 状态为 `passed`：创建耗时 7.203 秒，离线加载验证耗时 6.469 秒；6 个首／中／末样本、两条任务的视频偏移和 batch size 2 均通过，CUDA 不可用且未使用。
 
-这是 V0.3 阶段合成探针的实测结果。真实 HDF5 的历史阶段验证与故障验证见下文，注册和页面集成见 [V0.3 验收](../../docs/VALIDATION_v03.md)。这些结果不替代 V0.4 候选转换与交付的完整验收。
+这是 V0.3 阶段合成探针的实测结果。真实 HDF5 的历史阶段验证与故障验证见下文，各版本演进记录见 [CHANGELOG.md](../../CHANGELOG.md)。这些结果不替代完整候选集转换与交付验收。
 
 ## 固定 HDF5 的阶段入口
 

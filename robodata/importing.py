@@ -37,7 +37,8 @@ def save_upload(data: bytes | BinaryIO, filename: str) -> Path:
     if Path(filename).suffix.lower() not in {'.hdf5', '.h5'}:
         raise ValueError('当前上传入口只接受已验证配置的 HDF5 文件')
     limit = _upload_limit()
-    root = Path(os.environ.get('ROBODATA_BUSINESS_ROOT', Path(__file__).resolve().parents[1] / 'work/business')) / 'uploads' / uuid.uuid4().hex
+    from .layout import Layout
+    root = Layout.current().business / 'uploads' / uuid.uuid4().hex
     root.mkdir(parents=True)
     path = root / 'uploaded.hdf5'
     try:

@@ -1,10 +1,10 @@
 # 五分钟复现（外部验证用）
 
-这份页面的目标只有一个：让第一次接触仓库的人，在**不装 Docker、不下载大样本**的情况下，判断它能不能在自己机器上跑起来。反馈请按 [FEEDBACK.md](FEEDBACK.md) 记录；失败同样有效。
+这份页面的目标只有一个：让第一次接触仓库的人，在**不装 Docker、不下载大样本**的情况下，判断它能不能在自己机器上跑起来。复现结果可通过 GitHub Issues 的「独立复现报告」模板提交；失败同样有效。
 
 ## 先决条件
 
-- Python 3.12
+- Python 3.10–3.12
 - [uv](https://docs.astral.sh/uv/)
 - Node.js 24（只在跑前端时需要）
 
@@ -20,7 +20,7 @@ uv run --locked python -m pytest tests/test_version_consistency.py -q
 
 期望结果：
 
-- `verify-fixtures` 输出 `6/6`，六个已知坏样本都命中各自的 `EXPECTED.md` 判据；
+- `verify-fixtures` 输出 `8/8`，8 个已知坏样本都命中各自的 `EXPECTED.md` 判据；
 - 版本一致性测试输出 `1 passed, 1 skipped`（跳过的是只在打 tag 时运行的 Git tag 校验）。
 
 如果失败，请记录操作系统、Python / uv 版本、完整命令和报错原文。只写“跑不起来”无法定位。
@@ -58,7 +58,7 @@ uv run --locked python scripts/verify_pipeline.py \
   --output work/acceptance/pipeline-full.json
 ```
 
-这会实际执行转换、官方 `lerobot 0.4.4` DataLoader 探针、交付打包和独立 ZIP 验证。完整耗时、DataLoader 波动和边界见 [ACCEPTANCE.md](ACCEPTANCE.md) 与 [性能基线](benchmarks/2026-11-18-pipeline-2-episodes.md)。没有转换环境时，Tier 1 / Tier 2 已经足够给出第一条外部反馈。
+这会实际执行转换、官方 `lerobot 0.4.4` DataLoader 探针、交付打包和独立 ZIP 验证。隔离转换环境说明见 [tools/conversion/README.md](../tools/conversion/README.md)，公开数据集端到端实测基线见 [CASE_STUDY.md](CASE_STUDY.md)。没有转换环境时，Tier 1 / Tier 2 已经足够给出第一条外部反馈。
 
 ## 反馈时请只写可核对的事实
 
@@ -68,4 +68,4 @@ uv run --locked python scripts/verify_pipeline.py \
 4. 耗时；
 5. 是否有网络限制（`huggingface.co`、镜像、代理）。
 
-不需要真实姓名或账号。记录规则见 [FEEDBACK.md](FEEDBACK.md)。
+不需要真实姓名或账号。欢迎直接在仓库 GitHub Issues 中选择「独立复现报告」模板提交。

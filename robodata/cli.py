@@ -5,7 +5,8 @@ from pathlib import Path
 import sys
 import time
 
-from .config import APP_VERSION, DEFAULT_DATA_ROOT, DEFAULT_REPORT_ROOT, EPISODES, RULE_VERSION, parse_episode_range
+from . import config
+from .config import APP_VERSION, EPISODES, RULE_VERSION, parse_episode_range
 from .sources import DEFAULT_HDF5_ROOT, HDF5_PATH
 
 
@@ -61,7 +62,7 @@ def main(argv=None):
                        help="仅检查前 N 条 Episode（快速抽检大数据集）")
     check.add_argument("--max-step-delta", type=float, default=None,
                        help="可选物理单帧跳变绝对上限（默认 0 表示仅启用自适应单帧毛刺检测）")
-    check.add_argument("--output", type=Path, default=DEFAULT_REPORT_ROOT)
+    check.add_argument("--output", type=Path, default=None)
     check.add_argument("--skip-video", action="store_true", help="跳过视频检查；报告明确标为未检查")
     check.add_argument("--node-timeout", type=float, default=60, help="普通节点超时秒数")
     check.add_argument("--video-timeout", type=float, default=120, help="视频解码节点超时秒数")
@@ -91,7 +92,7 @@ def main(argv=None):
     suites.add_argument("--root", type=Path, default=None, help="故障样本目录，缺省用仓库自带的")
     suites.add_argument("--json", action="store_true", dest="as_json", help="输出机器可读结果")
     demo = sub.add_parser("make-failure-demo", help="从原始样本生成明确标注的故障演示副本")
-    demo.add_argument("--data-root", type=Path, default=DEFAULT_DATA_ROOT, help="完整原始样本目录")
+    demo.add_argument("--data-root", type=Path, default=None, help="完整原始样本目录")
     demo.add_argument("--target", type=Path, default=None, help="独立的空目标目录；默认位于 work 下")
     demo.add_argument("--scenario", choices=("anomalies", "missing_video"), default="anomalies",
                       help="anomalies：数据异常；missing_video：单任务视频缺失")
@@ -416,7 +417,7 @@ def main(argv=None):
                     raise ValueError('没有可用的已验证转换输出，请先运行 convert')
                 args.data_root = Path(available['output_path'])
             else:
-                args.data_root = DEFAULT_DATA_ROOT
+                args.data_root = config.default_data_root()
         if args.command in {'convert', 'verify-export'}:
             from .runtime import start_run, wait_run
             request = {'kind': 'conversion', 'input_path': str(args.input.resolve())}
@@ -436,7 +437,7 @@ def main(argv=None):
             return 0
         if args.command == "fetch-sample":
             from .source import fetch_sample, verify_manifest, verify_sample
-            root = args.data_root or DEFAULT_DATA_ROOT
+            root = args.data_root or config.default_data_root()
             episodes = parse_episode_range(args.episodes, EPISODES) if args.episodes else None
             if args.verify_upstream and not args.verify_only:
                 raise ValueError("--verify-upstream 必须与 --verify-only 一起使用")
@@ -465,7 +466,7 @@ def main(argv=None):
             }, ensure_ascii=False, indent=2, default=str))
         elif args.command == "make-failure-demo":
             from .demo import create_failure_demo, read_demo_manifest
-            target = create_failure_demo(args.data_root, args.target, scenario=args.scenario)
+            target = create_failure_demo(args.data_root or config.default_data_root(), args.target, scenario=args.scenario)
             manifest = read_demo_manifest(target)
             print(json.dumps({"演示目录": str(target), "数据类型": "故障注入测试副本",
                               "说明": manifest["description"], "注入清单": manifest["injections"]},
@@ -505,11 +506,12 @@ def main(argv=None):
                 selected_indices = parse_episode_range(args.episodes, all_indices) if args.episodes else all_indices
                 if args.max_episodes is not None:
                     selected_indices = selected_indices[:args.max_episodes]
+            output_dir = (args.output or config.default_report_root()).resolve()
             run_request = {
                 "kind": "quality",
                 "data_root": str(args.data_root.resolve()),
                 "check_video": not args.skip_video,
-                "output_dir": str(args.output.resolve()),
+                "output_dir": str(output_dir),
                 "timeouts": {"default": args.node_timeout, "video_decode": args.video_timeout},
                 "execution_demo": args.execution_demo,
             }
@@ -540,9 +542,14 @@ def main(argv=None):
                 from .ci_output import to_junit, to_sarif
                 rendered = to_junit(report) if args.format == "junit" else to_sarif(report)
                 suffix = "xml" if args.format == "junit" else "sarif"
-                ci_path = Path(report_path).with_name(f"quality_{args.format}.{suffix}")
-                ci_path.write_text(rendered, encoding="utf-8")
-                print(json.dumps({"ci_format": args.format, "ci_output": str(ci_path)},
+                filename = f"quality_{args.format}.{suffix}"
+                run_ci_path = Path(report_path).with_name(filename)
+                run_ci_path.write_text(rendered, encoding="utf-8")
+                output_dir.mkdir(parents=True, exist_ok=True)
+                out_ci_path = output_dir / filename
+                if out_ci_path.resolve() != run_ci_path.resolve():
+                    out_ci_path.write_text(rendered, encoding="utf-8")
+                print(json.dumps({"ci_format": args.format, "ci_output": str(out_ci_path)},
                                  ensure_ascii=False))
             if summary.get("load_failure_count", 0):
                 return 2

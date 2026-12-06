@@ -14,7 +14,7 @@
 
 ```powershell
 uv pip install --python .venv\Scripts\python.exe -r examples\ros2_mcap\requirements.txt
-.\.venv\Scripts\python.exe examples\ros2_mcap\sensor_slice.py tests\fixtures\ros2_mcap\synthetic_float64.mcap --topic /sensor/value --output docs\benchmarks\ros2-synthetic-mcap-report.json
+.\.venv\Scripts\python.exe examples\ros2_mcap\sensor_slice.py tests\fixtures\ros2_mcap\synthetic_float64.mcap --topic /sensor/value --output work\ros2-synthetic-mcap-report.json
 ```
 
 依赖只为示例安装：`mcap==1.6.0`、`mcap-ros2-support==0.6.0`；没有加入主项目 `pyproject.toml` / `uv.lock`。

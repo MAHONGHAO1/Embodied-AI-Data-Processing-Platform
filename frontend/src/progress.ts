@@ -11,6 +11,46 @@ export interface StageView {
 
 const STAGE_NAMES = ['导入', '清洗筛选', '标注审核', '质量检查', '格式转换', '打包交付', '独立验包'] as const;
 
+function basenameOf(raw: unknown): string {
+  if (typeof raw !== 'string' || !raw.trim()) return '';
+  const normalized = raw.trim().replace(/\\/g, '/');
+  return normalized.split('/').filter(Boolean).pop() || '';
+}
+
+function matchesBatchVerification(
+  run: RunRecord,
+  batch: Batch,
+  currentDeliveries: Array<Record<string, unknown>>,
+): boolean {
+  if (run.request?.operation !== 'verify_delivery' || run.status !== 'completed') {
+    return false;
+  }
+  const runBatchId = run.batch_id || run.request?.batch_id;
+  if (runBatchId) {
+    return runBatchId === batch.batch_id;
+  }
+  const runArchive = basenameOf(
+    run.request?.archive_name || run.request?.archive_path || run.artifacts?.zip,
+  );
+  if (runArchive) {
+    const knownArchives = new Set(
+      currentDeliveries
+        .flatMap((item) => [
+          basenameOf(item.archive_name),
+          basenameOf(item.zip_name),
+          basenameOf(item.artifact_path),
+          basenameOf(item.zip_path),
+          typeof item.delivery_id === 'string' ? item.delivery_id : '',
+        ])
+        .filter(Boolean),
+    );
+    if (knownArchives.size > 0) {
+      return knownArchives.has(runArchive);
+    }
+  }
+  return true;
+}
+
 function stage(name: string, state: StageState, detail: string): StageView {
   return { name, state, detail };
 }
@@ -33,9 +73,8 @@ export function deriveStages(batch: Batch | null, runs: RunRecord[] = []): Stage
   const currentOutputs = outputs.filter((item) => item.current === true);
   const currentDeliveries = deliveries.filter((item) => item.current === true);
   // zip_sha256 是「打包交付」注册时写入的，不能拿来证明独立验包已完成。
-  // 独立验包只认运行记录里成功完成的 verify_delivery 运行。
-  const verifyRuns = runs.filter((run) => run.request?.operation === 'verify_delivery'
-    && run.status === 'completed');
+  // 独立验包只认与当前批次或当前交付包匹配的 verify_delivery 运行。
+  const verifyRuns = runs.filter((run) => matchesBatchVerification(run, batch, currentDeliveries));
 
   return [
     stage('导入', episodes.length ? 'done' : 'active',

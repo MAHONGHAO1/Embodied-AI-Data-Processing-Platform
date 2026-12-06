@@ -151,7 +151,7 @@ export function DeliveryView({
               <button
                 className="button secondary"
                 disabled={busy || !verifyPath.trim()}
-                onClick={() => start({ operation: 'verify_delivery', archive_path: verifyPath })}
+                onClick={() => start({ operation: 'verify_delivery', archive_path: verifyPath, batch_id: batch.batch_id })}
               >
                 独立验包
               </button>

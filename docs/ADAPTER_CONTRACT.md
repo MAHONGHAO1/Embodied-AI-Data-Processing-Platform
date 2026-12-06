@@ -92,7 +92,7 @@
    - **正样本**：最小可导入目录/文件，断言 `detect`、`preflight`、`prepare`、`preview`、`inventory` 全链路；
    - **坏样本**：缺字段、错版本、哈希不符，断言明确拒绝而不是半成品；
    - **未知版本**：断言 `detected_version` 与拒绝原因，不静默降级。
-5. 更新 `docs/COMPATIBILITY.md` 的支持矩阵。
+5. 更新本文档的内置适配器表与 [README.md](../README.md) 说明。
 6. 跑 `uv run --locked pytest -q` 与 `robodata adapters detect`。
 
 一个新适配器如果必须改 `robodata/importing.py` 才能工作，说明契约还不完整；应先补契约，而不是在核心加 `if kind == ...`。
@@ -102,7 +102,7 @@
 - 适配器新增版本：**minor** 发布，补 golden 测试。
 - 适配器移除版本：先标记 `deprecated` 至少一个 minor 周期，再移除；移除属于 **major** 变更。
 - 已发布数据集的 `source_kind` 与 `format_version` 不因升级而改写。
-- `lerobot` 固定版本变化必须同时更新转换环境锁、契约测试和 `docs/COMPATIBILITY.md`。
+- `lerobot` 固定版本变化必须同时更新转换环境锁、契约测试和 [tools/conversion/README.md](../tools/conversion/README.md)。
 
 ## 7. 不覆盖的范围
 
@@ -121,4 +121,4 @@ uv run --locked robodata doctor
 uv run --locked pytest -q tests/test_adapters.py
 ```
 
-相关文档：[兼容矩阵](COMPATIBILITY.md)、[无头计划](PROCESS_PLAN.md)、[数据卡与登记](REGISTRY.md)。
+相关文档：[验收判据](RULES.md)、[无头计划](PROCESS_PLAN.md)、[Train 侧交接](TRAIN_HANDOFF.md)。

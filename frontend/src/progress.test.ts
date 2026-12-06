@@ -63,6 +63,29 @@ describe('阶段进度必须由业务快照推导', () => {
     expect(byName(value, '独立验包', runs).state).toBe('done');
   });
 
+  it('其他批次或不同交付包的 verify_delivery 运行不会把当前批次误标完成', () => {
+    const value = batch({ deliveries: [
+      { delivery_id: 'd1', current: true, archive_name: 'batch_a_delivery.zip', zip_sha256: 'f'.repeat(64) },
+    ] });
+    const otherBatchRun = [{
+      run_id: 'v_other', status: 'completed',
+      request: { operation: 'verify_delivery', batch_id: 'batch_' + 'b'.repeat(32) },
+    }] as RunRecord[];
+    expect(byName(value, '独立验包', otherBatchRun).state).toBe('active');
+
+    const otherArchiveRun = [{
+      run_id: 'v_other_zip', status: 'completed',
+      request: { operation: 'verify_delivery', archive_name: 'unrelated.zip' },
+    }] as RunRecord[];
+    expect(byName(value, '独立验包', otherArchiveRun).state).toBe('active');
+
+    const matchingRun = [{
+      run_id: 'v_match', status: 'completed',
+      request: { operation: 'verify_delivery', batch_id: id },
+    }] as RunRecord[];
+    expect(byName(value, '独立验包', matchingRun).state).toBe('done');
+  });
+
   it('未确认清洗时不会把标注审核误标为已完成', () => {
     const value = batch({ cleaning_confirmed: false });
     expect(byName(value, '清洗筛选').state).toBe('active');

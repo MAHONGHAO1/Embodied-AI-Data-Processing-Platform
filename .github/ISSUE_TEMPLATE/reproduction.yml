@@ -46,7 +46,7 @@ body:
     id: output
     attributes:
       label: 输出或报错
-      description: "通过时贴关键输出（如 6/6、passed: true）；失败时贴完整 traceback"
+      description: "通过时贴关键输出（如 8/8、passed: true）；失败时贴完整 traceback"
     validations:
       required: true
   - type: input

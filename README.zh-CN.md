@@ -49,7 +49,7 @@ robodata check --data-root <数据目录> --emit-contract ./delivery
 robodata verify-fixtures
 ```
 
-CI 退出码：`0` 通过 · `2` 加载失败 · `3` 数据异常 · `1` 运行失败（加 `--fail-on-incomplete` 将跳过检查视为失败；`--format junit` 或 `--format sarif` 可直接输出 CI 报告）。
+CI 退出码：`0` 通过 · `2` 加载失败 · `3` 数据异常 · `4` 检查不完整（加 `--fail-on-incomplete` 时） · `1` 运行失败（`--format junit` 或 `--format sarif` 可直接输出 CI 报告）。
 
 ---
 
@@ -111,7 +111,7 @@ uv run --locked --extra web python -m robodata.web
 
 | 文档 | 内容 |
 | --- | --- |
-| [docs/RULES.md](docs/RULES.md) | 11 条质检规则、公式与阈值定义 |
+| [docs/RULES.md](docs/RULES.md) | 13 条质检规则、公式与阈值定义 |
 | [docs/CASE_STUDY.md](docs/CASE_STUDY.md) | HuggingFace LeRobot v3.0 公开数据集实测报告 |
 | [docs/DATA_CONTRACT.md](docs/DATA_CONTRACT.md) | `QUALITY_REPORT.json` / `QUALITY_REPORT.md` 契约格式 |
 | [docs/ADAPTER_CONTRACT.md](docs/ADAPTER_CONTRACT.md) | 数据源适配器接口契约（`detect` / `preflight` / `prepare`） |

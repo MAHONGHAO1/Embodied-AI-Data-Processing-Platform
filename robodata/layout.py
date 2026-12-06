@@ -11,7 +11,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from .config import PROJECT_ROOT
+from . import config
 
 
 def _env_path(name: str, default: Path) -> Path:
@@ -33,14 +33,15 @@ class Layout:
 
     @classmethod
     def current(cls, business_root=None, runs_root=None) -> "Layout":
-        home = _env_path("ROBODATA_HOME", PROJECT_ROOT / "work")
+        home = config.runtime_home().resolve()
         business = (Path(business_root).expanduser().resolve() if business_root
                     else _env_path("ROBODATA_BUSINESS_ROOT", home / "business"))
         runs = (Path(runs_root).expanduser().resolve() if runs_root
                 else _env_path("ROBODATA_RUNS_ROOT", home / "runs"))
+        reports = config.default_report_root().resolve()
         return cls(home=home, business=business, runs=runs, queue=business / "queue",
                    registry=business / "registry.sqlite3", exports=home / "exports",
-                   samples=home / "samples", reports=PROJECT_ROOT / "reports",
+                   samples=home / "samples", reports=reports,
                    cache=home / "cache")
 
     def ensure(self) -> "Layout":

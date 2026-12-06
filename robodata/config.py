@@ -12,13 +12,42 @@ import os
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+IS_SOURCE_CHECKOUT = (PROJECT_ROOT / "pyproject.toml").is_file()
 REPO_ID = "jmrog/so100_sweet_pick"
 REVISION = "54141acb0bd6bcb868e34b4eb328f26481d333b2"
 CAMERA = "observation.images.laptop"
-APP_VERSION = "0.19.0"
+APP_VERSION = "0.19.1"
 RULE_VERSION = "0.4.0"
-DEFAULT_DATA_ROOT = PROJECT_ROOT / "data" / "so100_sweet_pick"
-DEFAULT_REPORT_ROOT = PROJECT_ROOT / "reports"
+
+
+def runtime_home() -> Path:
+    """Resolve user-writable runtime work directory without polluting site-packages."""
+    override = os.environ.get("ROBODATA_HOME", "").strip()
+    if override:
+        return Path(override).expanduser().resolve()
+    if IS_SOURCE_CHECKOUT:
+        return PROJECT_ROOT / "work"
+    return (Path.home() / ".cache" / "robodata").expanduser().resolve()
+
+
+def default_data_root() -> Path:
+    if IS_SOURCE_CHECKOUT:
+        return PROJECT_ROOT / "data" / "so100_sweet_pick"
+    return runtime_home() / "data" / "so100_sweet_pick"
+
+
+def default_report_root() -> Path:
+    if IS_SOURCE_CHECKOUT:
+        return PROJECT_ROOT / "reports"
+    override = os.environ.get("ROBODATA_HOME", "").strip()
+    if override:
+        return Path(override).expanduser().resolve() / "reports"
+    return (Path.cwd() / "robodata-reports").resolve()
+
+
+DEFAULT_WORK_ROOT = runtime_home()
+DEFAULT_DATA_ROOT = default_data_root()
+DEFAULT_REPORT_ROOT = default_report_root()
 DEFAULT_RULE_PARAMS = {
     "interval_relative_tolerance": 0.10,
     "timestamp_absolute_tolerance": 0.00001,

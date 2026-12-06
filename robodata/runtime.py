@@ -20,9 +20,10 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
-from .config import DEFAULT_DATA_ROOT, EPISODES, PROJECT_ROOT
+from . import config
+from .config import DEFAULT_DATA_ROOT, EPISODES, PROJECT_ROOT, runtime_home
 
-DEFAULT_RUNS_ROOT = PROJECT_ROOT / "work" / "runs"
+DEFAULT_RUNS_ROOT = runtime_home() / "runs"
 ACTIVE_STATUSES = frozenset({"queued", "running"})
 TERMINAL_STATUSES = frozenset({"completed", "completed_with_errors", "failed", "interrupted"})
 NODE_LABELS = {"input_validation": "输入核验", "table_read": "任务表读取",
@@ -68,7 +69,14 @@ def _read_json(path: Path, default=None):
 
 
 def _root(runs_root=None) -> Path:
-    return Path(runs_root or DEFAULT_RUNS_ROOT).resolve()
+    if runs_root is not None:
+        return Path(runs_root).expanduser().resolve()
+    env_runs = os.environ.get("ROBODATA_RUNS_ROOT", "").strip()
+    if env_runs:
+        return Path(env_runs).expanduser().resolve()
+    if not config.IS_SOURCE_CHECKOUT:
+        return (config.runtime_home() / "runs").resolve()
+    return Path(DEFAULT_RUNS_ROOT).resolve()
 
 
 def _run_dir(run_id: str, runs_root=None) -> Path:
@@ -172,7 +180,8 @@ def _normalize_request(request: dict) -> dict:
         from .business import BUSINESS_STAGES
         if request.get("operation") not in BUSINESS_STAGES:
             raise ValueError("业务处理操作无效")
-    request["data_root"] = str(Path(request.get("data_root", DEFAULT_DATA_ROOT)).resolve())
+    default_data = DEFAULT_DATA_ROOT if config.IS_SOURCE_CHECKOUT else config.default_data_root()
+    request["data_root"] = str(Path(request.get("data_root", default_data)).resolve())
     request["params"] = normalize_params(request.get("params"))
     indices = request.get("episode_indices") if kind == "quality" else []
     if indices is not None and kind == "quality" and (not indices or any(isinstance(i, bool) or not isinstance(i, int) or i < 0 for i in indices) or len(indices) != len(set(indices))):
@@ -196,10 +205,18 @@ def _normalize_request(request: dict) -> dict:
     return request
 
 
+def _worker_cwd() -> Path:
+    if config.IS_SOURCE_CHECKOUT:
+        return config.PROJECT_ROOT
+    home = config.runtime_home()
+    home.mkdir(parents=True, exist_ok=True)
+    return home
+
+
 def _spawn(command: list[str], stdout, stderr, env_overrides=None, **kwargs) -> subprocess.Popen:
     environment = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1", **(env_overrides or {})}
     options = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {"start_new_session": True}
-    return subprocess.Popen(command, cwd=PROJECT_ROOT, env=environment, stdin=subprocess.DEVNULL,
+    return subprocess.Popen(command, cwd=_worker_cwd(), env=environment, stdin=subprocess.DEVNULL,
                             stdout=stdout, stderr=stderr, close_fds=True, **options, **kwargs)
 
 

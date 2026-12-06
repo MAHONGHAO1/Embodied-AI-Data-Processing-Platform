@@ -199,6 +199,12 @@ def _start_request(request: RunRequest) -> str:
             raise ValueError("请填写本机文件或目录路径")
         return business.start_import(path, request.source_kind, request.label, request.test_label)
 
+    if op == "verify_delivery":
+        if not request.archive_path:
+            raise ValueError("独立验包需要填写交付 ZIP 路径")
+        extra = {"batch_id": request.batch_id} if request.batch_id else {}
+        return business.start_verify_delivery(request.archive_path, **extra)
+
     if not request.batch_id or request.revision is None:
         raise ValueError("批次操作需要批次编号和当前版本号")
     if op == "quality":
@@ -211,10 +217,6 @@ def _start_request(request: RunRequest) -> str:
         if not request.output_id:
             raise ValueError("打包交付需要选择一个已验证输出")
         return business.start_delivery(request.batch_id, request.output_id, request.revision)
-    if op == "verify_delivery":
-        if not request.archive_path:
-            raise ValueError("独立验包需要填写交付 ZIP 路径")
-        return business.start_verify_delivery(request.archive_path)
     raise ValueError("不支持的运行操作")
 
 
@@ -236,7 +238,7 @@ def _load_state(run_id: str) -> dict:
 def create_app() -> FastAPI:
     bind_host = os.getenv("ROBODATA_WEB_HOST", "127.0.0.1").strip() or "127.0.0.1"
     scope = "loopback" if bind_host in {"127.0.0.1", "localhost", "::1"} else "container"
-    app = FastAPI(title="RoboData local workbench", version="0.19.0", docs_url=None, redoc_url=None,
+    app = FastAPI(title="RoboData local workbench", version="0.19.1", docs_url=None, redoc_url=None,
                   redirect_slashes=False)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
 
@@ -256,7 +258,7 @@ def create_app() -> FastAPI:
 
     @app.get("/api/health")
     def health():
-        return {"status": "ok", "app": "RoboData Workbench", "version": "0.19.0", "scope": scope}
+        return {"status": "ok", "app": "RoboData Workbench", "version": "0.19.1", "scope": scope}
 
     @app.get("/api/status")
     def status_endpoint():
