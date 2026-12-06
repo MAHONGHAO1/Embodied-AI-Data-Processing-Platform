@@ -1,0 +1,282 @@
+"""Isolated FastAPI router for RoboData Studio (/api/studio/*).
+
+Keeps legacy /api/batches/* endpoints untouched while giving the new single-screen
+workbench sub-50ms RAM-backed switching, SSE deep-scan streaming, HTTP Range video
+streaming, and non-destructive LeRobot v3.0 export.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+from pathlib import Path
+from typing import Literal
+
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import FileResponse, Response, StreamingResponse
+from pydantic import BaseModel, Field
+
+from ..config import APP_VERSION, RULE_VERSION, runtime_home
+from ..errors import explain_error
+from .engine import NeedsMappingError, get_studio_manager
+from .formats import MissingFormatDependencyError
+
+router = APIRouter(prefix="/api/studio", tags=["studio"])
+
+
+class OpenDatasetRequest(BaseModel):
+    kind: Literal["local", "hf_repo", "demo"] = "local"
+    path: str | None = None
+    hf_repo: str | None = None
+    hf_revision: str = "main"
+    max_episodes: int | None = Field(default=None, ge=1, le=5000)
+    mapping: dict[str, object] | None = None
+    force_probe: bool = False
+
+
+class ProbeRequest(BaseModel):
+    path: str
+
+
+class CurationPatchRequest(BaseModel):
+    decisions: dict[str, Literal["keep", "drop", "unreviewed"]] | None = None
+    trims: dict[str, list[int] | None] | None = None
+
+
+class BatchActionRequest(BaseModel):
+    action: Literal["drop_below_score", "drop_hard_errors", "adopt_all_trims", "reset_all"]
+    score_threshold: int = Field(default=60, ge=0, le=100)
+
+
+class ExportRequest(BaseModel):
+    output_dir: str | None = None
+    mode: Literal["logical", "physical"] = "logical"
+
+
+@router.get("/health")
+def studio_health():
+    initial_kind = os.getenv("ROBODATA_STUDIO_OPEN_KIND", "").strip() or None
+    initial_target = os.getenv("ROBODATA_STUDIO_OPEN_TARGET", "").strip() or None
+    return {
+        "ok": True,
+        "version": APP_VERSION,
+        "rule_version": RULE_VERSION,
+        "studio": "v1",
+        "initial_open": {"kind": initial_kind, "target": initial_target} if initial_kind else None,
+        "default_export_root": str((runtime_home() / "exports").resolve()),
+    }
+
+
+@router.get("/sessions")
+def list_sessions():
+    return {"sessions": get_studio_manager().list_sessions()}
+
+
+@router.post("/probe")
+async def probe_local_path(request: ProbeRequest):
+    manager = get_studio_manager()
+    try:
+        return await asyncio.to_thread(manager.probe_local, request.path)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except MissingFormatDependencyError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except (ValueError, OSError) as exc:
+        raise HTTPException(status_code=422, detail=explain_error(exc)) from exc
+
+
+@router.post("/open")
+async def open_dataset(request: OpenDatasetRequest):
+    manager = get_studio_manager()
+    try:
+        session = await asyncio.to_thread(
+            manager.open_dataset,
+            kind=request.kind,
+            path=request.path,
+            hf_repo=request.hf_repo,
+            hf_revision=request.hf_revision,
+            max_episodes=request.max_episodes,
+            mapping=request.mapping,
+            force_probe=request.force_probe,
+            start_deep_scan=True,
+        )
+        return {"status": "ready", **session.snapshot()}
+    except NeedsMappingError as exc:
+        return {"status": "needs_mapping", "path": request.path, "probe": exc.probe}
+    except MissingFormatDependencyError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except (ValueError, KeyError, OSError) as exc:
+        raise HTTPException(status_code=422, detail=explain_error(exc)) from exc
+
+
+@router.get("/sessions/{session_id}")
+def get_session_snapshot(session_id: str):
+    try:
+        return get_studio_manager().get_session(session_id).snapshot()
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/sessions/{session_id}/events")
+async def stream_session_events(session_id: str):
+    try:
+        session = get_studio_manager().get_session(session_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    async def event_generator():
+        sub = session.subscribe()
+        try:
+            # Always send current deep-scan state immediately on connect
+            with session._lock:
+                already_done = session.deep_scan_status == "completed"
+                completed = session.deep_scan_completed
+                total = session.deep_scan_total
+                elapsed_ms = session.deep_scan_ms
+            if already_done:
+                payload = json.dumps(
+                    {
+                        "elapsed_ms": elapsed_ms or 0.0,
+                        "completed": completed,
+                        "total": total,
+                        "summary": session.snapshot()["summary"],
+                    },
+                    ensure_ascii=False,
+                )
+                yield f"event: scan_complete\ndata: {payload}\n\n"
+                return
+
+            yield f"event: status\ndata: {json.dumps({'completed': completed, 'total': total}, ensure_ascii=False)}\n\n"
+            _, queue = sub
+            while True:
+                try:
+                    event_type, payload_obj = await asyncio.wait_for(queue.get(), timeout=15.0)
+                except asyncio.TimeoutError:
+                    yield ": keepalive\n\n"
+                    with session._lock:
+                        if session.deep_scan_status == "completed":
+                            break
+                    continue
+                payload = json.dumps(payload_obj, ensure_ascii=False, allow_nan=False)
+                yield f"event: {event_type}\ndata: {payload}\n\n"
+                if event_type == "scan_complete":
+                    break
+        finally:
+            session.unsubscribe(sub)
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.get("/sessions/{session_id}/episodes/{episode_index}")
+def get_episode_detail(session_id: str, episode_index: int):
+    try:
+        return get_studio_manager().get_session(session_id).episode_detail(episode_index)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/sessions/{session_id}/videos/{episode_index}/{camera_name:path}")
+def stream_episode_video(session_id: str, episode_index: int, camera_name: str):
+    try:
+        session = get_studio_manager().get_session(session_id)
+        with session._lock:
+            cached = session.episodes_cache.get(episode_index)
+            if cached is None:
+                raise KeyError(f"未找到轨迹 #{episode_index}")
+            video_path = cached["camera_paths"].get(camera_name)
+            if video_path is None:
+                raise KeyError(f"未找到相机 {camera_name}")
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    resolved = Path(video_path).resolve()
+    if not resolved.is_file():
+        raise HTTPException(status_code=404, detail=f"视频文件不存在：{resolved.name}")
+    # Starlette FileResponse handles HTTP 206 Partial Content (Range) natively!
+    return FileResponse(
+        path=resolved,
+        media_type="video/mp4",
+        headers={"Cache-Control": "private, max-age=3600"},
+    )
+
+
+@router.get("/sessions/{session_id}/frames/{episode_index}/{camera_name:path}/{frame_index}")
+async def stream_episode_frame(session_id: str, episode_index: int, camera_name: str, frame_index: int):
+    manager = get_studio_manager()
+    try:
+        jpeg_bytes = await asyncio.to_thread(
+            manager.get_frame_jpeg,
+            session_id,
+            episode_index,
+            camera_name,
+            frame_index,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except (ValueError, OSError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return Response(
+        content=jpeg_bytes,
+        media_type="image/jpeg",
+        headers={"Cache-Control": "private, max-age=3600"},
+    )
+
+
+@router.patch("/sessions/{session_id}/curation")
+def patch_curation(session_id: str, request: CurationPatchRequest):
+    try:
+        return get_studio_manager().update_curation(
+            session_id,
+            decisions=request.decisions,
+            trims=request.trims,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except (ValueError, OSError) as exc:
+        raise HTTPException(status_code=422, detail=explain_error(exc)) from exc
+
+
+@router.post("/sessions/{session_id}/batch-action")
+def run_batch_action(session_id: str, request: BatchActionRequest):
+    try:
+        return get_studio_manager().batch_action(
+            session_id,
+            action=request.action,
+            score_threshold=request.score_threshold,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except (ValueError, OSError) as exc:
+        raise HTTPException(status_code=422, detail=explain_error(exc)) from exc
+
+
+@router.post("/sessions/{session_id}/export")
+async def export_dataset(session_id: str, request: ExportRequest):
+    manager = get_studio_manager()
+    try:
+        session = manager.get_session(session_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    if request.output_dir and request.output_dir.strip():
+        out_path = Path(request.output_dir.strip()).expanduser().resolve()
+    else:
+        stamp = f"{session.root_path.name}_curated_{int(asyncio.get_running_loop().time())}"
+        out_path = (runtime_home() / "exports" / stamp).resolve()
+
+    try:
+        return await asyncio.to_thread(
+            manager.export_session,
+            session_id,
+            output_dir=out_path,
+            mode=request.mode,
+        )
+    except (ValueError, OSError, RuntimeError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc

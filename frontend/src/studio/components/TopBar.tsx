@@ -1,0 +1,161 @@
+import {
+  Download,
+  FolderOpen,
+  Loader2,
+  Moon,
+  PanelRightClose,
+  PanelRightOpen,
+  SlidersHorizontal,
+  Sparkles,
+  Sun,
+  Undo2,
+  Zap,
+} from 'lucide-react';
+import { Badge } from '../../components/ui/badge';
+import { Button } from '../../components/ui/button';
+import type { StudioSessionSnapshot } from '../types';
+
+interface TopBarProps {
+  session: StudioSessionSnapshot | null;
+  theme: 'dark' | 'light';
+  onToggleTheme: () => void;
+  onOpenDatasetClick: () => void;
+  onEditMappingClick?: () => void;
+  onOpenExportClick: () => void;
+  inspectorOpen: boolean;
+  onToggleInspector: () => void;
+  canUndo: boolean;
+  onUndo: () => void;
+}
+
+export function TopBar({
+  session,
+  theme,
+  onToggleTheme,
+  onOpenDatasetClick,
+  onEditMappingClick,
+  onOpenExportClick,
+  inspectorOpen,
+  onToggleInspector,
+  canUndo,
+  onUndo,
+}: TopBarProps) {
+  const deepScan = session?.deep_scan;
+  const summary = session?.summary;
+
+  return (
+    <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)] px-3">
+      {/* Brand + Dataset Selector */}
+      <div className="flex min-w-0 items-center gap-2.5">
+        <div className="flex items-center gap-1.5 font-semibold tracking-tight text-sm text-[var(--fg-primary)]">
+          <span className="flex h-6 w-6 items-center justify-center rounded-md bg-sky-500/15 text-sky-400 border border-sky-500/30">
+            <Zap className="h-3.5 w-3.5" />
+          </span>
+          <span>RoboData</span>
+          <span className="rounded bg-[var(--bg-muted)] px-1.5 py-0.5 text-[10px] font-mono text-[var(--fg-muted)]">
+            Studio
+          </span>
+        </div>
+
+        <div className="h-4 w-px bg-[var(--border-subtle)]" />
+
+        <Button variant="secondary" size="sm" onClick={onOpenDatasetClick} className="max-w-[300px]">
+          <FolderOpen className="h-3.5 w-3.5 text-sky-400 shrink-0" />
+          <span className="truncate">{session ? session.label : '打开数据集 / 体验 Demo'}</span>
+        </Button>
+
+        {session?.media_kind === 'frames' && onEditMappingClick && (
+          <Button variant="ghost" size="xs" onClick={onEditMappingClick} title="修改 HDF5 / ROS 2 MCAP 字段与相机映射">
+            <SlidersHorizontal className="h-3 w-3 text-sky-400" />
+            <span>字段映射</span>
+          </Button>
+        )}
+
+        {session && (
+          <div className="hidden 2xl:flex items-center gap-1.5 text-[11px] text-[var(--fg-muted)] whitespace-nowrap shrink-0">
+            <Badge variant="default">{session.format_version}</Badge>
+            <Badge variant="default">{session.fps} FPS</Badge>
+            <Badge variant="default">{session.cameras.length} 相机</Badge>
+            <span className="font-mono text-[10px] text-[var(--fg-muted)]" title="Stage 1 首屏表格扫描耗时">
+              首屏 {session.stage1_ms.toFixed(0)}ms
+            </span>
+          </div>
+        )}
+      </div>
+
+      {/* Live SSE Deep Scan Status + Before/After Summary */}
+      <div className="flex items-center gap-2">
+        {session && deepScan && (
+          deepScan.status === 'running' ? (
+            <Badge variant="accent" className="gap-1.5 py-1 px-2">
+              <Loader2 className="h-3 w-3 animate-spin" />
+              <span>
+                视频深检 {deepScan.completed}/{deepScan.total}
+              </span>
+            </Badge>
+          ) : (
+            <Badge variant="good" className="hidden md:inline-flex gap-1 py-1 px-2" title="Stage 2 视频拆包 PTS 与黑屏/冻帧抽检已完成">
+              <Sparkles className="h-3 w-3" />
+              <span>
+                17 项体检就绪{deepScan.elapsed_ms ? ` · ${(deepScan.elapsed_ms / 1000).toFixed(1)}s` : ''}
+              </span>
+            </Badge>
+          )
+        )}
+
+        {summary && (
+          <div className="hidden lg:flex items-center gap-2 whitespace-nowrap shrink-0 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 text-[11px]">
+            <span className="font-mono text-[var(--fg-primary)]">
+              {summary.episodes_after}/{summary.episodes_before} 条
+            </span>
+            {summary.dropped_count > 0 && (
+              <span className="text-[var(--danger)] font-mono">-{summary.dropped_count} 烂片</span>
+            )}
+            {summary.trimmed_frames > 0 && (
+              <span className="hidden xl:inline text-[var(--warn)] font-mono">-{summary.trimmed_frames}f</span>
+            )}
+            <span className="text-[var(--ok)] font-mono">
+              均分 {summary.avg_score_before}→{summary.avg_score_after}
+            </span>
+          </div>
+        )}
+
+        {canUndo && (
+          <Button variant="ghost" size="sm" onClick={onUndo} title="撤销上一步筛片/裁剪 (Ctrl+Z)">
+            <Undo2 className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">撤销</span>
+          </Button>
+        )}
+
+        {session && (
+          <Button variant="default" size="sm" onClick={onOpenExportClick}>
+            <Download className="h-3.5 w-3.5" />
+            <span>导出干净数据集</span>
+          </Button>
+        )}
+
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={onToggleTheme}
+          title={theme === 'dark' ? '切换暖白浅色模式' : '切换专业深色导播台'}
+          aria-label="切换主题"
+        >
+          {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+        </Button>
+
+        {session && (
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={onToggleInspector}
+            title={inspectorOpen ? '收起右侧诊断面板' : '展开右侧诊断面板'}
+            aria-label="切换右侧诊断面板"
+          >
+            {inspectorOpen ? <PanelRightClose className="h-4 w-4" /> : <PanelRightOpen className="h-4 w-4" />}
+          </Button>
+        )}
+      </div>
+    </header>
+  );
+}

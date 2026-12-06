@@ -118,6 +118,14 @@ def main(argv=None):
     gc.add_argument("--json", action="store_true", dest="as_json")
     process = sub.add_parser("process", help="按冻结计划跑完导入、标注、转换、验证与交付")
     process.add_argument("--plan", type=Path, required=True, help="JSON 或 TOML 计划")
+    open_cmd = sub.add_parser("open", help="零拷贝秒开本地数据集、HuggingFace 仓库或内置坏片 Demo 网页工作台")
+    open_cmd.add_argument("target", nargs="?", default=None,
+                          help="可选本地 LeRobot 数据目录路径（或传入 demo 秒开内置坏片演示集）")
+    open_cmd.add_argument("--hf-repo", default=None,
+                          help="直接拉取并打开 HuggingFace 数据集（如 lerobot/aloha_static_coffee）")
+    open_cmd.add_argument("--host", default="127.0.0.1", help="监听地址（默认 127.0.0.1）")
+    open_cmd.add_argument("--port", type=int, default=8765, help="监听端口（默认 8765）")
+    open_cmd.add_argument("--no-browser", action="store_true", help="仅启动服务，不自动弹出浏览器")
     process.add_argument("--business-root", type=Path, default=None)
     process.add_argument("--runs-root", type=Path, default=None)
     process.add_argument("--timeout", type=float, default=None, help="单次运行等待上限秒数")
@@ -478,6 +486,32 @@ def main(argv=None):
             from .runtime import get_run, read_events
             value = read_events(args.run_id, runs_root=args.runs_root) if args.events else get_run(args.run_id, runs_root=args.runs_root)
             print(json.dumps(value, ensure_ascii=False, indent=2, default=str))
+        elif args.command == "open":
+            import os
+            import threading
+            import webbrowser
+            import uvicorn
+
+            if args.hf_repo:
+                os.environ["ROBODATA_STUDIO_OPEN_KIND"] = "hf_repo"
+                os.environ["ROBODATA_STUDIO_OPEN_TARGET"] = args.hf_repo.strip()
+            elif args.target:
+                if str(args.target).strip().lower() == "demo":
+                    os.environ["ROBODATA_STUDIO_OPEN_KIND"] = "demo"
+                    os.environ["ROBODATA_STUDIO_OPEN_TARGET"] = "demo"
+                else:
+                    os.environ["ROBODATA_STUDIO_OPEN_KIND"] = "local"
+                    os.environ["ROBODATA_STUDIO_OPEN_TARGET"] = str(Path(args.target).expanduser().resolve())
+            else:
+                os.environ.pop("ROBODATA_STUDIO_OPEN_KIND", None)
+                os.environ.pop("ROBODATA_STUDIO_OPEN_TARGET", None)
+
+            url = f"http://{args.host}:{args.port}"
+            print(f"RoboData Studio 已启动：{url}", flush=True)
+            if not args.no_browser:
+                threading.Timer(0.9, lambda: webbrowser.open(url)).start()
+            uvicorn.run("robodata.web:app", host=args.host, port=args.port, reload=False)
+            return 0
         elif args.command == "check":
             from .runtime import get_run, start_run
             selected_indices = None

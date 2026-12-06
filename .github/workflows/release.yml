@@ -18,6 +18,12 @@ jobs:
         with:
           python-version: "3.12"
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
       - name: Check tag matches pyproject version
         if: startsWith(github.ref, 'refs/tags/')
         run: |
@@ -26,6 +32,15 @@ jobs:
           tag="${GITHUB_REF_NAME#v}"
           echo "pyproject=$version tag=$tag"
           test "$version" = "$tag"
+
+      - name: Build Studio frontend bundle for wheel
+        run: |
+          cd frontend
+          npm ci
+          npm run build
+          cd ..
+          rm -rf robodata/_frontend_dist
+          cp -r frontend/dist robodata/_frontend_dist
 
       - name: Build sdist and wheel
         run: |

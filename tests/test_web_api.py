@@ -7,8 +7,12 @@ from robodata.web import create_app
 def test_health_and_loopback_origin_guard():
     client = TestClient(create_app())
     assert client.get('/api/health').json()['scope'] == 'loopback'
+    assert client.get('/api/health', headers={'Origin': 'http://127.0.0.1:8766/'}).status_code == 200
+    assert client.get('/api/health', headers={'Origin': 'http://localhost:9001'}).status_code == 200
     denied = client.get('/api/health', headers={'Origin': 'https://example.invalid'})
     assert denied.status_code == 403
+    denied_spoof = client.get('/api/health', headers={'Origin': 'http://127.0.0.1.evil.invalid'})
+    assert denied_spoof.status_code == 403
 
 
 def test_container_bind_reports_container_scope(monkeypatch):

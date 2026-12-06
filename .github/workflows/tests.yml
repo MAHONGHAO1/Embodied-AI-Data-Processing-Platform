@@ -60,12 +60,12 @@ jobs:
       - name: Set up Python 3.12
         run: uv python install 3.12
       - name: Install locked dependencies
-        run: uv sync --locked --extra web
+        run: uv sync --locked --extra all
       - name: Run tests
-        run: uv run --locked --extra web python -m pytest -q
+        run: uv run --locked --extra all python -m pytest -q
       - name: Verify the known-bad fixtures
         # 判据引擎改坏了，pytest 未必看得出来；这一步直接验 8 个反例是否仍被拦下。
-        run: uv run --locked --extra web robodata verify-fixtures
+        run: uv run --locked --extra all robodata verify-fixtures
 
   cli-only-smoke:
     strategy:

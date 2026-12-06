@@ -1,6 +1,6 @@
 # RoboData
 
-**Pre-delivery quality gate, LeRobot converter, and local inspection workbench for robotics demonstration datasets.**
+**Zero-copy embodied AI dataset doctor, visual NLE trimmer, and LeRobot v3.0 refinery for LeRobot, HDF5, and ROS 2 MCAP.**
 
 **English** | [中文](README.zh-CN.md)
 
@@ -10,60 +10,70 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Interactive Demo](https://img.shields.io/badge/demo-mahonghao1.github.io%2Frobodata-1677ff.svg)](https://mahonghao1.github.io/robodata/)
 
-`robodata` catches broken robot datasets **before** training jobs burn GPU hours: dropped camera streams, timestamp jumps, duplicate frames, NaN joints, or broken LeRobot v3.0 shards. If a check fails or coverage is incomplete, the gate stops the batch and tells you which episode, frame, and rule failed.
+`robodata` bridges the gap between raw teleoperation capture and VLA training: open **LeRobot v2/v3**, **HuggingFace Hub**, **ALOHA/Robomimic/custom `.hdf5`**, or **ROS 2 `.mcap`** in place (zero copy, 100% read-only source), automatically float the worst demos to the top with **17 quality checks**, trim idle head/tail dead-zones with keyboard shortcuts, and export a clean **LeRobot v3.0** dataset ready for `lerobot-train` or OpenPI.
 
-![ALOHA Coffee multi-camera frame timeline](docs/assets/aloha-timeline-sheet.jpg)
+![RoboData Studio v1.0 single-screen NLE workbench](docs/assets/studio-v1.0.0.png)
 
-> Four H.264 camera streams from a verified ALOHA Coffee delivery package decoded at matching frame indices (frames 0, 150, …, 1050; 5,500 frames @ 50 FPS).
+> **RoboData Studio v1.0** — Built with `Tailwind CSS + shadcn/ui + TanStack Query/Virtual + uPlot`: `<800 ms` zero-copy Stage-1 open on 100 episodes, `<50 ms` zero-flash episode switching, background SSE video deep scan, 60fps synchronized multi-camera + joint telemetry scrubbing, and 1-click Before/After LeRobot v3.0 export.
 
 ---
 
-## Quickstart (CLI-First)
+## Quickstart
 
-The CLI core has zero web framework dependencies (`numpy`, `pandas`, `pyarrow`, `av`, `requests`, `pillow` only; Python 3.10–3.12).
-
-```bash
-# Install from PyPI
-pip install robodata-workbench
-
-# Or run from source with uv (includes known-bad regression fixtures)
-git clone https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform.git
-cd Embodied-AI-Data-Processing-Platform
-uv sync --locked
-```
-
-Verify in 30 seconds — including direct one-command audits against public HuggingFace datasets:
+Install only what you need from PyPI (the Studio web bundle is pre-built inside the wheel — no Node.js required):
 
 ```bash
-# 1. Inspect version, environment, and built-in adapters
-robodata --version
-robodata doctor
+# 1. Full Studio workbench + HDF5 & ROS 2 MCAP support (recommended)
+pip install "robodata-workbench[all]"
 
-# 2. Gate any HuggingFace LeRobot v2.0 / v3.0 dataset directly (no manual download script)
+# 2. Launch Studio immediately with the built-in 12-episode bad-demo showcase
+robodata open demo
+
+# 3. Open any local LeRobot v2/v3 directory, ALOHA/Robomimic .hdf5, or ROS 2 .mcap
+robodata open /path/to/dataset_or_mcap
+
+# 4. Or inspect a HuggingFace dataset directly in Studio or CLI
+robodata open --hf-repo lerobot/aloha_static_coffee
 robodata check --hf-repo lerobot/svla_so101_pickplace --max-episodes 5
-
-# 3. Gate a local dataset and emit a delivery contract
-robodata check --data-root <path-to-dataset> --emit-contract ./delivery
-
-# 4. Run all 8 known-bad regression fixtures from a source checkout (8/8 must hit expected rules)
-robodata verify-fixtures
 ```
 
-CI exit codes: `0` pass · `2` load failure · `3` data anomaly · `4` incomplete check (with `--fail-on-incomplete`) · `1` runner error (`--format junit` or `--format sarif` for CI annotations).
+Minimal dependency tiers:
+- `pip install robodata-workbench` — lightweight CLI quality gate only (`numpy`, `pandas`, `pyarrow`, `av`, `requests`, `pillow`)
+- `pip install "robodata-workbench[web]"` — CLI + RoboData Studio web workbench
+- `pip install "robodata-workbench[formats]"` — adds pure-Python `h5py` + `mcap` + `mcap-ros2-support` (no system ROS 2 required)
+- `pip install "robodata-workbench[all]"` — everything included
+
+CI exit codes for `robodata check`: `0` pass · `2` load failure · `3` data anomaly · `4` incomplete check (with `--fail-on-incomplete`) · `1` runner error (`--format junit` or `--format sarif`).
 
 ---
 
-## Quality Rules & GitHub Action
+## 17 Quality Checks & Teleoperation Scoring (`RULE_VERSION = 1.0.0`)
 
-Every episode is evaluated against **13 deterministic rules** (`RULE_VERSION = 0.4.0`; full thresholds in [docs/RULES.md](docs/RULES.md)):
+Every episode receives a deterministic **0–100 quality score** (bad episodes auto-sorted to the top) combining **13 hard integrity rules** ([docs/RULES.md](docs/RULES.md)) and **4 teleoperation quality detectors**:
 
 | Category | Rules | What It Catches |
 | --- | --- | --- |
-| **Tabular & Timing (8)** | `required_fields`, `row_count`, `episode_identity`, `vector_shape`, `numeric_finite`, `frame_index`, `timestamp_monotonic`, `timestamp_interval` | Missing columns, length mismatch vs `meta/`, wrong dimensions, `NaN`/`Inf`, index gaps, duplicate/backward timestamps, `1/fps` interval drift |
-| **Physical Signals (2)** | `signal_non_static`, `signal_step_spike` | Frozen encoder / dead-teleop empty recordings, single-frame bus/sensor glitch impulses (`--max-step-delta` for explicit step caps) |
-| **Video (3 / camera)** | `video_decode`, `video_frame_count`, `video_timestamp_mapping` | Corrupt/missing MP4s, frame-count mismatch vs parquet rows, PTS-to-timestamp drift beyond `max(1e-5, 0.5 / fps)` s |
+| **Tabular & Timing (8)** | `required_fields`, `row_count`, `episode_identity`, `vector_shape`, `numeric_finite`, `frame_index`, `timestamp_monotonic`, `timestamp_interval` | Missing columns, length mismatch vs `meta/`, wrong dimensions, `NaN`/`Inf`, index gaps, backward/duplicate timestamps, `1/fps` interval drift |
+| **Physical Signals (2)** | `signal_non_static`, `signal_step_spike` | Frozen encoder / dead-teleop empty recordings, single-frame tactile/joint glitch impulses (`--max-step-delta` optional cap) |
+| **Video Integrity (3 / cam)** | `video_decode`, `video_frame_count`, `video_timestamp_mapping` | Corrupt/missing MP4s, frame-count mismatch vs Parquet rows, PTS drift beyond `max(1e-5, 0.5 / fps)` s |
+| **Teleop Quality & Auto-Trim (4)** | `head_tail_idle`, `high_action_jerk`, `gripper_chatter`, `camera_blackout_or_freeze` | Leading/trailing idle dead-zones (auto-suggests `[trim_in, trim_out]`), high-frequency hand tremor/jerk, rapid gripper hesitation, motion-correlated camera blackout or USB freeze |
 
-Drop the composite Action directly into any repository ([docs/CI_INTEGRATION.md](docs/CI_INTEGRATION.md)):
+### Keyboard-First Curation & Non-Destructive Export
+
+- **Navigate & Scrub**: `↑ / ↓` or `W / S` switch episodes · `Space` play/pause · `← / →` frame step · `1 / 2 / 4` speed (`0.5x–4x`)
+- **Trim & Decide**: `[` / `]` set trim in/out · `A` adopt suggested head/tail trim · `K` keep & next · `X` drop & next · `Ctrl+Z` undo
+- **100% Read-Only Source + Dual-Mode Export**:
+  - **Instant Logical Export (`~0.2s`)**: hardlinks source LeRobot MP4 shards, tightens v3.0 `[from_timestamp, to_timestamp)` windows, rewrites clean Parquet — zero re-encoding loss.
+  - **Physical Compact / Unified Format Export**: re-encodes kept & trimmed frames (from LeRobot, HDF5, or ROS 2 `.mcap`) into a clean, self-contained **LeRobot v3.0** dataset with `QUALITY_REPORT.json/.md` and copyable `lerobot-edit-dataset` command.
+
+---
+
+## Real-World Audit & Benchmarks
+
+- **Studio Engine Benchmark (100-episode LeRobot v3.0, Windows 11 / Python 3.12)**: Stage-1 zero-copy open **`< 800 ms`**, cached episode switch **`< 50 ms`**, 100-episode Stage-2 multi-thread SSE video deep scan **`< 6 s`**.
+- **Public HuggingFace LeRobot v3.0 Audit** (**9 datasets / 389 episodes / 84,566 frames**; [docs/CASE_STUDY.md](docs/CASE_STUDY.md)): 306/306 official episodes passed cleanly; `signal_step_spike` caught **3 genuine single-frame hardware tactile glitches** (`0 → -15 → 0`) in community xHand datasets with **0 false positives** across all 329 arm episodes.
+
+Drop the composite GitHub Action into any repository ([docs/CI_INTEGRATION.md](docs/CI_INTEGRATION.md)):
 
 ```yaml
 - uses: MAHONGHAO1/Embodied-AI-Data-Processing-Platform@main
@@ -76,54 +86,20 @@ Drop the composite Action directly into any repository ([docs/CI_INTEGRATION.md]
 
 ---
 
-## Real-World Audit (HuggingFace LeRobot v3.0)
-
-Measured end-to-end against three pinned full-scale public datasets (**306 episodes / 57,589 frames / 156.10 MB**; Python 3.12.10 on Windows 11). Reproducible via `uv run python scripts/audit_public_lerobot.py` — details in [docs/CASE_STUDY.md](docs/CASE_STUDY.md).
-
-| Dataset (pinned SHA) | Episodes / Frames | Cameras / FPS | Tabular (`--skip-video`) | Full Video Decode | Gate Verdict |
-| --- | --- | --- | --- | --- | --- |
-| `lerobot/pusht` (`7628202a`) | 206 / 25,650 | 1 cam / 10 FPS | 7.99 s (3,211 fps) | 11.28 s (2,274 fps) | **206/206 passed** |
-| `lerobot/svla_so101_pickplace` (`f641879e`) | 50 / 11,939 | 2 cams / 30 FPS | 1.64 s (7,289 fps) | 12.89 s (926 fps) | **50/50 passed** |
-| `lerobot/aloha_sim_transfer_cube_human` (`6a43d500`) | 50 / 20,000 | 1 cam / 50 FPS | 1.85 s (10,806 fps) | 12.55 s (1,594 fps) | **50/50 passed** |
-
-In `--skip-video` mode, all 306 episodes are explicitly marked `incomplete` rather than falsely passed. Across 6 additional community-uploaded LeRobot v3.0 datasets spanning 4 robot embodiments (**83 episodes / 26,977 frames**; **9 datasets / 389 episodes / 84,566 frames** combined), `signal_step_spike` caught **3 genuine single-frame hardware tactile sensor glitches** (`0 → -15 → 0`) while maintaining zero false positives on all 329 arm episodes — details in [docs/CASE_STUDY.md](docs/CASE_STUDY.md).
-
----
-
-## Optional Local Workbench (`[web]`)
-
-Need visual multi-camera frame scrubbing, state/action plots, curation, and delivery ZIP verification? Install the `[web]` extra and build the React UI (Node.js 24 LTS):
-
-```bash
-uv sync --locked --extra web
-cd frontend && npm ci && npm run build && cd ..
-uv run --locked --extra web python -m robodata.web
-# Open http://127.0.0.1:8765
-```
-
-![RoboData local workbench](docs/assets/workbench-v0.12.1.png)
-
-No-install static preview & timeline: [mahonghao1.github.io/robodata/](https://mahonghao1.github.io/robodata/).
-
----
-
 ## Documentation
 
 | Document | Topic |
 | --- | --- |
-| [docs/RULES.md](docs/RULES.md) | 13 quality rules, exact formulas, and tolerances |
+| [spec.md](spec.md) | RoboData v1.0 Studio product & architecture specification |
+| [docs/RULES.md](docs/RULES.md) | Deterministic quality rules, exact formulas, and tolerances |
 | [docs/CASE_STUDY.md](docs/CASE_STUDY.md) | Real-world HuggingFace LeRobot v3.0 audit report |
 | [docs/DATA_CONTRACT.md](docs/DATA_CONTRACT.md) | `QUALITY_REPORT.json` / `QUALITY_REPORT.md` schema |
 | [docs/ADAPTER_CONTRACT.md](docs/ADAPTER_CONTRACT.md) | Source adapter interface (`detect`, `preflight`, `prepare`) |
 | [docs/CI_INTEGRATION.md](docs/CI_INTEGRATION.md) | Exit codes, JUnit/SARIF output, and GitHub Action |
 | [docs/PROCESS_PLAN.md](docs/PROCESS_PLAN.md) | Headless `robodata process --plan` pipeline |
 | [docs/TRAIN_HANDOFF.md](docs/TRAIN_HANDOFF.md) | Downstream delivery verification before training |
-| [docs/REPRODUCTION.md](docs/REPRODUCTION.md) | Offline & pinned-sample reproduction guide |
-| [docs/DOCKER.md](docs/DOCKER.md) | Container image for the local workbench |
-| [CHANGELOG.md](CHANGELOG.md) | Release history |
+| [CHANGELOG.md](CHANGELOG.md) | Release history (`v0.1.0` → `v1.0.0`) |
 
-## Scope
+## License
 
-- Runs locally (`127.0.0.1` only for `[web]`); raw input datasets are treated as read-only.
-- Video timestamp checks verify file-level PTS correspondence (`max(1e-5, 0.5 / fps)` s tolerance) and do not claim camera hardware sync.
-- Built-in LeRobot v3.0 conversion (`tools/conversion`) requires a separate PyTorch/LeRobot environment (`uv sync --project tools/conversion --locked`).
+MIT — see [LICENSE](LICENSE).

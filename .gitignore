@@ -11,6 +11,7 @@ __pycache__/
 /work/
 frontend/node_modules/
 frontend/dist/
+robodata/_frontend_dist/
 frontend/test-results/
 frontend/playwright-report/
 frontend/tsconfig.tsbuildinfo

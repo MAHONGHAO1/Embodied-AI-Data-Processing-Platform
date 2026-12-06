@@ -16,8 +16,8 @@ IS_SOURCE_CHECKOUT = (PROJECT_ROOT / "pyproject.toml").is_file()
 REPO_ID = "jmrog/so100_sweet_pick"
 REVISION = "54141acb0bd6bcb868e34b4eb328f26481d333b2"
 CAMERA = "observation.images.laptop"
-APP_VERSION = "0.19.1"
-RULE_VERSION = "0.4.0"
+APP_VERSION = "1.0.0"
+RULE_VERSION = "1.0.0"
 
 
 def runtime_home() -> Path:

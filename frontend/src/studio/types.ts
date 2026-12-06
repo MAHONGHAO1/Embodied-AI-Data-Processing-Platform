@@ -1,0 +1,184 @@
+export type DecisionState = 'keep' | 'drop' | 'unreviewed';
+export type EpisodeGrade = 'error' | 'warn' | 'good';
+
+export interface StudioIssue {
+  rule: string;
+  label: string;
+  severity: 'error' | 'warning';
+  message: string;
+  frame_index: number | null;
+  timestamp: number | null;
+  evidence: Record<string, unknown>;
+}
+
+export interface StudioMetrics {
+  idle_head_frames: number;
+  idle_tail_frames: number;
+  idle_ratio: number;
+  suggested_trim_in: number | null;
+  suggested_trim_out: number | null;
+  head_tail_idle_flagged: boolean;
+  jerk_index: number;
+  jerk_reversal_rate: number;
+  jerk_peak_frames: number[];
+  high_action_jerk_flagged: boolean;
+  gripper_reversals: number;
+  gripper_window_reversals: number;
+  gripper_chatter_flagged: boolean;
+  spike_frames: number[];
+  camera_blackout_frames: number[];
+  camera_freeze_runs: Array<{ camera: string; start_frame: number; end_frame: number }>;
+}
+
+export interface StudioEpisodeSummary {
+  episode_index: number;
+  task: string;
+  row_count: number;
+  duration_s: number;
+  score: number;
+  grade: EpisodeGrade;
+  issues: StudioIssue[];
+  metrics: StudioMetrics;
+  deep_scanned: boolean;
+}
+
+export interface StudioCameraStream {
+  name: string;
+  short_name: string;
+  media_kind?: 'video' | 'frames';
+  url: string;
+  segment_start: number;
+  segment_end: number | null;
+  width: number;
+  height: number;
+  fps: number;
+  codec: string;
+  missing: boolean;
+}
+
+export interface StudioEpisodeDetail extends StudioEpisodeSummary {
+  decision: DecisionState;
+  trim: [number, number] | null;
+  channel_names: string[];
+  timestamps: number[];
+  frame_indices: number[];
+  state_series: Array<Array<number | null>>;
+  action_series: Array<Array<number | null>>;
+  cameras: StudioCameraStream[];
+}
+
+export interface StudioRecipe {
+  schema_version: number;
+  session_id: string;
+  source_root: string;
+  updated_at: string | null;
+  decisions: Record<string, DecisionState>;
+  trims: Record<string, [number, number]>;
+}
+
+export interface BeforeAfterSummary {
+  episodes_before: number;
+  episodes_after: number;
+  dropped_count: number;
+  dropped_indices: number[];
+  trimmed_episodes: number;
+  trimmed_frames: number;
+  frames_before: number;
+  frames_after: number;
+  removed_frames: number;
+  frame_savings_pct: number;
+  avg_score_before: number;
+  avg_score_after: number;
+  score_delta: number;
+  hard_errors_before: number;
+  hard_errors_after: number;
+  lerobot_edit_command: string;
+}
+
+export interface DeepScanStatus {
+  status: 'running' | 'completed' | 'error';
+  completed: number;
+  total: number;
+  elapsed_ms: number | null;
+}
+
+export interface FieldMapping {
+  state_key: string;
+  action_key: string;
+  camera_keys: string[];
+  timestamp_key?: string | null;
+  fps: number;
+}
+
+export interface ProbeCandidate {
+  key: string;
+  shape?: number[];
+  dtype?: string;
+  schema?: string;
+  length: number;
+  dim?: number;
+  compressed?: boolean;
+  width?: number;
+  height?: number;
+}
+
+export interface FormatProbe {
+  format_kind: 'hdf5' | 'mcap';
+  layout: string;
+  preset: string;
+  path?: string;
+  episode_count: number;
+  confident: boolean;
+  numeric_candidates: ProbeCandidate[];
+  image_candidates: ProbeCandidate[];
+  suggested_mapping: FieldMapping;
+  saved_mapping?: FieldMapping;
+}
+
+export interface StudioSessionSnapshot {
+  status?: 'ready';
+  session_id: string;
+  label: string;
+  source_kind: 'local' | 'hf_repo' | 'demo';
+  root_path: string;
+  repo_or_path: string;
+  format_version: string;
+  media_kind?: 'video' | 'frames';
+  mapping?: FieldMapping | null;
+  robot: string;
+  fps: number;
+  cameras: string[];
+  feature_names: string[];
+  stage1_ms: number;
+  deep_scan: DeepScanStatus;
+  episodes: StudioEpisodeSummary[];
+  recipe: StudioRecipe;
+  summary: BeforeAfterSummary;
+}
+
+export type OpenDatasetResponse =
+  | StudioSessionSnapshot
+  | {
+      status: 'needs_mapping';
+      path: string;
+      probe: FormatProbe;
+    };
+
+export interface StudioHealthResponse {
+  ok: boolean;
+  version: string;
+  rule_version: string;
+  studio: string;
+  initial_open: { kind: 'local' | 'hf_repo' | 'demo'; target: string } | null;
+  default_export_root: string;
+}
+
+export interface ExportResponse {
+  output_dir: string;
+  mode: 'logical' | 'physical';
+  elapsed_ms: number;
+  episodes_exported: number;
+  frames_exported: number;
+  video_link_modes: string[];
+  summary: BeforeAfterSummary;
+}

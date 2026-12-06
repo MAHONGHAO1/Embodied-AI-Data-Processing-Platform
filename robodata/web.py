@@ -37,6 +37,7 @@ from .video import inspect_episode_camera
 
 
 FRONTEND_DIST = PROJECT_ROOT / "frontend" / "dist"
+BUNDLED_FRONTEND_DIST = Path(__file__).resolve().parent / "_frontend_dist"
 ALLOWED_ORIGINS = {
     "http://localhost:5173",
     "http://127.0.0.1:5173",
@@ -45,6 +46,7 @@ ALLOWED_ORIGINS = {
     "http://localhost:8765",
     "http://127.0.0.1:8765",
 }
+_LOOPBACK_ORIGIN_RE = re.compile(r"^https?://(?:127\.0\.0\.1|localhost)(?::\d{1,5})?/?$")
 # 明确的本机路径字段：整键不回显。故意不含通用的 path / file —— 交付清单里
 # 有大量 `{"path": "data/..."}` 形式的文件名，属于需要展示的业务证据。
 PRIVATE_KEYS = {
@@ -238,27 +240,28 @@ def _load_state(run_id: str) -> dict:
 def create_app() -> FastAPI:
     bind_host = os.getenv("ROBODATA_WEB_HOST", "127.0.0.1").strip() or "127.0.0.1"
     scope = "loopback" if bind_host in {"127.0.0.1", "localhost", "::1"} else "container"
-    app = FastAPI(title="RoboData local workbench", version="0.19.1", docs_url=None, redoc_url=None,
+    app = FastAPI(title="RoboData local workbench", version="1.0.0", docs_url=None, redoc_url=None,
                   redirect_slashes=False)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
 
     @app.middleware("http")
     async def reject_nonlocal_origins(request, call_next):
-        origin = request.headers.get("origin")
-        if origin and origin not in ALLOWED_ORIGINS:
+        origin = (request.headers.get("origin") or "").strip()
+        if origin and origin.rstrip("/") not in ALLOWED_ORIGINS and not _LOOPBACK_ORIGIN_RE.match(origin):
             return JSONResponse({"detail": "仅允许本机工作台来源访问"}, status_code=403)
         return await call_next(request)
 
     app.add_middleware(
         CORSMiddleware,
         allow_origins=sorted(ALLOWED_ORIGINS),
+        allow_origin_regex=r"^https?://(?:127\.0\.0\.1|localhost)(?::\d{1,5})?/?$",
         allow_methods=["GET", "POST", "PATCH"],
         allow_headers=["Content-Type"],
     )
 
     @app.get("/api/health")
     def health():
-        return {"status": "ok", "app": "RoboData Workbench", "version": "0.19.1", "scope": scope}
+        return {"status": "ok", "app": "RoboData Workbench", "version": "1.0.0", "scope": scope}
 
     @app.get("/api/status")
     def status_endpoint():
@@ -613,8 +616,16 @@ def create_app() -> FastAPI:
         return StreamingResponse(stream(), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
-    if FRONTEND_DIST.is_dir() and (FRONTEND_DIST / "index.html").is_file():
-        app.mount("/", StaticFiles(directory=FRONTEND_DIST, html=True), name="frontend")
+    from .studio.router import router as studio_router
+    app.include_router(studio_router)
+
+    static_root = (
+        FRONTEND_DIST
+        if FRONTEND_DIST.is_dir() and (FRONTEND_DIST / "index.html").is_file()
+        else BUNDLED_FRONTEND_DIST
+    )
+    if static_root.is_dir() and (static_root / "index.html").is_file():
+        app.mount("/", StaticFiles(directory=static_root, html=True), name="frontend")
     return app
 
 

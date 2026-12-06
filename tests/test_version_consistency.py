@@ -34,7 +34,6 @@ def collect_versions() -> dict[str, str]:
     config = _read("robodata/config.py")
     web = _read("robodata/web.py")
     frontend = json.loads(_read("frontend/package.json"))
-    app = _read("frontend/src/App.tsx")
     changelog = _read("CHANGELOG.md")
 
     return {
@@ -51,7 +50,6 @@ def collect_versions() -> dict[str, str]:
             r'"version": "(\d+\.\d+\.\d+)"', web, "robodata/web.py health"
         ),
         "frontend/package.json": frontend["version"],
-        "frontend/src/App.tsx": _search(r"v(\d+\.\d+\.\d+) · React 工作台", app, "App.tsx"),
         "CHANGELOG.md": _search(r"^## v(\d+\.\d+\.\d+)", changelog, "CHANGELOG.md"),
     }
 

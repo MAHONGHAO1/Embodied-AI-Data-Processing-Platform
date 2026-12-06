@@ -1,5 +1,21 @@
 # 变更记录
 
+## v1.0.0（2026-12-06）· RoboData Studio：全格式零拷贝秒开、17 项具身遥操作体检与统一 LeRobot v3.0 洗练工作台
+
+- **全格式零拷贝原生直开与 `robodata open`**：
+  - 新增 `robodata open [本地路径 | demo | --hf-repo <owner/repo>]` 命令与隔离式 `/api/studio/*` 极速引擎，彻底绕开旧版强制全量拷贝入库、逐条起 Python 子进程与整片 CPU 软解视频三大瓶颈；
+  - 原生支持 **LeRobot v2.0 / v2.1 / v3.0**、**HuggingFace Hub 仓库**、**通用 HDF5**（ALOHA `episode_*.hdf5` 目录、Robomimic 多轨迹 `.hdf5`、自定义键名 `.hdf5/.h5`）与 **ROS 2 `.mcap`**（纯 Python CDR 解析，免安装系统 ROS 2）；
+  - 标准结构免配置直开，陌生字段/Topic 自动弹出 **3 秒下拉映射指认卡**并持久化至非侵入缓存目录；HDF5 / `.mcap` 内嵌图像走懒加载单帧 JPEG 流（`JPEG 懒流 / RAW 懒流`）免转码预览。
+- **17 项具身数据体检 + 0～100 演示质量分置顶（`RULE_VERSION = 1.0.0`）**：
+  - 在原有 13 条确定性硬规则基础上新增 4 项遥操作高频软指标：**首尾静止死区识别**（`head_tail_idle`，自动给出建议裁剪区间 `[suggested_trim_in, suggested_trim_out]`）、**动作急动度/高频手抖**（`high_action_jerk`）、**夹爪反复犹豫抽搐**（`gripper_chatter`）以及**结合关节运动判定的相机黑屏/冻帧抽检**（`camera_blackout_or_freeze`）；
+  - 采用两阶段渐进秒开架构（Stage 1 内存 PyArrow 直扫 `<800ms` 出首屏、切集 `<50ms` 0 白屏；Stage 2 常驻线程池 SSE 流式回填 100 条视频深检 `<6s`）。
+- **全新统一 UI 套件单屏导播台（`Tailwind CSS + shadcn/ui + TanStack Query/Virtual + uPlot`）**：
+  - 彻底移除旧版四页签后台表单与重型 ECharts，换装专业深浅双色单屏导播台（打包体积仅 `165 kB gzip`）；
+  - 支持烂片自动置顶、多路相机 `0.5x / 1x / 2x / 4x` 同步倍速播放、60fps Canvas 波形与异常红点秒跳、低误触快捷键流（`↑/↓` 切集、`Space` 播停、`←/→` 逐帧、`[/]` 裁剪、`A` 采纳建议、`K/X` 保留/剔除、`Ctrl+Z` 撤销）、一键批量剔除 `<70 分` 与全集自动掐头去尾。
+- **原目录 100% 只读与统一洗练导出标准 LeRobot v3.0**：
+  - 筛片与裁剪配方独立持久化、源目录零字节修改；导出前展示**清洗前后对比战报卡（Before / After Summary）**；
+  - LeRobot 源支持 **极速逻辑导出（默认 ~0.2s 硬链接零重编码）** 与 **物理瘦身导出** 双模式，HDF5 / ROS 2 `.mcap` 源一步洗练转码为标准 LeRobot v3.0（均附带 `QUALITY_REPORT.json/.md` 并通过严格 `robodata check` 校验）；同步提供 PyPI `[web]`、`[formats]`、`[all]` 依赖分层并在发版 Wheel 中内置前端静态产物。
+
 ## v0.19.1（2026-12-06）· PyPI 安装路径隔离、HF Hub 兼容修复与物理判据加固
 
 - **PyPI 安装运行目录隔离**：新增 `IS_SOURCE_CHECKOUT` 检测；非源码安装（`pip`/`uv` 安装至 `site-packages`）时将运行目录与业务存储自动指向用户可写目录（`ROBODATA_HOME` 或 `~/.cache/robodata`）、默认报告输出指向 `./robodata-reports`，并将后台子进程 `cwd` 切至可写运行目录；`robodata doctor` 在非源码环境下将 `conversion_env` 与 `conversion_pin` 标为 `skip`。

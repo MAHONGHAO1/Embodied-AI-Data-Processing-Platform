@@ -1,132 +1,404 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
-vi.mock('./Chart', () => ({ default: () => <div data-testid="chart" /> }));
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
+import type { StudioEpisodeDetail, StudioSessionSnapshot } from './studio/types';
 
-const batchId = 'batch_' + 'a'.repeat(32);
-const episodeDetail = {
-  episode_index: 0, row_count: 120, fps: 30, state_names: ['s'], action_names: ['a'],
-  cameras: [], samples: [], quality: { status: 'passed', issues: [] }, disposition: 'keep',
-  annotation: { task: '拾取', outcome: 'success', tags: [], notes: '' },
-  review: { status: 'submitted' },
-};
-
-function json(body: unknown) {
-  return new Response(JSON.stringify(body), { status: 200,
-    headers: { 'Content-Type': 'application/json' } });
-}
-
-function makeBatch() {
-  return { batch_id: batchId, label: '审计批次', revision: 8, content_version: 4,
-    source: { kind: 'so100', input_fingerprint: 'f'.repeat(64) },
-    episodes: [{ episode_index: 0, row_count: 120, disposition: 'keep',
-      quality: { status: 'passed', issue_count: 0, issues: [] },
-      annotation: { task: '拾取', outcome: 'success', tags: [], notes: '' },
-      review: { status: 'submitted' } }],
-    cleaning_confirmed: true, outputs: [], deliveries: [],
-    total_episodes: 1, total_rows: 120, counts: { keep: { episodes: 1, rows: 120 } } };
-}
-
-function mockFetch(batches: unknown[] = [makeBatch()]) {
-  return vi.fn(async (input: RequestInfo | URL) => {
-    const url = String(input);
-    if (url.endsWith('/api/batches')) return json({ batches, errors: [] });
-    if (url.endsWith('/api/runs')) return json({ runs: [] });
-    if (url.endsWith('/api/jobs')) return json({ jobs: [], summary: { counts: {}, total: 0 } });
-    if (url.includes('/cameras/')) return json({ name: 'cam', fps: 30, frame_count: 120,
-      width: 640, height: 480, codec: 'h264', from_timestamp: 0, to_timestamp: null,
-      mapping_claim: '文件级时间映射检查；不代表硬件同步' });
-    if (url.includes('/episodes/')) return json(episodeDetail);
-    if (url.startsWith('/api/batches/')) return json(batches[0]);
-    return json({ status: 'ok', version: '0.11.0' });
-  });
-}
-
-beforeEach(() => {
-  window.localStorage.clear();
-  window.history.replaceState(null, '', '/');
-});
-
-afterEach(() => {
-  cleanup();
-  vi.unstubAllGlobals();
-  vi.restoreAllMocks();
-});
-
-describe('RoboData workbench shell', () => {
-  it('加载中不再误报「还没有登记批次」，空态在数据返回后才出现', async () => {
-    vi.stubGlobal('fetch', mockFetch([]));
-    render(<App />);
-    expect(await screen.findByRole('heading', { name: '机器人数据处理工作台' })).toBeInTheDocument();
-    expect(await screen.findByText('还没有登记批次')).toBeInTheDocument();
-    expect(screen.getByLabelText('数据来源')).toBeInTheDocument();
-  });
-
-  it('运行诊断页展示队列任务与取消入口', async () => {
-    window.history.replaceState(null, '', '/?view=runs');
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url.endsWith('/api/batches')) return json({ batches: [], errors: [] });
-      if (url.endsWith('/api/runs')) return json({ runs: [] });
-      if (url.endsWith('/api/jobs')) return json({ jobs: [{
-        id: 'job_' + 'b'.repeat(16), kind: 'process_plan', state: 'running',
-        plan_digest: 'd'.repeat(64), created_at: '2026-11-20T00:00:00+00:00',
-        cancel_requested: false,
-      }], summary: { counts: { running: 1 }, total: 1 } });
-      return json({ status: 'ok', version: '0.16.0' });
-    }));
-    render(<App />);
-    expect(await screen.findByText('任务队列')).toBeInTheDocument();
-    expect(await screen.findByText('bbbbbbbbbbbb')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '取消' })).toBeInTheDocument();
-  });
-
-  it('阶段进度条按真实审核状态渲染，不再只剩「导入」完成', async () => {
-    window.history.replaceState(null, '', `/?view=overview&batch=${batchId}`);
-    vi.stubGlobal('fetch', mockFetch());
-    render(<App />);
-    expect(await screen.findByText('批次处理流程')).toBeInTheDocument();
-    expect(await screen.findByText('0/1 已通过 · 1 待审核')).toBeInTheDocument();
-    expect(screen.getByText('1/1 个保留任务通过')).toBeInTheDocument();
-    expect(screen.queryByText('待处理')).not.toBeInTheDocument();
-  });
-
-  it('刷新后能从 URL + 本地会话恢复批次与任务上下文', async () => {
-    window.localStorage.setItem('robodata.workbench.session.v1', JSON.stringify({
-      version: 1, savedAt: Date.now(), route: 'episodes', batchId,
-      episodeIndex: 0, currentFrame: 0, drafts: {},
-    }));
-    window.history.replaceState(null, '', `/?view=episodes&batch=${batchId}`);
-    const fetchMock = mockFetch();
-    vi.stubGlobal('fetch', fetchMock);
-    render(<App />);
-    await waitFor(() => expect(fetchMock.mock.calls.some((call) =>
-      String(call[0]).includes(`/api/batches/${batchId}/episodes/0`))).toBe(true));
-    expect(screen.getByText('筛选与标注')).toBeInTheDocument();
-    expect(await screen.findByText(/帧 0–119/)).toBeInTheDocument();
-  });
-
-  it('存在质检问题时顶栏问题徽章不使用绿色 ok 样式，且运行事件正确显示 timestamp', async () => {
-    const buggyBatch = makeBatch();
-    buggyBatch.episodes[0].quality.issue_count = 3;
-    window.history.replaceState(null, '', `/?view=runs&batch=${batchId}&run=run_demo_1`);
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url.endsWith('/api/batches')) return json({ batches: [buggyBatch], errors: [] });
-      if (url.endsWith('/api/runs')) return json({ runs: [{
-        run_id: 'run_demo_1', status: 'completed', message: '完成',
-        nodes: [
-          { id: '0:table_checks', episode_index: 0, node_id: 'table_checks', label: '表格质检', status: 'completed' },
-          { id: '1:table_checks', episode_index: 1, node_id: 'table_checks', label: '表格质检', status: 'completed' },
+function makeMockSession(): StudioSessionSnapshot {
+  return {
+    session_id: 'demo-session-1',
+    label: 'SO-100 内置坏片演示集 (12 条)',
+    source_kind: 'demo',
+    root_path: '/tmp/demo',
+    repo_or_path: '/tmp/demo',
+    format_version: 'v3.0',
+    robot: 'SO-100 Studio Demo',
+    fps: 20,
+    cameras: ['observation.images.cam_high', 'observation.images.cam_wrist'],
+    feature_names: ['shoulder_pan', 'shoulder_lift', 'elbow_flex', 'wrist_flex', 'wrist_roll', 'gripper'],
+    stage1_ms: 82.4,
+    deep_scan: { status: 'completed', completed: 3, total: 3, elapsed_ms: 410 },
+    episodes: [
+      {
+        episode_index: 1,
+        task: 'Pick cube [故障: 单帧毛刺]',
+        row_count: 90,
+        duration_s: 4.5,
+        score: 65,
+        grade: 'error',
+        deep_scanned: true,
+        issues: [
+          {
+            rule: 'signal_step_spike',
+            label: '单帧信号毛刺与突变',
+            severity: 'error',
+            message: 'action[2] 在第 42 帧发生突变',
+            frame_index: 42,
+            timestamp: 2.1,
+            evidence: {},
+          },
         ],
-      }] });
-      if (url.endsWith('/api/jobs')) return json({ jobs: [], summary: { counts: {}, total: 0 } });
-      if (url.startsWith('/api/batches/')) return json(buggyBatch);
-      return json({ status: 'ok', version: '0.19.1' });
-    }));
+        metrics: {
+          idle_head_frames: 0,
+          idle_tail_frames: 0,
+          idle_ratio: 0,
+          suggested_trim_in: null,
+          suggested_trim_out: null,
+          head_tail_idle_flagged: false,
+          jerk_index: 0.2,
+          jerk_reversal_rate: 0.05,
+          jerk_peak_frames: [],
+          high_action_jerk_flagged: false,
+          gripper_reversals: 1,
+          gripper_window_reversals: 1,
+          gripper_chatter_flagged: false,
+          spike_frames: [42],
+          camera_blackout_frames: [],
+          camera_freeze_runs: [],
+        },
+      },
+      {
+        episode_index: 3,
+        task: 'Pick cube [提示: 首尾超长静止死区]',
+        row_count: 140,
+        duration_s: 7.0,
+        score: 78,
+        grade: 'warn',
+        deep_scanned: true,
+        issues: [
+          {
+            rule: 'head_tail_idle',
+            label: '首尾静止死区',
+            severity: 'warning',
+            message: '首尾静止死区占比 58.6%，建议裁剪至 [45, 104]',
+            frame_index: 45,
+            timestamp: 2.25,
+            evidence: {},
+          },
+        ],
+        metrics: {
+          idle_head_frames: 47,
+          idle_tail_frames: 35,
+          idle_ratio: 0.586,
+          suggested_trim_in: 45,
+          suggested_trim_out: 104,
+          head_tail_idle_flagged: true,
+          jerk_index: 0.12,
+          jerk_reversal_rate: 0.04,
+          jerk_peak_frames: [],
+          high_action_jerk_flagged: false,
+          gripper_reversals: 1,
+          gripper_window_reversals: 1,
+          gripper_chatter_flagged: false,
+          spike_frames: [],
+          camera_blackout_frames: [],
+          camera_freeze_runs: [],
+        },
+      },
+      {
+        episode_index: 7,
+        task: 'Pick cube clean',
+        row_count: 90,
+        duration_s: 4.5,
+        score: 100,
+        grade: 'good',
+        deep_scanned: true,
+        issues: [],
+        metrics: {
+          idle_head_frames: 0,
+          idle_tail_frames: 0,
+          idle_ratio: 0,
+          suggested_trim_in: null,
+          suggested_trim_out: null,
+          head_tail_idle_flagged: false,
+          jerk_index: 0.1,
+          jerk_reversal_rate: 0.02,
+          jerk_peak_frames: [],
+          high_action_jerk_flagged: false,
+          gripper_reversals: 1,
+          gripper_window_reversals: 1,
+          gripper_chatter_flagged: false,
+          spike_frames: [],
+          camera_blackout_frames: [],
+          camera_freeze_runs: [],
+        },
+      },
+    ],
+    recipe: {
+      schema_version: 1,
+      session_id: 'demo-session-1',
+      source_root: '/tmp/demo',
+      updated_at: null,
+      decisions: {},
+      trims: {},
+    },
+    summary: {
+      episodes_before: 3,
+      episodes_after: 3,
+      dropped_count: 0,
+      dropped_indices: [],
+      trimmed_episodes: 0,
+      trimmed_frames: 0,
+      frames_before: 320,
+      frames_after: 320,
+      removed_frames: 0,
+      frame_savings_pct: 0,
+      avg_score_before: 81.0,
+      avg_score_after: 81.0,
+      score_delta: 0,
+      hard_errors_before: 1,
+      hard_errors_after: 1,
+      lerobot_edit_command: '# 当前未标记整条剔除的轨迹',
+    },
+  };
+}
+
+function makeEpisodeDetail(session: StudioSessionSnapshot, epIdx: number): StudioEpisodeDetail {
+  const base = session.episodes.find((e) => e.episode_index === epIdx) ?? session.episodes[0];
+  return {
+    ...base,
+    decision: session.recipe.decisions[String(epIdx)] ?? 'unreviewed',
+    trim: session.recipe.trims[String(epIdx)] ?? null,
+    channel_names: session.feature_names,
+    timestamps: Array.from({ length: base.row_count }, (_, i) => i / 20),
+    frame_indices: Array.from({ length: base.row_count }, (_, i) => i),
+    state_series: [Array.from({ length: base.row_count }, (_, i) => Math.sin(i / 10))],
+    action_series: [Array.from({ length: base.row_count }, (_, i) => Math.sin(i / 10))],
+    cameras: [
+      {
+        name: 'observation.images.cam_high',
+        short_name: 'cam_high',
+        url: `/api/studio/sessions/demo-session-1/videos/${epIdx}/observation.images.cam_high`,
+        segment_start: 0,
+        segment_end: base.duration_s,
+        width: 256,
+        height: 160,
+        fps: 20,
+        codec: 'h264',
+        missing: false,
+      },
+    ],
+  };
+}
+
+describe('RoboData Studio Single-Screen Workbench', () => {
+  let mockSession: StudioSessionSnapshot;
+
+  beforeEach(() => {
+    mockSession = makeMockSession();
+    window.localStorage.clear();
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const jsonResponse = (body: unknown) =>
+          new Response(JSON.stringify(body), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+
+        if (url.endsWith('/api/studio/health')) {
+          return jsonResponse({
+            ok: true,
+            version: '0.19.1',
+            rule_version: '0.4.0',
+            studio: 'v1',
+            initial_open: null,
+            default_export_root: '/tmp/exports',
+          });
+        }
+        if (url.endsWith('/api/studio/open')) {
+          return jsonResponse(mockSession);
+        }
+        const epMatch = url.match(/\/episodes\/(\d+)$/);
+        if (epMatch) {
+          return jsonResponse(makeEpisodeDetail(mockSession, Number(epMatch[1])));
+        }
+        if (url.endsWith('/curation')) {
+          const patch = JSON.parse(String(init?.body ?? '{}'));
+          if (patch.decisions) {
+            Object.entries(patch.decisions).forEach(([k, v]) => {
+              if (v === 'unreviewed') delete mockSession.recipe.decisions[k];
+              else mockSession.recipe.decisions[k] = v as 'keep' | 'drop';
+            });
+          }
+          if (patch.trims) {
+            Object.entries(patch.trims).forEach(([k, v]) => {
+              if (v === null) delete mockSession.recipe.trims[k];
+              else mockSession.recipe.trims[k] = v as [number, number];
+            });
+          }
+          const dropped = Object.values(mockSession.recipe.decisions).filter((v) => v === 'drop').length;
+          return jsonResponse({
+            recipe: { ...mockSession.recipe },
+            summary: {
+              ...mockSession.summary,
+              dropped_count: dropped,
+              episodes_after: 3 - dropped,
+              trimmed_episodes: Object.keys(mockSession.recipe.trims).length,
+            },
+          });
+        }
+        if (url.endsWith('/export')) {
+          return jsonResponse({
+            output_dir: '/tmp/exports/clean_v3',
+            mode: 'logical',
+            elapsed_ms: 145.2,
+            episodes_exported: 2,
+            frames_exported: 150,
+            video_link_modes: ['hardlink'],
+            summary: mockSession.summary,
+          });
+        }
+        return jsonResponse({});
+      }),
+    );
+  });
+
+  it('opens built-in demo, supports keyboard drop/trim/undo, and opens Export Before/After modal', async () => {
     render(<App />);
-    const issueChip = await screen.findByText('3 个质检问题');
-    expect(issueChip.className).toContain('warn');
-    expect(issueChip.className).not.toContain('ok');
+
+    // 1. Welcome canvas opens built-in bad-episode demo in 1 click
+    const demoBtn = await screen.findByRole('button', { name: /一键体验内置坏片 Demo/ });
+    fireEvent.click(demoBtn);
+
+    // 2. First bad episode (#001 with spike at frame 42) renders immediately
+    await waitFor(() => {
+      expect(screen.getByText('Episode #001')).toBeInTheDocument();
+    });
+    expect(screen.getByText('单帧信号毛刺与突变')).toBeInTheDocument();
+
+    // 3. Press X -> marks #001 as dropped and auto-advances to #003 (head_tail_idle)
+    fireEvent.keyDown(window, { key: 'x' });
+    await waitFor(() => {
+      expect(screen.getByText('Episode #003')).toBeInTheDocument();
+    });
+
+    // 4. Press A -> adopts suggested trim [45, 104] (60f)
+    fireEvent.keyDown(window, { key: 'a' });
+    await waitFor(() => {
+      expect(screen.getByText(/裁剪 \[45–104\] \(60f\)/)).toBeInTheDocument();
+    });
+
+    // 5. Open Export Modal -> displays Before/After summary and executes logical export
+    fireEvent.click(screen.getByRole('button', { name: /导出干净数据集/ }));
+    expect(await screen.findByText(/清洗前后对比战报/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /一键导出 .* 条干净 LeRobot v3\.0/ }));
+    expect(await screen.findByText(/导出成功！/)).toBeInTheDocument();
+    expect(screen.getByText('/tmp/exports/clean_v3')).toBeInTheDocument();
+  });
+
+  it('switches dark and light themes cleanly', async () => {
+    render(<App />);
+    const themeBtn = await screen.findByRole('button', { name: '切换主题' });
+    expect(document.documentElement.classList.contains('dark')).toBe(true);
+    fireEvent.click(themeBtn);
+    expect(document.documentElement.classList.contains('dark')).toBe(false);
+  });
+
+  it('opens 3-second MappingModal when opening custom HDF5/MCAP and renders lazy frame stream', async () => {
+    const customSession: StudioSessionSnapshot = {
+      ...mockSession,
+      session_id: 'mcap-session-1',
+      label: 'custom_ros2.mcap',
+      format_version: 'ROS 2 MCAP (native)',
+      media_kind: 'frames',
+      cameras: ['observation.images.cam_eye'],
+    };
+    let openCalls = 0;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        const jsonResponse = (body: unknown) =>
+          new Response(JSON.stringify(body), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        if (url.endsWith('/api/studio/health')) {
+          return jsonResponse({
+            ok: true,
+            version: '0.19.1',
+            rule_version: '0.4.0',
+            studio: 'v1',
+            initial_open: null,
+            default_export_root: '/tmp/exports',
+          });
+        }
+        if (url.endsWith('/api/studio/open')) {
+          openCalls += 1;
+          if (openCalls === 1) {
+            return jsonResponse({
+              status: 'needs_mapping',
+              path: '/tmp/custom_ros2.mcap',
+              probe: {
+                format_kind: 'mcap',
+                layout: 'mcap_single',
+                preset: 'custom_mcap',
+                episode_count: 1,
+                confident: false,
+                numeric_candidates: [
+                  { key: '/arm/mux_a', schema: 'sensor_msgs/msg/JointState', length: 90 },
+                  { key: '/arm/mux_b', schema: 'sensor_msgs/msg/JointState', length: 90 },
+                ],
+                image_candidates: [
+                  { key: '/cam_eye/compressed', schema: 'sensor_msgs/msg/CompressedImage', length: 90, compressed: true },
+                ],
+                suggested_mapping: {
+                  state_key: '/arm/mux_a',
+                  action_key: '/arm/mux_b',
+                  camera_keys: ['/cam_eye/compressed'],
+                  fps: 20,
+                },
+              },
+            });
+          }
+          return jsonResponse({ status: 'ready', ...customSession });
+        }
+        if (url.includes('/episodes/')) {
+          return jsonResponse({
+            ...makeEpisodeDetail(customSession, 1),
+            cameras: [
+              {
+                name: 'observation.images.cam_eye',
+                short_name: 'cam_eye',
+                media_kind: 'frames',
+                url: '/api/studio/sessions/mcap-session-1/frames/1/observation.images.cam_eye',
+                segment_start: 0,
+                segment_end: null,
+                width: 96,
+                height: 64,
+                fps: 20,
+                codec: 'jpeg',
+                missing: false,
+              },
+            ],
+          });
+        }
+        return jsonResponse({});
+      }),
+    );
+
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: /打开本地目录 \/ HuggingFace/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /本地目录/ }));
+    const pathInput = await screen.findByPlaceholderText(/aloha_hdf5/);
+    fireEvent.change(pathInput, { target: { value: '/tmp/custom_ros2.mcap' } });
+    fireEvent.click(screen.getByRole('button', { name: /零拷贝秒开本地数据/ }));
+
+    // 3-second MappingModal appears automatically
+    expect(await screen.findByText(/ROS 2 MCAP Topic 映射确认/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /确认映射并秒开/ }));
+
+    // Lazy frame <img> stream renders cleanly with JPEG 懒流 badge
+    await waitFor(() => {
+      expect(screen.getByText('JPEG 懒流')).toBeInTheDocument();
+    });
+    expect(screen.getByRole('img', { name: 'cam_eye' })).toHaveAttribute(
+      'src',
+      '/api/studio/sessions/mcap-session-1/frames/1/observation.images.cam_eye/0',
+    );
   });
 });

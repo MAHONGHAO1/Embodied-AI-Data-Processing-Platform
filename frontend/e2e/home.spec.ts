@@ -1,58 +1,309 @@
 import { expect, test } from '@playwright/test';
 
-test.beforeEach(async ({ page }) => {
-  await page.route('**/api/jobs', (route) => route.fulfill({
-    json: { jobs: [], summary: { counts: {}, total: 0 } },
-  }));
+const mockSession = {
+  status: 'ready',
+  session_id: 'e2e-demo-1',
+  label: 'SO-100 内置坏片演示集 (12 条)',
+  source_kind: 'demo',
+  root_path: '/tmp/demo',
+  repo_or_path: '/tmp/demo',
+  format_version: 'v3.0',
+  media_kind: 'video',
+  robot: 'SO-100 Studio Demo',
+  fps: 20,
+  cameras: ['observation.images.cam_high', 'observation.images.cam_wrist'],
+  feature_names: ['shoulder_pan', 'shoulder_lift', 'elbow_flex', 'wrist_flex', 'wrist_roll', 'gripper'],
+  stage1_ms: 88.2,
+  deep_scan: { status: 'completed', completed: 2, total: 2, elapsed_ms: 420 },
+  episodes: [
+    {
+      episode_index: 1,
+      task: 'Pick cube [故障: 单帧毛刺]',
+      row_count: 90,
+      duration_s: 4.5,
+      score: 65,
+      grade: 'error',
+      deep_scanned: true,
+      issues: [
+        {
+          rule: 'signal_step_spike',
+          label: '单帧信号毛刺与突变',
+          severity: 'error',
+          message: 'action[2] 在第 42 帧突变',
+          frame_index: 42,
+          timestamp: 2.1,
+          evidence: {},
+        },
+      ],
+      metrics: {
+        idle_head_frames: 0,
+        idle_tail_frames: 0,
+        idle_ratio: 0,
+        suggested_trim_in: null,
+        suggested_trim_out: null,
+        head_tail_idle_flagged: false,
+        jerk_index: 0.2,
+        jerk_reversal_rate: 0.04,
+        jerk_peak_frames: [],
+        high_action_jerk_flagged: false,
+        gripper_reversals: 1,
+        gripper_window_reversals: 1,
+        gripper_chatter_flagged: false,
+        spike_frames: [42],
+        camera_blackout_frames: [],
+        camera_freeze_runs: [],
+      },
+    },
+    {
+      episode_index: 3,
+      task: 'Pick cube [提示: 首尾超长静止死区]',
+      row_count: 140,
+      duration_s: 7.0,
+      score: 78,
+      grade: 'warn',
+      deep_scanned: true,
+      issues: [
+        {
+          rule: 'head_tail_idle',
+          label: '首尾静止死区',
+          severity: 'warning',
+          message: '建议裁剪至 [45, 104]',
+          frame_index: 45,
+          timestamp: 2.25,
+          evidence: {},
+        },
+      ],
+      metrics: {
+        idle_head_frames: 47,
+        idle_tail_frames: 37,
+        idle_ratio: 0.6,
+        suggested_trim_in: 45,
+        suggested_trim_out: 104,
+        head_tail_idle_flagged: true,
+        jerk_index: 0.12,
+        jerk_reversal_rate: 0.02,
+        jerk_peak_frames: [],
+        high_action_jerk_flagged: false,
+        gripper_reversals: 2,
+        gripper_window_reversals: 1,
+        gripper_chatter_flagged: false,
+        spike_frames: [],
+        camera_blackout_frames: [],
+        camera_freeze_runs: [],
+      },
+    },
+  ],
+  recipe: {
+    schema_version: 1,
+    session_id: 'e2e-demo-1',
+    source_root: '/tmp/demo',
+    updated_at: null,
+    decisions: {} as Record<string, string>,
+    trims: {} as Record<string, [number, number]>,
+  },
+  summary: {
+    episodes_before: 2,
+    episodes_after: 2,
+    dropped_count: 0,
+    dropped_indices: [] as number[],
+    trimmed_episodes: 0,
+    trimmed_frames: 0,
+    frames_before: 230,
+    frames_after: 230,
+    removed_frames: 0,
+    frame_savings_pct: 0,
+    avg_score_before: 71.5,
+    avg_score_after: 71.5,
+    score_delta: 0,
+    hard_errors_before: 1,
+    hard_errors_after: 1,
+    lerobot_edit_command: '# 当前未标记整条剔除的轨迹',
+  },
+};
+
+test('Studio opens built-in demo, runs keyboard drop & auto-trim, and shows Before/After export card', async ({ page }) => {
+  const decisions: Record<string, string> = {};
+  const trims: Record<string, [number, number]> = {};
+
+  await page.route('**/api/studio/health', (route) =>
+    route.fulfill({
+      json: {
+        ok: true,
+        version: '1.0.0',
+        rule_version: '1.0.0',
+        studio: 'v1',
+        initial_open: null,
+        default_export_root: '/tmp/exports',
+      },
+    }),
+  );
+  await page.route('**/api/studio/open', (route) => route.fulfill({ json: mockSession }));
+  await page.route('**/api/studio/sessions/e2e-demo-1/episodes/*', async (route) => {
+    const epIdx = Number(route.request().url().split('/').pop());
+    const ep = mockSession.episodes.find((e) => e.episode_index === epIdx) ?? mockSession.episodes[0];
+    await route.fulfill({
+      json: {
+        ...ep,
+        decision: decisions[String(epIdx)] ?? 'unreviewed',
+        trim: trims[String(epIdx)] ?? null,
+        channel_names: mockSession.feature_names,
+        timestamps: Array.from({ length: ep.row_count }, (_, i) => i / 20),
+        frame_indices: Array.from({ length: ep.row_count }, (_, i) => i),
+        state_series: [Array.from({ length: ep.row_count }, (_, i) => Math.sin(i / 10))],
+        action_series: [Array.from({ length: ep.row_count }, (_, i) => Math.sin(i / 10))],
+        cameras: [
+          {
+            name: 'observation.images.cam_high',
+            short_name: 'cam_high',
+            media_kind: 'video',
+            url: `/api/studio/sessions/e2e-demo-1/videos/${epIdx}/observation.images.cam_high`,
+            segment_start: 0,
+            segment_end: ep.duration_s,
+            width: 256,
+            height: 160,
+            fps: 20,
+            codec: 'h264',
+            missing: false,
+          },
+        ],
+      },
+    });
+  });
+  await page.route('**/api/studio/sessions/e2e-demo-1/videos/**', (route) =>
+    route.fulfill({ status: 200, contentType: 'video/mp4', body: '' }),
+  );
+  await page.route('**/api/studio/sessions/e2e-demo-1/curation', async (route) => {
+    const body = route.request().postDataJSON();
+    if (body.decisions) Object.assign(decisions, body.decisions);
+    if (body.trims) Object.assign(trims, body.trims);
+    const dropped = Object.values(decisions).filter((v) => v === 'drop').length;
+    await route.fulfill({
+      json: {
+        recipe: { ...mockSession.recipe, decisions: { ...decisions }, trims: { ...trims } },
+        summary: {
+          ...mockSession.summary,
+          dropped_count: dropped,
+          episodes_after: 2 - dropped,
+          trimmed_episodes: Object.keys(trims).length,
+          trimmed_frames: Object.keys(trims).length ? 80 : 0,
+          avg_score_after: 93.0,
+          score_delta: 21.5,
+        },
+      },
+    });
+  });
+
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: /RoboData Studio/ })).toBeVisible();
+  await page.getByRole('button', { name: /一键体验内置坏片 Demo/ }).click();
+
+  await expect(page.getByText('Episode #001')).toBeVisible();
+  await page.keyboard.press('x');
+  await expect(page.getByText('Episode #003')).toBeVisible();
+  await page.keyboard.press('a');
+  await expect(page.getByText('裁剪 [45–104] (60f)')).toBeVisible();
+
+  await page.getByRole('button', { name: /导出干净数据集/ }).click();
+  await expect(page.getByText(/清洗前后对比战报/)).toBeVisible();
+  await expect(page.getByText(/极速逻辑导出/)).toBeVisible();
 });
 
-test('workbench opens with the batch intake flow', async ({ page }) => {
-  await page.route('**/api/batches', (route) => route.fulfill({ json: { batches: [], errors: [] } }));
-  await page.route('**/api/runs', (route) => route.fulfill({ json: { runs: [] } }));
-  let submittedRun: Record<string, unknown> | null = null;
-  await page.route('**/api/runs', async (route) => {
-    if (route.request().method() !== 'POST') return route.fallback();
-    submittedRun = route.request().postDataJSON();
-    await route.fulfill({ status: 202, json: { run_id: 'demo-run-001', status: 'queued' } });
+test('Studio opens 3-second ROS 2 MCAP Topic MappingModal and renders lazy JPEG stream', async ({ page }) => {
+  let openCalls = 0;
+  await page.route('**/api/studio/health', (route) =>
+    route.fulfill({
+      json: {
+        ok: true,
+        version: '1.0.0',
+        rule_version: '1.0.0',
+        studio: 'v1',
+        initial_open: null,
+        default_export_root: '/tmp/exports',
+      },
+    }),
+  );
+  await page.route('**/api/studio/open', async (route) => {
+    openCalls += 1;
+    if (openCalls === 1) {
+      await route.fulfill({
+        json: {
+          status: 'needs_mapping',
+          path: '/tmp/custom.mcap',
+          probe: {
+            format_kind: 'mcap',
+            layout: 'mcap_single',
+            preset: 'custom_mcap',
+            episode_count: 1,
+            confident: false,
+            numeric_candidates: [
+              { key: '/xarm/read', schema: 'sensor_msgs/msg/JointState', length: 65 },
+              { key: '/xarm/write', schema: 'sensor_msgs/msg/JointState', length: 65 },
+            ],
+            image_candidates: [
+              { key: '/eye/compressed', schema: 'sensor_msgs/msg/CompressedImage', length: 65, compressed: true },
+            ],
+            suggested_mapping: {
+              state_key: '/xarm/read',
+              action_key: '/xarm/write',
+              camera_keys: ['/eye/compressed'],
+              fps: 20,
+            },
+          },
+        },
+      });
+      return;
+    }
+    await route.fulfill({
+      json: {
+        ...mockSession,
+        session_id: 'e2e-mcap-1',
+        label: 'custom.mcap',
+        format_version: 'ROS 2 MCAP (native)',
+        media_kind: 'frames',
+      },
+    });
   });
-  await page.route('**/api/runs/demo-run-001', (route) => route.fulfill({ json: { run_id: 'demo-run-001', status: 'queued', message: '等待后台处理', nodes: [] } }));
-  await page.route('**/api/runs/demo-run-001/events', (route) => route.fulfill({ status: 200, contentType: 'text/event-stream', body: '' }));
-  await page.goto('/');
-  await expect(page.getByRole('heading', { name: '机器人数据处理工作台' })).toBeVisible();
-  await expect(page.getByRole('button', { name: '开始导入' })).toBeVisible();
-  await page.getByRole('button', { name: '开始导入' }).click();
-  await expect(page.getByRole('heading', { name: '后台处理记录' })).toBeVisible();
-  await expect(page.getByText('demo-run-001')).toBeVisible();
-  await expect.poll(() => submittedRun).toMatchObject({ operation: 'import', source_kind: 'aloha' });
-});
+  await page.route('**/api/studio/sessions/e2e-mcap-1/episodes/*', (route) =>
+    route.fulfill({
+      json: {
+        ...mockSession.episodes[1],
+        episode_index: 0,
+        decision: 'unreviewed',
+        trim: null,
+        channel_names: mockSession.feature_names,
+        timestamps: Array.from({ length: 140 }, (_, i) => i / 20),
+        frame_indices: Array.from({ length: 140 }, (_, i) => i),
+        state_series: [Array.from({ length: 140 }, (_, i) => Math.sin(i / 10))],
+        action_series: [Array.from({ length: 140 }, (_, i) => Math.sin(i / 10))],
+        cameras: [
+          {
+            name: 'observation.images.eye',
+            short_name: 'eye',
+            media_kind: 'frames',
+            url: '/api/studio/sessions/e2e-mcap-1/frames/0/observation.images.eye',
+            segment_start: 0,
+            segment_end: null,
+            width: 96,
+            height: 64,
+            fps: 20,
+            codec: 'jpeg',
+            missing: false,
+          },
+        ],
+      },
+    }),
+  );
+  await page.route('**/api/studio/sessions/e2e-mcap-1/frames/**', (route) =>
+    route.fulfill({ status: 200, contentType: 'image/jpeg', body: Buffer.from([0xff, 0xd8, 0xff, 0xd9]) }),
+  );
 
-test('episode browser shows separate camera checks and avoids a sync claim', async ({ page }) => {
-  const cameraNames = ['observation.images.cam_high', 'observation.images.cam_left_wrist'];
-  const batch = {
-    batch_id: 'batch_demo', label: '公开多相机样例', revision: 1, content_version: 1,
-    source: { kind: 'aloha', repo_id: 'lerobot/aloha_static_coffee', fps: 50, cameras: cameraNames, input_fingerprint: 'demo-fingerprint' },
-    episodes: [{ episode_index: 0, row_count: 2, disposition: 'keep', quality: { status: 'passed', issue_count: 0, issues: [] }, annotation: { task: '公开样例任务', outcome: 'uncertain', tags: [], notes: '' }, review: { status: 'approved', reason: '' } }],
-    total_episodes: 1, total_rows: 2, cleaning_confirmed: true, counts: { keep: { episodes: 1, rows: 2 } }, outputs: [], deliveries: [],
-  };
-  const episode = {
-    episode_index: 0, row_count: 2, fps: 50, state_names: [], action_names: [], quality: { status: 'passed', issues: [], coverage: [] },
-    disposition: 'keep', annotation: { task: '公开样例任务', outcome: 'uncertain', tags: [], notes: '' }, review: { status: 'approved', reason: '' }, samples: [],
-    cameras: cameraNames.map((name) => ({ name, video_url: `/api/batches/batch_demo/episodes/0/video/${name}`, from_timestamp: 0, to_timestamp: 0.04, available: true })),
-  };
-  await page.route('**/api/batches', (route) => route.fulfill({ json: { batches: [batch], errors: [] } }));
-  await page.route('**/api/batches/batch_demo', (route) => route.fulfill({ json: batch }));
-  await page.route('**/api/batches/batch_demo/episodes/0', (route) => route.fulfill({ json: episode }));
-  await page.route('**/api/batches/batch_demo/episodes/0/cameras/**', async (route) => {
-    const name = decodeURIComponent(new URL(route.request().url()).pathname.split('/').at(-1) || '');
-    await route.fulfill({ json: { name, fps: 50, frame_count: 2, width: 640, height: 480, codec: 'av1', from_timestamp: 0, to_timestamp: 0.04, mapping_claim: '时间映射检查通过' } });
-  });
-  await page.route('**/api/batches/batch_demo/episodes/0/video/**', (route) => route.fulfill({ status: 200, contentType: 'video/mp4', body: '' }));
-  await page.route('**/api/runs', (route) => route.fulfill({ json: { runs: [] } }));
-
   await page.goto('/');
-  await page.getByRole('button', { name: '浏览 公开多相机样例' }).click();
-  await expect(page.getByRole('heading', { name: '查看原始任务与数据证据' })).toBeVisible();
-  await expect(page.getByText('文件时间映射检查不等于硬件同步')).toBeVisible();
-  await expect(page.getByText('640 × 480 · 50.0 FPS').first()).toBeVisible();
-  await expect(page.getByText('时间映射检查通过').first()).toBeVisible();
+  await page.getByRole('button', { name: /打开本地目录 \/ HuggingFace/ }).click();
+  await page.getByRole('button', { name: /本地目录/ }).click();
+  await page.getByPlaceholder(/aloha_hdf5/).fill('/tmp/custom.mcap');
+  await page.getByRole('button', { name: /零拷贝秒开本地数据/ }).click();
+
+  await expect(page.getByText(/ROS 2 MCAP Topic 映射确认/)).toBeVisible();
+  await page.getByRole('button', { name: /确认映射并秒开/ }).click();
+  await expect(page.getByText('JPEG 懒流')).toBeVisible();
 });
