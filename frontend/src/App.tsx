@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { keepPreviousData, QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
 import { FolderOpen, Loader2, Sparkles, Zap } from 'lucide-react';
 import { Button } from './components/ui/button';
 import { studioApi, subscribeSessionEvents } from './studio/api';
@@ -53,6 +53,7 @@ function StudioWorkbench() {
   const [toast, setToast] = useState<string>('');
   const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
   const filteredEpisodesRef = useRef<number[]>([]);
+  const patchQueueRef = useRef<Promise<void>>(Promise.resolve());
   const bootedRef = useRef(false);
 
   // Sync dark/light class onto <html>
@@ -138,7 +139,27 @@ function StudioWorkbench() {
   useEffect(() => {
     if (!session || session.deep_scan.status === 'completed') return;
     const sessionId = session.session_id;
+    const syncCachedEpisodes = (eps: typeof session.episodes) => {
+      for (const updatedEp of eps) {
+        qc.setQueryData(['studio-ep', sessionId, updatedEp.episode_index], (old: unknown) => {
+          if (!old || typeof old !== 'object') return old;
+          return { ...(old as Record<string, unknown>), ...updatedEp };
+        });
+      }
+    };
     return subscribeSessionEvents(sessionId, {
+      onSync: ({ completed, total, episodes: syncedEps, summary }) => {
+        setSession((prev) => {
+          if (!prev || prev.session_id !== sessionId) return prev;
+          return {
+            ...prev,
+            episodes: syncedEps.length ? syncedEps : prev.episodes,
+            summary,
+            deep_scan: { ...prev.deep_scan, completed, total },
+          };
+        });
+        syncCachedEpisodes(syncedEps);
+      },
       onEpisodeUpdate: ({ episode: updatedEp, completed, total }) => {
         setSession((prev) => {
           if (!prev || prev.session_id !== sessionId) return prev;
@@ -151,31 +172,30 @@ function StudioWorkbench() {
             deep_scan: { ...prev.deep_scan, completed, total },
           };
         });
-        // Update cached episode detail seamlessly if already loaded
-        qc.setQueryData(['studio-ep', sessionId, updatedEp.episode_index], (old: unknown) => {
-          if (!old || typeof old !== 'object') return old;
-          return { ...(old as Record<string, unknown>), ...updatedEp };
-        });
+        syncCachedEpisodes([updatedEp]);
       },
-      onScanComplete: ({ elapsed_ms, completed, total, summary }) => {
+      onScanComplete: ({ elapsed_ms, completed, total, episodes: finalEps, summary }) => {
         setSession((prev) => {
           if (!prev || prev.session_id !== sessionId) return prev;
           return {
             ...prev,
-            summary,
+            episodes: finalEps && finalEps.length ? finalEps : prev.episodes,
+            summary: summary && Object.keys(summary).length ? summary : prev.summary,
             deep_scan: { status: 'completed', completed, total, elapsed_ms },
           };
         });
+        if (finalEps && finalEps.length) syncCachedEpisodes(finalEps);
       },
     });
   }, [session?.session_id, session?.deep_scan.status, qc]);
 
-  // RAM-cached episode detail query with keepPreviousData (0 blank flash on switch!)
+  // RAM-cached episode detail query: keepPreviousData ONLY within the SAME session (0 blank flash, 0 cross-session leak!)
   const { data: episodeDetail } = useQuery({
     queryKey: ['studio-ep', session?.session_id, selectedEp],
     queryFn: () => studioApi.episode(session!.session_id, selectedEp),
     enabled: Boolean(session && session.episodes.length > 0),
-    placeholderData: keepPreviousData,
+    placeholderData: (prev, prevQuery) =>
+      prevQuery?.queryKey?.[1] === session?.session_id ? prev : undefined,
   });
 
   // Prefetch adjacent episodes automatically for <50ms instant switching
@@ -225,7 +245,7 @@ function StudioWorkbench() {
   );
 
   const applyCurationPatch = useCallback(
-    async (
+    (
       patch: {
         decisions?: Record<string, DecisionState>;
         trims?: Record<string, [number, number] | null>;
@@ -233,6 +253,7 @@ function StudioWorkbench() {
       recordUndo = true,
     ) => {
       if (!session) return;
+      const targetSessionId = session.session_id;
       if (recordUndo) {
         const inverse: UndoEntry = {};
         if (patch.decisions) {
@@ -252,7 +273,7 @@ function StudioWorkbench() {
 
       // Optimistic local update for 0ms UI feel
       setSession((prev) => {
-        if (!prev) return prev;
+        if (!prev || prev.session_id !== targetSessionId) return prev;
         const nextDecisions = { ...(prev.recipe.decisions || {}) };
         const nextTrims = { ...(prev.recipe.trims || {}) };
         if (patch.decisions) {
@@ -275,10 +296,21 @@ function StudioWorkbench() {
         return { ...prev, recipe: nextRecipe };
       });
 
-      const res = await studioApi.patchCuration(session.session_id, patch);
-      setSession((prev) => (prev ? { ...prev, recipe: res.recipe, summary: res.summary } : prev));
+      // Serialize rapid K/X keystrokes so out-of-order HTTP responses never overwrite newer state
+      patchQueueRef.current = patchQueueRef.current
+        .then(async () => {
+          const res = await studioApi.patchCuration(targetSessionId, patch);
+          setSession((prev) =>
+            prev && prev.session_id === targetSessionId
+              ? { ...prev, recipe: res.recipe, summary: res.summary }
+              : prev,
+          );
+        })
+        .catch((err) => {
+          showToast(err instanceof Error ? `保存标记失败：${err.message}` : '保存标记失败');
+        });
     },
-    [session],
+    [session, showToast],
   );
 
   const handleUndo = useCallback(() => {
@@ -337,10 +369,15 @@ function StudioWorkbench() {
       score_threshold = 70,
     ) => {
       if (!session) return;
+      const targetSessionId = session.session_id;
       setBusyBatch(true);
       try {
-        const res = await studioApi.batchAction(session.session_id, { action, score_threshold });
-        setSession((prev) => (prev ? { ...prev, recipe: res.recipe, summary: res.summary } : prev));
+        const res = await studioApi.batchAction(targetSessionId, { action, score_threshold });
+        setSession((prev) =>
+          prev && prev.session_id === targetSessionId
+            ? { ...prev, recipe: res.recipe, summary: res.summary }
+            : prev,
+        );
         setUndoStack([]);
         const msgMap = {
           drop_below_score: `已批量剔除 ${res.affected} 条低于 ${score_threshold} 分的轨迹`,
@@ -349,6 +386,8 @@ function StudioWorkbench() {
           reset_all: '已重置全部筛选与裁剪标记',
         };
         showToast(msgMap[action]);
+      } catch (err) {
+        showToast(err instanceof Error ? `批量操作失败：${err.message}` : '批量操作失败');
       } finally {
         setBusyBatch(false);
       }
@@ -523,6 +562,7 @@ function StudioWorkbench() {
         /* Single-Screen NLE Workbench */
         <div className="flex min-h-0 flex-1 overflow-hidden">
           <EpisodeListRail
+            key={session.session_id}
             episodes={session.episodes}
             recipe={session.recipe}
             selectedIndex={selectedEp}
@@ -614,6 +654,7 @@ function StudioWorkbench() {
 
       {session && (
         <ExportModal
+          key={session.session_id}
           open={exportModal}
           onOpenChange={setExportModal}
           session={session}

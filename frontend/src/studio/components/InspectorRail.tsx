@@ -23,7 +23,15 @@ const SHORTCUTS: Array<[string, string]> = [
 
 export function InspectorRail({ episode, onJumpToFrame, onAdoptSuggestedTrim }: InspectorRailProps) {
   const m = episode.metrics;
-  const hasSuggestedTrim = m.suggested_trim_in !== null && m.suggested_trim_out !== null;
+  const idleRatio = m?.idle_ratio ?? 0;
+  const idleHead = m?.idle_head_frames ?? 0;
+  const idleTail = m?.idle_tail_frames ?? 0;
+  const jerkIndex = m?.jerk_index ?? 0;
+  const jerkRev = m?.jerk_reversal_rate ?? 0;
+  const gripperRev = m?.gripper_reversals ?? 0;
+  const blackoutFrames = m?.camera_blackout_frames ?? [];
+  const freezeRuns = m?.camera_freeze_runs ?? [];
+  const hasSuggestedTrim = m?.suggested_trim_in != null && m?.suggested_trim_out != null;
   const scoreColor =
     episode.grade === 'error'
       ? 'text-[var(--danger)]'
@@ -54,36 +62,36 @@ export function InspectorRail({ episode, onJumpToFrame, onAdoptSuggestedTrim }: 
         <div className="mt-3 grid grid-cols-2 gap-1.5 text-[11px]">
           <div className="rounded bg-[var(--bg-panel)] p-2 border border-[var(--border-subtle)]">
             <div className="text-[10px] text-[var(--fg-muted)]">首尾静止死区</div>
-            <div className={cn('mt-0.5 font-mono font-semibold', m.head_tail_idle_flagged ? 'text-[var(--warn)]' : 'text-[var(--fg-primary)]')}>
-              {(m.idle_ratio * 100).toFixed(1)}% ({m.idle_head_frames}/{m.idle_tail_frames}f)
+            <div className={cn('mt-0.5 font-mono font-semibold', m?.head_tail_idle_flagged ? 'text-[var(--warn)]' : 'text-[var(--fg-primary)]')}>
+              {(idleRatio * 100).toFixed(1)}% ({idleHead}/{idleTail}f)
             </div>
           </div>
           <div className="rounded bg-[var(--bg-panel)] p-2 border border-[var(--border-subtle)]">
             <div className="text-[10px] text-[var(--fg-muted)]">动作抖动 Jerk</div>
-            <div className={cn('mt-0.5 font-mono font-semibold', m.high_action_jerk_flagged ? 'text-[var(--warn)]' : 'text-[var(--fg-primary)]')}>
-              {m.jerk_index.toFixed(2)} ({(m.jerk_reversal_rate * 100).toFixed(0)}%)
+            <div className={cn('mt-0.5 font-mono font-semibold', m?.high_action_jerk_flagged ? 'text-[var(--warn)]' : 'text-[var(--fg-primary)]')}>
+              {jerkIndex.toFixed(2)} ({(jerkRev * 100).toFixed(0)}%)
             </div>
           </div>
           <div className="rounded bg-[var(--bg-panel)] p-2 border border-[var(--border-subtle)]">
             <div className="text-[10px] text-[var(--fg-muted)]">夹爪抽搐次数</div>
-            <div className={cn('mt-0.5 font-mono font-semibold', m.gripper_chatter_flagged ? 'text-[var(--warn)]' : 'text-[var(--fg-primary)]')}>
-              {m.gripper_reversals} 次
+            <div className={cn('mt-0.5 font-mono font-semibold', m?.gripper_chatter_flagged ? 'text-[var(--warn)]' : 'text-[var(--fg-primary)]')}>
+              {gripperRev} 次
             </div>
           </div>
           <div className="rounded bg-[var(--bg-panel)] p-2 border border-[var(--border-subtle)]">
             <div className="text-[10px] text-[var(--fg-muted)]">相机黑屏/冻帧</div>
             <div className={cn(
               'mt-0.5 font-mono font-semibold',
-              (m.camera_blackout_frames.length > 0 || m.camera_freeze_runs.length > 0)
+              (blackoutFrames.length > 0 || freezeRuns.length > 0)
                 ? 'text-[var(--danger)]'
                 : 'text-[var(--ok)]',
             )}>
               {!episode.deep_scanned
                 ? '深检中…'
-                : m.camera_blackout_frames.length > 0
-                  ? `黑屏 ${m.camera_blackout_frames.length} 抽检帧`
-                  : m.camera_freeze_runs.length > 0
-                    ? `冻帧 ${m.camera_freeze_runs.length} 段`
+                : blackoutFrames.length > 0
+                  ? `黑屏 ${blackoutFrames.length} 抽检帧`
+                  : freezeRuns.length > 0
+                    ? `冻帧 ${freezeRuns.length} 段`
                     : '正常'}
             </div>
           </div>

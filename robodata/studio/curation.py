@@ -287,6 +287,37 @@ def export_clean_lerobot_v3(
     if not kept_plan:
         raise ValueError("没有保留任何轨迹，无法导出空数据集")
 
+    # Pre-validate dimensions & media existence BEFORE creating any directory on disk!
+    expected_state_dim: int | None = None
+    expected_action_dim: int | None = None
+    for old_ep_idx, _t_in, _t_out, _ep in kept_plan:
+        cached = episodes_data[old_ep_idx]
+        s_mat = cached["state"]
+        a_mat = cached["action"]
+        s_dim = int(s_mat.shape[1]) if s_mat.ndim == 2 else 0
+        a_dim = int(a_mat.shape[1]) if a_mat.ndim == 2 else 0
+        if expected_state_dim is None:
+            expected_state_dim, expected_action_dim = s_dim, a_dim
+        elif s_dim != expected_state_dim or a_dim != expected_action_dim:
+            raise ValueError(
+                f"保留轨迹 #{old_ep_idx} 的状态/动作维度 ({s_dim}/{a_dim}) 与首条保留轨迹 ({expected_state_dim}/{expected_action_dim}) 不一致，请先剔除异常轨迹再导出"
+            )
+        if media_kind == "frames":
+            providers = cached.get("frame_providers") or {}
+            for cam in cameras:
+                prov = providers.get(cam)
+                if prov is None or int(prov.frame_count) <= 0:
+                    raise ValueError(f"轨迹 #{old_ep_idx} 缺少相机 {cam} 的可用图像帧，请先剔除该坏片再导出")
+        else:
+            cam_paths = cached.get("camera_paths") or {}
+            for cam in cameras:
+                vpath = Path(cam_paths[cam]).resolve() if cam in cam_paths else None
+                if vpath is None or not vpath.is_file():
+                    raise ValueError(
+                        f"轨迹 #{old_ep_idx} 缺少相机 {cam} 的视频文件，请先剔除该坏片再导出"
+                    )
+
+    created_target = not target.exists()
     (target / "meta" / "episodes" / "chunk-000").mkdir(parents=True, exist_ok=True)
     (target / "data" / "chunk-000").mkdir(parents=True, exist_ok=True)
     for cam in cameras:
@@ -313,6 +344,7 @@ def export_clean_lerobot_v3(
     phys_streams: dict[str, av.video.stream.VideoStream] = {}
     phys_dims: dict[str, tuple[int, int]] = {}
 
+    export_fps = float(max(1, int(round(fps)))) if effective_mode == "physical" else fps
     if effective_mode == "physical":
         for cam in cameras:
             feat = (info.get("features") or {}).get(cam) or {}
@@ -330,16 +362,17 @@ def export_clean_lerobot_v3(
             phys_dims[cam] = (w, h)
             out_mp4 = target / "videos" / cam / "chunk-000" / "file-000.mp4"
             container = av.open(str(out_mp4), mode="w")
-            stream = container.add_stream("h264", rate=max(1, int(round(fps))))
+            stream = container.add_stream("h264", rate=int(export_fps))
             stream.width = w
             stream.height = h
             stream.pix_fmt = "yuv420p"
-            stream.options = {"preset": "fast", "crf": "23", "g": str(max(1, int(round(fps))))}
+            stream.options = {"preset": "fast", "crf": "23", "g": str(int(export_fps))}
             phys_containers[cam] = container
             phys_streams[cam] = stream
 
     global_frame = 0
     total_steps = len(kept_plan)
+    export_failed = False
     try:
         for new_ep_idx, (old_ep_idx, t_in, t_out, ep_summary) in enumerate(kept_plan):
             if progress_cb:
@@ -363,16 +396,15 @@ def export_clean_lerobot_v3(
             from_index = global_frame
 
             # Re-zero timestamps cleanly starting at 0.0
-            # For frame-encoded physical exports (HDF5/MCAP), normalize to exact uniform FPS grid
-            # so video PTS and Parquet timestamps align to the microsecond!
+            # For physical re-encoded exports, normalize to exact uniform export_fps grid
+            # so video PTS and Parquet timestamps align to the microsecond even for 29.97 FPS!
             base_ts = float(ts_arr[t_in]) if len(ts_arr) > t_in else (t_in / max(fps, 1.0))
-            eff_fps = float(max(1, int(round(fps)))) if media_kind == "frames" else max(fps, 1.0)
             for local_f in range(seg_len):
                 src_f = t_in + local_f
-                if media_kind == "frames":
-                    rel_ts = round(local_f / eff_fps, 6)
+                if effective_mode == "physical":
+                    rel_ts = round(local_f / export_fps, 6)
                 else:
-                    rel_ts = round(float(ts_arr[src_f] - base_ts), 6) if len(ts_arr) > src_f else round(local_f / eff_fps, 6)
+                    rel_ts = round(float(ts_arr[src_f] - base_ts), 6) if len(ts_arr) > src_f else round(local_f / max(fps, 1.0), 6)
                 all_ep_idx.append(new_ep_idx)
                 all_frame_idx.append(local_f)
                 all_index.append(global_frame + local_f)
@@ -393,8 +425,8 @@ def export_clean_lerobot_v3(
 
             if media_kind == "frames":
                 frame_providers = cached.get("frame_providers") or {}
-                new_from = round(global_frame / eff_fps, 6)
-                new_to = round((global_frame + seg_len) / eff_fps, 6)
+                new_from = round(global_frame / export_fps, 6)
+                new_to = round((global_frame + seg_len) / export_fps, 6)
                 for cam in cameras:
                     provider = frame_providers.get(cam)
                     if provider is None:
@@ -436,9 +468,9 @@ def export_clean_lerobot_v3(
                         ep_row[f"videos/{cam}/from_timestamp"] = new_from
                         ep_row[f"videos/{cam}/to_timestamp"] = new_to
                 else:
-                    # Physical re-encode into compact single file per camera
-                    new_from = round(global_frame / max(fps, 1.0), 6)
-                    new_to = round((global_frame + seg_len) / max(fps, 1.0), 6)
+                    # Physical re-encode into compact single file per camera (uses exact export_fps!)
+                    new_from = round(global_frame / export_fps, 6)
+                    new_to = round((global_frame + seg_len) / export_fps, 6)
                     for cam in cameras:
                         src_mp4 = Path(cam_paths[cam]).resolve()
                         seg = cam_segments.get(cam) or {}
@@ -474,9 +506,17 @@ def export_clean_lerobot_v3(
             for cam in cameras:
                 for pkt in phys_streams[cam].encode():
                     phys_containers[cam].mux(pkt)
+    except Exception:
+        export_failed = True
+        raise
     finally:
         for container in phys_containers.values():
-            container.close()
+            try:
+                container.close()
+            except Exception:
+                pass
+        if export_failed and created_target and target.exists():
+            shutil.rmtree(target, ignore_errors=True)
 
     # Write clean Parquet files
     data_table = pa.table({
@@ -523,7 +563,6 @@ def export_clean_lerobot_v3(
         "index": {"dtype": "int64", "shape": [1]},
         "task_index": {"dtype": "int64", "shape": [1]},
     }
-    export_fps = float(max(1, int(round(fps)))) if media_kind == "frames" else fps
     for cam in cameras:
         src_cam_feat = src_features.get(cam) or {}
         shape = src_cam_feat.get("shape") or [240, 320, 3]

@@ -240,14 +240,15 @@ def _load_state(run_id: str) -> dict:
 def create_app() -> FastAPI:
     bind_host = os.getenv("ROBODATA_WEB_HOST", "127.0.0.1").strip() or "127.0.0.1"
     scope = "loopback" if bind_host in {"127.0.0.1", "localhost", "::1"} else "container"
-    app = FastAPI(title="RoboData local workbench", version="1.0.0", docs_url=None, redoc_url=None,
+    app = FastAPI(title="RoboData local workbench", version="1.0.1", docs_url=None, redoc_url=None,
                   redirect_slashes=False)
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
+    allowed_hosts = ["127.0.0.1", "localhost", "testserver"] if scope == "loopback" else ["*"]
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts)
 
     @app.middleware("http")
     async def reject_nonlocal_origins(request, call_next):
         origin = (request.headers.get("origin") or "").strip()
-        if origin and origin.rstrip("/") not in ALLOWED_ORIGINS and not _LOOPBACK_ORIGIN_RE.match(origin):
+        if scope == "loopback" and origin and origin.rstrip("/") not in ALLOWED_ORIGINS and not _LOOPBACK_ORIGIN_RE.match(origin):
             return JSONResponse({"detail": "仅允许本机工作台来源访问"}, status_code=403)
         return await call_next(request)
 
@@ -261,7 +262,7 @@ def create_app() -> FastAPI:
 
     @app.get("/api/health")
     def health():
-        return {"status": "ok", "app": "RoboData Workbench", "version": "1.0.0", "scope": scope}
+        return {"status": "ok", "app": "RoboData Workbench", "version": "1.0.1", "scope": scope}
 
     @app.get("/api/status")
     def status_endpoint():

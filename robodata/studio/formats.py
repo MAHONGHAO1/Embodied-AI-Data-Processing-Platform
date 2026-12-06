@@ -184,6 +184,8 @@ class Hdf5FrameProvider:
         self._jpeg_cache: OrderedDict[int, bytes] = OrderedDict()
 
     def _read_raw_item(self, frame_index: int) -> Any:
+        if self.frame_count <= 0:
+            raise ValueError(f"相机数据集 {self.dataset_path} 不包含任何图像帧")
         h5py = _require_h5py()
         idx = max(0, min(self.frame_count - 1, int(frame_index)))
         with h5py.File(self.file_path, "r") as hf:
@@ -559,25 +561,30 @@ class McapFrameProvider:
         self._jpeg_cache: OrderedDict[int, bytes] = OrderedDict()
 
     def _decode_message_at(self, frame_index: int) -> Any:
+        if self.frame_count <= 0:
+            raise ValueError(f"相机 Topic {self.topic} 不包含任何图像消息")
         make_reader, DecoderFactory = _require_mcap()
         idx = max(0, min(self.frame_count - 1, int(frame_index)))
         target_t = self.log_times[idx]
-        with self.file_path.open("rb") as stream:
-            reader = make_reader(stream, decoder_factories=[DecoderFactory()])
-            try:
-                it = reader.iter_decoded_messages(
-                    topics=[self.topic],
-                    starting_at=target_t,
-                    ending_at=target_t,
-                )
-            except TypeError:
-                it = reader.iter_decoded_messages(
-                    topics=[self.topic],
-                    start_time=target_t,
-                    end_time=target_t + 1,
-                )
-            for _schema, _channel, _msg, ros_msg in it:
-                return ros_msg
+        try:
+            with self.file_path.open("rb") as stream:
+                reader = make_reader(stream, decoder_factories=[DecoderFactory()])
+                try:
+                    it = reader.iter_decoded_messages(
+                        topics=[self.topic],
+                        starting_at=target_t,
+                        ending_at=target_t,
+                    )
+                except TypeError:
+                    it = reader.iter_decoded_messages(
+                        topics=[self.topic],
+                        start_time=target_t,
+                        end_time=target_t + 1,
+                    )
+                for _schema, _channel, _msg, ros_msg in it:
+                    return ros_msg
+        except Exception as exc:
+            raise ValueError(f"读取 MCAP 图像帧失败（{self.file_path.name}）：{exc}") from exc
         raise ValueError(f"未能在 {self.file_path.name} 中定位时间 {target_t} 的图像消息")
 
     @staticmethod
@@ -587,25 +594,37 @@ class McapFrameProvider:
             if raw[:2] == b"\xff\xd8":
                 return None, raw
             return _bytes_to_rgb(raw), None
-        # sensor_msgs/msg/Image
+        # sensor_msgs/msg/Image (respects row alignment padding via ros_msg.step!)
         h = int(ros_msg.height)
         w = int(ros_msg.width)
         enc = str(getattr(ros_msg, "encoding", "rgb8")).lower()
         buf = np.frombuffer(bytes(ros_msg.data), dtype=np.uint8)
-        if enc in ("rgb8", "bgr8"):
-            img = buf[: h * w * 3].reshape(h, w, 3)
-            if enc == "bgr8":
-                img = img[:, :, ::-1].copy()
-            return img, None
-        if enc in ("rgba8", "bgra8"):
-            img = buf[: h * w * 4].reshape(h, w, 4)[:, :, :3]
-            if enc == "bgra8":
-                img = img[:, :, ::-1].copy()
-            return img, None
-        if enc == "mono8":
-            gray = buf[: h * w].reshape(h, w)
-            return np.stack([gray, gray, gray], axis=-1), None
-        raise ValueError(f"暂不支持的 ROS Image 编码格式：{enc}")
+        channels = 3 if enc in ("rgb8", "bgr8") else 4 if enc in ("rgba8", "bgra8") else 1 if enc == "mono8" else 0
+        if channels == 0:
+            raise ValueError(f"暂不支持的 ROS Image 编码格式：{enc}")
+        step = int(getattr(ros_msg, "step", 0) or (w * channels))
+        row_stride = max(step, w * channels)
+        needed = (h - 1) * row_stride + w * channels if h > 0 else 0
+        if h <= 0 or w <= 0 or buf.size < needed:
+            raise ValueError(f"ROS Image 像素缓冲区长度不足（期望 >= {needed}，实际 {buf.size}）")
+        if row_stride == w * channels:
+            img = buf[: h * w * channels].reshape(h, w, channels)
+        else:
+            # Handle padded row stride cleanly
+            padded = buf[: h * row_stride]
+            if padded.size < h * row_stride:
+                padded = np.pad(padded, (0, h * row_stride - padded.size))
+            img = padded.reshape(h, row_stride)[:, : w * channels].reshape(h, w, channels)
+        if enc == "bgr8":
+            return img[:, :, ::-1].copy(), None
+        if enc == "rgb8":
+            return img.copy(), None
+        if enc == "rgba8":
+            return img[:, :, :3].copy(), None
+        if enc == "bgra8":
+            return img[:, :, :3][:, :, ::-1].copy(), None
+        gray = img[:, :, 0]
+        return np.stack([gray, gray, gray], axis=-1), None
 
     def get_rgb(self, frame_index: int) -> np.ndarray:
         ros_msg = self._decode_message_at(frame_index)
@@ -664,6 +683,17 @@ def _extract_ros_vector(ros_msg: Any, schema_name: str) -> tuple[np.ndarray | No
         p = ros_msg.pose.position
         o = ros_msg.pose.orientation
         return np.asarray([p.x, p.y, p.z, o.x, o.y, o.z, o.w], dtype=np.float32), ["x", "y", "z", "qx", "qy", "qz", "qw"]
+    if "JointTrajectory" in schema_name:
+        points = list(getattr(ros_msg, "points", []) or [])
+        names = [str(n) for n in (getattr(ros_msg, "joint_names", []) or [])]
+        if points:
+            pos = list(getattr(points[0], "positions", []) or [])
+            if pos:
+                return np.asarray(pos, dtype=np.float32), names
+        pos = list(getattr(ros_msg, "positions", []) or [])
+        if pos:
+            return np.asarray(pos, dtype=np.float32), names
+        return None, names
     if "Twist" in schema_name and hasattr(ros_msg, "linear"):
         lin = ros_msg.linear
         ang = ros_msg.angular
@@ -681,32 +711,35 @@ def probe_mcap(root: Path) -> dict[str, Any]:
     images: list[dict[str, Any]] = []
     est_fps = 20.0
 
-    with sample_file.open("rb") as stream:
-        reader = make_reader(stream)
-        summary = reader.get_summary()
-        topics_raw: list[tuple[str, str, int]] = []
-        duration_s = 0.0
-        if summary is not None:
-            stats = summary.statistics
-            counts = stats.channel_message_counts if stats else {}
-            if stats and stats.message_end_time > stats.message_start_time:
-                duration_s = (stats.message_end_time - stats.message_start_time) * 1e-9
-            for ch in summary.channels.values():
-                sch = summary.schemas.get(ch.schema_id)
-                sname = sch.name if sch else ""
-                topics_raw.append((ch.topic, sname, int(counts.get(ch.id, 0))))
-        else:
-            cnt: dict[str, int] = {}
-            sch_map: dict[str, str] = {}
-            t_min, t_max = None, None
-            for sch, ch, msg in reader.iter_messages():
-                cnt[ch.topic] = cnt.get(ch.topic, 0) + 1
-                sch_map[ch.topic] = sch.name if sch else ""
-                t_min = msg.log_time if t_min is None else min(t_min, msg.log_time)
-                t_max = msg.log_time if t_max is None else max(t_max, msg.log_time)
-            if t_min is not None and t_max is not None and t_max > t_min:
-                duration_s = (t_max - t_min) * 1e-9
-            topics_raw = [(t, sch_map[t], cnt[t]) for t in cnt]
+    try:
+        with sample_file.open("rb") as stream:
+            reader = make_reader(stream)
+            summary = reader.get_summary()
+            topics_raw: list[tuple[str, str, int]] = []
+            duration_s = 0.0
+            if summary is not None and summary.statistics is not None and summary.statistics.channel_message_counts:
+                stats = summary.statistics
+                counts = stats.channel_message_counts
+                if stats.message_end_time > stats.message_start_time:
+                    duration_s = (stats.message_end_time - stats.message_start_time) * 1e-9
+                for ch in summary.channels.values():
+                    sch = summary.schemas.get(ch.schema_id)
+                    sname = sch.name if sch else ""
+                    topics_raw.append((ch.topic, sname, int(counts.get(ch.id, 0))))
+            else:
+                cnt: dict[str, int] = {}
+                sch_map: dict[str, str] = {}
+                t_min, t_max = None, None
+                for sch, ch, msg in reader.iter_messages():
+                    cnt[ch.topic] = cnt.get(ch.topic, 0) + 1
+                    sch_map[ch.topic] = sch.name if sch else ""
+                    t_min = msg.log_time if t_min is None else min(t_min, msg.log_time)
+                    t_max = msg.log_time if t_max is None else max(t_max, msg.log_time)
+                if t_min is not None and t_max is not None and t_max > t_min:
+                    duration_s = (t_max - t_min) * 1e-9
+                topics_raw = [(t, sch_map[t], cnt[t]) for t in cnt]
+    except Exception as exc:
+        raise ValueError(f"MCAP 文件损坏或无法解析（{sample_file.name}）：{exc}") from exc
 
     for topic, sname, count in sorted(topics_raw, key=lambda x: x[0]):
         if count <= 0:
@@ -805,36 +838,41 @@ def load_mcap_dataset(root: Path, mapping: dict[str, Any]) -> dict[str, Any]:
         cam_schemas: dict[str, str] = {}
         cam_dims: dict[str, tuple[int, int]] = {}
 
-        with mcap_file.open("rb") as stream:
-            reader = make_reader(stream, decoder_factories=[DecoderFactory()])
-            # 1. Decode only numeric topics (lightweight!)
-            for schema, channel, message, ros_msg in reader.iter_decoded_messages(topics=numeric_topics):
-                sname = schema.name if schema else ""
-                vec, names = _extract_ros_vector(ros_msg, sname)
-                if vec is None:
-                    continue
-                if names and not discovered_names:
-                    discovered_names = names
-                if channel.topic == state_topic:
-                    state_ts.append(int(message.log_time))
-                    state_vecs.append(vec)
-                if channel.topic == action_topic:
-                    action_ts.append(int(message.log_time))
-                    action_vecs.append(vec)
+        try:
+            with mcap_file.open("rb") as stream:
+                reader = make_reader(stream, decoder_factories=[DecoderFactory()])
+                # 1. Decode only numeric topics (lightweight!)
+                for schema, channel, message, ros_msg in reader.iter_decoded_messages(topics=numeric_topics):
+                    sname = schema.name if schema else ""
+                    vec, names = _extract_ros_vector(ros_msg, sname)
+                    if vec is None:
+                        continue
+                    if names and not discovered_names:
+                        discovered_names = names
+                    if channel.topic == state_topic:
+                        state_ts.append(int(message.log_time))
+                        state_vecs.append(vec)
+                    if channel.topic == action_topic:
+                        action_ts.append(int(message.log_time))
+                        action_vecs.append(vec)
+
+            if cam_topics:
+                # 2. Scan camera topic log_times WITHOUT decoding all image payloads!
+                with mcap_file.open("rb") as stream:
+                    reader = make_reader(stream)
+                    for schema, channel, message in reader.iter_messages(topics=cam_topics):
+                        cam_log_times[channel.topic].append(int(message.log_time))
+                        if channel.topic not in cam_schemas and schema is not None:
+                            cam_schemas[channel.topic] = schema.name
+        except Exception as exc:
+            raise ValueError(f"读取 MCAP 文件失败（{mcap_file.name}）：{exc}") from exc
 
         if cam_topics:
-            # 2. Scan camera topic log_times WITHOUT decoding all image payloads!
-            with mcap_file.open("rb") as stream:
-                reader = make_reader(stream)
-                for schema, channel, message in reader.iter_messages(topics=cam_topics):
-                    cam_log_times[channel.topic].append(int(message.log_time))
-                    if channel.topic not in cam_schemas and schema is not None:
-                        cam_schemas[channel.topic] = schema.name
-
             # Decode ONLY 1st frame per camera to inspect width/height
             for topic in cam_topics:
                 if not cam_log_times[topic]:
                     continue
+                cam_log_times[topic].sort()
                 prov_tmp = McapFrameProvider(
                     mcap_file, topic, cam_schemas.get(topic, ""), cam_log_times[topic], width=0, height=0,
                 )
@@ -847,23 +885,37 @@ def load_mcap_dataset(root: Path, mapping: dict[str, Any]) -> dict[str, Any]:
         if not state_vecs:
             raise ValueError(f"{mcap_file.name} 中 Topic {state_topic} 没有可解码数值消息")
 
+        # Keep consistent vector dimension (handles multi-publisher /joint_states mixes safely)
+        primary_dim = int(state_vecs[0].size)
+        paired_state = sorted(
+            [(t, v) for t, v in zip(state_ts, state_vecs) if int(v.size) == primary_dim],
+            key=lambda x: x[0],
+        )
+        state_ts = [p[0] for p in paired_state]
+        state_vecs = [p[1] for p in paired_state]
         n_frames = len(state_vecs)
         state_mat = np.vstack(state_vecs).astype(np.float32)
         t0_ns = state_ts[0]
         ts_arr = np.asarray([(t - t0_ns) * 1e-9 for t in state_ts], dtype=np.float64)
 
-        # Nearest-neighbor align action topic onto state timeline
+        # Sort & nearest-neighbor align action topic onto state timeline
         if action_topic == state_topic or not action_vecs:
             action_mat = state_mat.copy()
         else:
-            a_ts_np = np.asarray(action_ts, dtype=np.int64)
+            act_dim = int(action_vecs[0].size)
+            paired_act = sorted(
+                [(t, v) for t, v in zip(action_ts, action_vecs) if int(v.size) == act_dim],
+                key=lambda x: x[0],
+            )
+            a_ts_np = np.asarray([p[0] for p in paired_act], dtype=np.int64)
+            a_vecs_sorted = [p[1] for p in paired_act]
             s_ts_np = np.asarray(state_ts, dtype=np.int64)
             pos = np.searchsorted(a_ts_np, s_ts_np)
-            pos = np.clip(pos, 0, len(action_vecs) - 1)
-            prev_pos = np.clip(pos - 1, 0, len(action_vecs) - 1)
+            pos = np.clip(pos, 0, len(a_vecs_sorted) - 1)
+            prev_pos = np.clip(pos - 1, 0, len(a_vecs_sorted) - 1)
             choose_prev = np.abs(a_ts_np[prev_pos] - s_ts_np) < np.abs(a_ts_np[pos] - s_ts_np)
             aligned_idx = np.where(choose_prev, prev_pos, pos)
-            action_mat = np.vstack([action_vecs[int(i)] for i in aligned_idx]).astype(np.float32)
+            action_mat = np.vstack([a_vecs_sorted[int(i)] for i in aligned_idx]).astype(np.float32)
 
         # Nearest-neighbor align each camera's log_times onto the state timeline
         providers: dict[str, McapFrameProvider] = {}
@@ -908,12 +960,13 @@ def load_mcap_dataset(root: Path, mapping: dict[str, Any]) -> dict[str, Any]:
             "camera_meta": cam_meta,
         })
 
-    # Re-estimate actual average FPS from timestamps if valid
-    if episodes_loaded and len(episodes_loaded[0]["timestamps"]) >= 2:
+    # Only estimate FPS when caller didn't explicitly supply a valid positive FPS; clamp to [1, 120]
+    if not mapping.get("fps") and episodes_loaded and len(episodes_loaded[0]["timestamps"]) >= 2:
         dt = np.diff(episodes_loaded[0]["timestamps"])
-        pos_dt = dt[dt > 1e-6]
+        pos_dt = dt[dt > 1e-4]
         if pos_dt.size > 0:
-            fps = round(float(1.0 / np.median(pos_dt)), 2)
+            fps = round(max(1.0, min(120.0, float(1.0 / np.median(pos_dt)))), 2)
+    fps = round(max(1.0, min(120.0, fps)), 2)
 
     state_dim = episodes_loaded[0]["state"].shape[1] if episodes_loaded else 0
     feature_names = discovered_names if len(discovered_names) == state_dim else [f"joint_{i}" for i in range(state_dim)]
@@ -954,6 +1007,17 @@ def inspect_frame_provider_deep(
             "evidence": {"camera": camera_name},
         })
         return {"issues": issues, "blackout_frames": [], "freeze_runs": [], "frame_count": 0}
+
+    if expected_frames > 0 and abs(frame_count - expected_frames) > max(2, int(expected_frames * 0.03)):
+        issues.append({
+            "rule": "video_frame_count",
+            "label": STUDIO_RULE_LABELS["video_frame_count"],
+            "severity": "error",
+            "message": f"相机 {camera_name} 图像帧数 ({frame_count}) 与状态行数 ({expected_frames}) 不一致",
+            "frame_index": min(frame_count, expected_frames) - 1,
+            "timestamp": round(float((min(frame_count, expected_frames) - 1) / max(fps, 1.0)), 4),
+            "evidence": {"camera": camera_name, "image_frames": frame_count, "table_frames": expected_frames},
+        })
 
     n_samples = min(sample_count, frame_count)
     indices = np.linspace(0, frame_count - 1, n_samples, dtype=int).tolist()

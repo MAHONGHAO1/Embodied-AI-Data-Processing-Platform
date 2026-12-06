@@ -47,6 +47,7 @@ jobs:
           python -m pip install --upgrade build twine
           python -m build
           twine check dist/*
+          python -c "import glob, zipfile; w = glob.glob('dist/*.whl')[0]; z = zipfile.ZipFile(w); assert any(n.endswith('_frontend_dist/index.html') for n in z.namelist()), f'Missing bundled frontend in {w}'"
 
       - uses: actions/upload-artifact@v4
         with:

@@ -1,5 +1,17 @@
 # 变更记录
 
+## v1.0.1（2026-12-06）· 红队深度审计与仿真压测修复（21 项 P0/P1/P2 根治）
+
+- **PyPI Wheel 前端打包修复（P0-1）**：在 `pyproject.toml` 为 Hatchling 显式添加 `artifacts = ["robodata/_frontend_dist/**"]` 并在 `release.yml` 增加 Wheel 内置 `index.html` 强断言，彻底修复 `.gitignore` 导致 PyPI 干净安装后 `robodata open` 报 404 的问题。
+- **本地标准 LeRobot v2.0/v2.1 与 0 相机 v3.0 兼容（P0-2 / P1-1）**：Studio 路径自动启用通用 v2 读取（无需私有 `robodata_source.json` 即可直接打开任意本地 v2.0/v2.1 及其全部相机），并支持纯关节 0 相机 LeRobot v3.0 数据集的导出与重新打开闭环。
+- **判据对齐与鲁棒性加固（P0-3 / P0-5 / P0-6 / P0-7）**：
+  - 修复短轨迹 `signal_step_spike` 基线被尖峰拉高导致漏检的问题与 `row_count` 元数据长度核对，Studio 现已 100% 命中全部 `8/8` `known-bad` 反例集；
+  - 0 帧空轨迹返回完整零初始化指标字典防止前端白屏；共享 Parquet 分片单行 `null` 不再波及同分片其他干净轨迹；全面防护 `NaN/Inf` 时间戳与可空 `frame_index` 导致的 JSON 500 崩溃和 `INT64_MIN`。
+- **SSE 竞态、MCAP/HDF5 边界与前端导播台精修（P0-4 / P1-2~P1-9 / P2-1~P2-5）**：
+  - `/api/studio/sessions/{id}/events` 订阅瞬间下发全量 `sync` 与终态 `episodes`，根治小数据集「深检中…」假死；每次打开/换映射分配唯一 `session_id` 并限制内存会话上限（LRU 防泄漏）；
+  - 修复无统计信息 MCAP 丢 Topic、损坏 MCAP 抛 500、ROS 2 `Image` 行对齐 `step` 偏移、`JointTrajectory` 解析、HDF5/MCAP 图像帧数不匹配检测与多文件维度冲突防护；
+  - 导出前预校验全部媒体文件与维度且失败自动清理半截目录，物理重编码统一整数 `export_fps` 消除非整数帧率音画漂移；修复 `CameraStage` 裁剪播停卡帧与 EOF 循环停播、0 相机占位提示、`TimelinePlot` 缺帧 X 轴安全、快速 `K/X` 串行化提交以及 `robodata open --host 0.0.0.0` 访问与缺少 `[web]` 时的友好提示。
+
 ## v1.0.0（2026-12-06）· RoboData Studio：全格式零拷贝秒开、17 项具身遥操作体检与统一 LeRobot v3.0 洗练工作台
 
 - **全格式零拷贝原生直开与 `robodata open`**：

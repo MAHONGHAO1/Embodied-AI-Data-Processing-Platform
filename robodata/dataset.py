@@ -37,11 +37,11 @@ def _generic_marker(root: Path) -> dict:
     return value
 
 
-def _v30_cameras(info: dict) -> list[str]:
+def _v30_cameras(info: dict, *, allow_empty: bool = False) -> list[str]:
     """Return declared LeRobot video features in metadata order."""
     cameras = [key for key, feature in (info.get("features") or {}).items()
                if isinstance(feature, dict) and feature.get("dtype") == "video"]
-    if not cameras:
+    if not cameras and not allow_empty:
         raise ValueError("v3.0 任务的元数据未声明 video 字段，无法定位相机分片")
     return cameras
 
@@ -51,12 +51,12 @@ def _v30_camera(info: dict) -> str:
     return _v30_cameras(info)[0]
 
 
-def _source(info: dict, manifest: dict, *, generic: bool = False) -> dict:
+def _source(info: dict, manifest: dict, *, generic: bool = False, allow_no_video: bool = False) -> dict:
     if generic:
         features = info.get('features') or {}
         cameras = [key for key, feature in features.items()
                    if isinstance(feature, dict) and feature.get('dtype') == 'video']
-        if not cameras:
+        if not cameras and not allow_no_video:
             raise ValueError('通用 LeRobot v2.1 输入没有声明 video 相机')
         declared = manifest.get('source', {}) if isinstance(manifest, dict) else {}
         fps = float(info['fps'])
@@ -65,8 +65,8 @@ def _source(info: dict, manifest: dict, *, generic: bool = False) -> dict:
                 'repo_id': declared.get('repo_id') or 'local/lerobot-v21',
                 'revision': declared.get('revision') or 'local-source',
                 'license': declared.get('license') or '由数据提供方确认',
-                'robot': declared.get('robot') or declared.get('robot_type') or 'LeRobot v2.1 通用输入',
-                'camera': cameras[0], 'cameras': cameras,
+                'robot': declared.get('robot') or declared.get('robot_type') or info.get('robot_type') or 'LeRobot v2 通用输入',
+                'camera': cameras[0] if cameras else '', 'cameras': cameras,
                 'format_version': info.get('codebase_version', 'v2.1'), 'fps': fps,
                 'camera_metadata': {camera: {'fps': fps,
                     'resolution': list(features[camera].get('shape', [])),
@@ -74,7 +74,7 @@ def _source(info: dict, manifest: dict, *, generic: bool = False) -> dict:
     if info.get('codebase_version') == 'v3.0':
         from .sources import HDF5_SOURCE
         declared = manifest.get('source', {})
-        cameras = _v30_cameras(info)
+        cameras = _v30_cameras(info, allow_empty=allow_no_video)
         robot = (declared.get('robot')
                  or declared.get('robot_type')
                  or info.get('robot_type')
@@ -82,7 +82,7 @@ def _source(info: dict, manifest: dict, *, generic: bool = False) -> dict:
         allowed_source_fields = {'repo_id', 'revision', 'url', 'license', 'timestamp_semantics'}
         base_source = {} if manifest.get('fetched_via') == 'hf_hub' else HDF5_SOURCE
         return {**base_source, **{k: v for k, v in declared.items() if k in allowed_source_fields},
-                'camera': cameras[0], 'cameras': cameras, 'format_version': 'v3.0',
+                'camera': cameras[0] if cameras else '', 'cameras': cameras, 'format_version': 'v3.0',
                 'robot': str(robot), 'fps': float(info['fps']),
                 'camera_metadata': {camera: {'fps': float(info['fps']),
                     'resolution': list(info['features'][camera].get('shape', [])),
@@ -122,15 +122,20 @@ def _v2_video_rel(info: dict, camera: str, index: int) -> str:
 
 def episode_paths(root: Path, metadata: dict, index: int) -> tuple[Path, Path]:
     entry, info = metadata['episodes'][index], metadata['info']
-    camera = metadata['source']['camera']
+    camera = metadata['source'].get('camera') or ''
     if info.get('codebase_version') == 'v3.0':
         data = info['data_path'].format(chunk_index=int(entry['data/chunk_index']), file_index=int(entry['data/file_index']))
-        video = info['video_path'].format(video_key=camera,
-            chunk_index=int(entry[f'videos/{camera}/chunk_index']), file_index=int(entry[f'videos/{camera}/file_index']))
+        if camera:
+            video = info['video_path'].format(video_key=camera,
+                chunk_index=int(entry[f'videos/{camera}/chunk_index']), file_index=int(entry[f'videos/{camera}/file_index']))
+            return _safe_path(root, data), _safe_path(root, video)
+        return _safe_path(root, data), Path(root)
     else:
         data = _v2_data_rel(info, index)
-        video = _v2_video_rel(info, camera, index)
-    return _safe_path(root, data), _safe_path(root, video)
+        if camera:
+            video = _v2_video_rel(info, camera, index)
+            return _safe_path(root, data), _safe_path(root, video)
+        return _safe_path(root, data), Path(root)
 
 
 def episode_camera_paths(root: Path, metadata: dict, index: int) -> dict[str, Path]:
@@ -138,12 +143,13 @@ def episode_camera_paths(root: Path, metadata: dict, index: int) -> dict[str, Pa
     root = Path(root)
     info = metadata['info']
     entry = metadata['episodes'][index]
+    raw_cameras = metadata['source'].get('cameras')
+    cameras = list(raw_cameras) if raw_cameras is not None else ([metadata['source']['camera']] if metadata['source'].get('camera') else [])
     if info.get('codebase_version') != 'v3.0':
-        cameras = metadata['source'].get('cameras') or [metadata['source']['camera']]
         return {camera: _safe_path(root, _v2_video_rel(info, camera, index))
                 for camera in cameras}
     paths = {}
-    for camera in metadata['source'].get('cameras', [metadata['source']['camera']]):
+    for camera in cameras:
         video = info['video_path'].format(
             video_key=camera,
             chunk_index=int(entry[f'videos/{camera}/chunk_index']),
@@ -195,7 +201,7 @@ def _legacy_tasks(root: Path) -> dict[int, dict]:
     raise FileNotFoundError("缺少 meta/tasks.jsonl 或 meta/tasks.parquet")
 
 
-def load_metadata(root: Path) -> dict:
+def load_metadata(root: Path, *, allow_generic_v2: bool = False, allow_no_video: bool = False) -> dict:
     root = Path(root)
     info = json.loads((root / "meta/info.json").read_text(encoding="utf-8"))
     if not isinstance(info, dict) or not isinstance(info.get("features"), dict):
@@ -208,7 +214,7 @@ def load_metadata(root: Path) -> dict:
     if not isinstance(manifest, dict):
         raise ValueError("源数据清单必须是对象")
     marker = _generic_marker(root)
-    generic = bool(marker)
+    generic = bool(marker) or (allow_generic_v2 and info.get("codebase_version") != "v3.0")
     declared_source = manifest.get('source', {})
     aloha_profile = manifest.get('profile')
     fetched_via_hf = manifest.get('fetched_via') == 'hf_hub'
@@ -230,7 +236,7 @@ def load_metadata(root: Path) -> dict:
         if aloha_profile not in (None, 'aloha_static_coffee_reviewed_v1'):
             raise ValueError('ALOHA Coffee 派生数据集 profile 未在固定配置中注册')
     if info.get('codebase_version') == 'v3.0':
-        cameras = _v30_cameras(info)
+        cameras = _v30_cameras(info, allow_empty=allow_no_video)
         if any(camera not in info['features'] for camera in cameras):
             raise ValueError('v3.0 元数据未声明相机 video 字段')
         files = sorted((root / 'meta/episodes').glob('chunk-*/file-*.parquet'))
@@ -295,7 +301,7 @@ def load_metadata(root: Path) -> dict:
         else:
             indices = sorted(episodes) if generic else list(EPISODES)
     return {'info': info, 'episodes': episodes, 'tasks': tasks, 'manifest': manifest,
-            'source': _source(info, manifest, generic=generic), 'episode_indices': indices,
+            'source': _source(info, manifest, generic=generic, allow_no_video=allow_no_video), 'episode_indices': indices,
             'generic': generic}
 
 

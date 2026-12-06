@@ -85,8 +85,30 @@ def _to_2d_float_matrix(raw_column: list[Any] | np.ndarray) -> tuple[np.ndarray 
     return np.vstack(rows), bad_shape, non_finite
 
 
+def _empty_metrics() -> dict[str, Any]:
+    """Always return complete zero-initialized metric keys even for 0-row episodes."""
+    return {
+        "idle_head_frames": 0,
+        "idle_tail_frames": 0,
+        "idle_ratio": 0.0,
+        "suggested_trim_in": None,
+        "suggested_trim_out": None,
+        "head_tail_idle_flagged": False,
+        "jerk_index": 0.0,
+        "jerk_reversal_rate": 0.0,
+        "jerk_peak_frames": [],
+        "high_action_jerk_flagged": False,
+        "gripper_reversals": 0,
+        "gripper_window_reversals": 0,
+        "gripper_chatter_flagged": False,
+        "spike_frames": [],
+        "camera_blackout_frames": [],
+        "camera_freeze_runs": [],
+    }
+
+
 def _detect_signal_spikes(matrix: np.ndarray, max_step_delta: float = 0.0) -> list[dict[str, Any]]:
-    """Detect single-frame glitches and large step jumps across all channels."""
+    """Detect single-frame glitches and large step jumps across all channels (works on short episodes too)."""
     n = matrix.shape[0]
     if n < 3:
         return []
@@ -109,29 +131,37 @@ def _detect_signal_spikes(matrix: np.ndarray, max_step_delta: float = 0.0) -> li
                 "kind": "absolute_step",
             })
 
-    # 2. Adaptive isolated spike detection (same robust principle as quality.py)
+    # 2. Adaptive isolated spike detection: exclude bilateral impulse candidates BEFORE estimating
+    #    the baseline median step so short trajectories (e.g. 8 frames) aren't blinded by p95 inflation!
     if n >= 5:
-        median_step = np.median(diffs, axis=0)
-        p95_step = np.percentile(diffs, 95, axis=0)
-        span = np.percentile(matrix, 95, axis=0) - np.percentile(matrix, 5, axis=0)
-        scale = np.maximum.reduce([median_step, p95_step * 0.5, span * 0.05, np.full(matrix.shape[1], 1e-3)])
-        # A spike at frame t has large jump into t AND large jump out of t (or huge step vs neighbors)
-        in_jump = diffs[:-1]   # jump (t-1 -> t), shape (n-2, D)
-        out_jump = diffs[1:]   # jump (t -> t+1), shape (n-2, D)
+        in_jump = diffs[:-1]   # (n-2, D): step into frame t
+        out_jump = diffs[1:]   # (n-2, D): step out of frame t
         bridge = np.abs(matrix[2:] - matrix[:-2])  # distance between neighbors t-1 and t+1
-        # Spike signature: both in_jump and out_jump exceed 8x scale AND exceed 4x bridge
-        spike_mask = (
-            (in_jump > np.maximum(scale * 8.0, 0.25))
-            & (out_jump > np.maximum(scale * 8.0, 0.25))
-            & (np.minimum(in_jump, out_jump) > np.maximum(bridge * 3.5, scale * 6.0))
-        )
+        min_edge = np.minimum(in_jump, out_jump)
+        # Bilateral impulse candidate: both sides are >= 3.5x the bridge across t
+        bilateral = (min_edge >= 0.25) & (min_edge > np.maximum(bridge * 3.5, 1e-4))
+        # Mask out candidate spike edges when computing per-channel baseline step
+        edge_is_candidate = np.zeros_like(diffs, dtype=bool)
+        edge_is_candidate[:-1] |= bilateral
+        edge_is_candidate[1:] |= bilateral
+
+        baseline = np.empty(matrix.shape[1], dtype=np.float64)
+        for d in range(matrix.shape[1]):
+            clean_edges = diffs[~edge_is_candidate[:, d], d]
+            if clean_edges.size > 0:
+                baseline[d] = float(np.median(clean_edges))
+            else:
+                baseline[d] = float(np.median(diffs[:, d]))
+
+        scale = np.maximum(baseline, 1e-3)
+        spike_mask = bilateral & (min_edge > np.maximum(scale * 12.0, 1.5))
         hit_rows = np.flatnonzero(spike_mask.any(axis=1))
         seen_rows = {f["row_index"] for f in findings}
         for r in hit_rows[:12]:
             row_idx = int(r + 1)
             if row_idx in seen_rows:
                 continue
-            dim = int(np.argmax(in_jump[r] / np.maximum(scale, 1e-6)))
+            dim = int(np.argmax(min_edge[r] / np.maximum(scale, 1e-6)))
             findings.append({
                 "row_index": row_idx,
                 "dimension": dim,
@@ -413,6 +443,7 @@ def analyze_episode_table(
     fps: float = 30.0,
     feature_names: list[str] | None = None,
     max_step_delta: float = 0.0,
+    expected_length: int | None = None,
 ) -> dict[str, Any]:
     """Run all 10 table integrity rules + 3 teleoperation soft metrics in milliseconds."""
     issues: list[dict[str, Any]] = []
@@ -450,10 +481,11 @@ def analyze_episode_table(
         except TypeError:
             continue
 
-    # 2. row_count
+    # 2. row_count (both empty & metadata length mismatch)
     if row_count <= 0:
         add_issue("row_count", "轨迹不包含任何采样帧")
-        score, grade = compute_quality_score(issues, {})
+        empty_m = _empty_metrics()
+        score, grade = compute_quality_score(issues, empty_m)
         return {
             "episode_index": episode_index,
             "row_count": 0,
@@ -461,9 +493,16 @@ def analyze_episode_table(
             "score": score,
             "grade": grade,
             "issues": issues,
-            "metrics": {},
+            "metrics": empty_m,
             "has_motion": False,
         }
+    if expected_length is not None and row_count != int(expected_length):
+        add_issue(
+            "row_count",
+            f"实际表格行数 ({row_count}) 与元数据声明长度 ({int(expected_length)}) 不一致",
+            frame_index=max(0, row_count - 1),
+            evidence={"actual_rows": row_count, "expected_length": int(expected_length)},
+        )
 
     # Timestamps & frame_index arrays
     ts_arr: np.ndarray | None = None
@@ -521,18 +560,24 @@ def analyze_episode_table(
                 add_issue("timestamp_monotonic", f"时间戳在第 {r} 帧出现倒退或重复（共 {int(non_mono.size)} 处）",
                           frame_index=r, timestamp=ts_at(r), evidence={"count": int(non_mono.size)})
             else:
-                duration_s = max(0.0, float(ts_arr[-1] - ts_arr[0]))
+                raw_dur = float(ts_arr[-1] - ts_arr[0])
+                if math.isfinite(raw_dur) and raw_dur >= 0:
+                    duration_s = raw_dur
                 expected_dt = 1.0 / max(fps, 1.0)
                 med_dt = float(np.median(dt))
                 ref_dt = expected_dt if expected_dt > 0 else med_dt
-                if ref_dt > 0:
-                    bad_gap = np.flatnonzero((dt > ref_dt * 2.5) | (dt < ref_dt * 0.25))
+                if ref_dt > 0 and math.isfinite(ref_dt):
+                    bad_gap = np.flatnonzero(~np.isfinite(dt) | (dt > ref_dt * 2.5) | (dt < ref_dt * 0.25))
                     if bad_gap.size > 0:
                         r = int(bad_gap[0] + 1)
+                        gap_v = float(dt[bad_gap[0]])
+                        gap_str = f"{gap_v:.4f}s" if math.isfinite(gap_v) else str(gap_v)
+                        max_dt_v = float(np.nanmax(dt))
                         add_issue("timestamp_interval",
-                                  f"采样时间间隔异常（第 {r} 帧间隔 {dt[bad_gap[0]]:.4f}s，共 {int(bad_gap.size)} 处）",
+                                  f"采样时间间隔异常（第 {r} 帧间隔 {gap_str}，共 {int(bad_gap.size)} 处）",
                                   frame_index=r, timestamp=ts_at(r),
-                                  evidence={"count": int(bad_gap.size), "max_dt": round(float(dt.max()), 4)})
+                                  evidence={"count": int(bad_gap.size),
+                                            "max_dt": round(max_dt_v, 4) if math.isfinite(max_dt_v) else str(max_dt_v)})
 
     # 7. vector_shape & 8. numeric_finite on observation.state and action
     state_mat: np.ndarray | None = None
@@ -643,7 +688,7 @@ def analyze_episode_table(
     return {
         "episode_index": episode_index,
         "row_count": int(row_count),
-        "duration_s": round(duration_s, 3),
+        "duration_s": round(duration_s, 3) if math.isfinite(duration_s) else 0.0,
         "score": score,
         "grade": grade,
         "issues": issues,

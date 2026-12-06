@@ -70,9 +70,9 @@ export function TimelinePlot({
     // jsdom in tests lacks full Canvas 2D context
     if (typeof window !== 'undefined' && /jsdom/i.test(window.navigator.userAgent)) return;
 
-    const xData = episode.frame_indices.length === episode.row_count
-      ? episode.frame_indices
-      : Array.from({ length: episode.row_count }, (_, i) => i);
+    // Always use strictly ascending row position 0..row_count-1 on X-axis
+    // so frame-gap / non-monotonic frame_index anomalies never clip or break uPlot!
+    const xData = Array.from({ length: episode.row_count }, (_, i) => i);
 
     const data: uPlot.AlignedData = [
       xData,
@@ -236,7 +236,7 @@ export function TimelinePlot({
       u.destroy();
       plotRef.current = null;
     };
-  }, [episode.episode_index, episode.row_count, seriesMode, theme, shownCount, issueMarkers, maxFrame]);
+  }, [episode.episode_index, episode.row_count, rawChannels, seriesMode, theme, shownCount, issueMarkers, maxFrame]);
 
   // Redraw playhead & trim overlay at 60fps without recreating uPlot
   useEffect(() => {

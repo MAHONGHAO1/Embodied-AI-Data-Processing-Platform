@@ -103,6 +103,12 @@ export const studioApi = {
 export function subscribeSessionEvents(
   sessionId: string,
   handlers: {
+    onSync?: (data: {
+      completed: number;
+      total: number;
+      episodes: StudioEpisodeSummary[];
+      summary: BeforeAfterSummary;
+    }) => void;
     onEpisodeUpdate: (data: {
       episode: StudioEpisodeSummary;
       completed: number;
@@ -112,6 +118,7 @@ export function subscribeSessionEvents(
       elapsed_ms: number;
       completed: number;
       total: number;
+      episodes?: StudioEpisodeSummary[];
       summary: BeforeAfterSummary;
     }) => void;
     onError?: () => void;
@@ -121,6 +128,13 @@ export function subscribeSessionEvents(
     return () => {};
   }
   const source = new EventSource(`/api/studio/sessions/${encodeURIComponent(sessionId)}/events`);
+  source.addEventListener('sync', (evt) => {
+    try {
+      handlers.onSync?.(JSON.parse((evt as MessageEvent).data));
+    } catch {
+      // ignore malformed SSE chunk
+    }
+  });
   source.addEventListener('episode_update', (evt) => {
     try {
       handlers.onEpisodeUpdate(JSON.parse((evt as MessageEvent).data));

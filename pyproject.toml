@@ -1,6 +1,6 @@
 [project]
 name = "robodata-workbench"
-version = "1.0.0"
+version = "1.0.1"
 description = "Zero-copy embodied AI dataset doctor, visual trimmer, and LeRobot v3.0 refinery (LeRobot, HDF5, ROS 2 MCAP)"
 readme = "README.md"
 license = "MIT"
@@ -80,6 +80,7 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["robodata", "robodata_business"]
+artifacts = ["robodata/_frontend_dist/**"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

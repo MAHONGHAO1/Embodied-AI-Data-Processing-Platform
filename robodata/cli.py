@@ -490,8 +490,17 @@ def main(argv=None):
             import os
             import threading
             import webbrowser
-            import uvicorn
+            try:
+                import uvicorn
+            except ModuleNotFoundError:
+                print(
+                    '启动 RoboData Studio 网页工作台需要安装可选依赖，请执行：pip install "robodata-workbench[web]"（或 [all]）',
+                    file=sys.stderr,
+                )
+                return 1
 
+            os.environ["ROBODATA_WEB_HOST"] = args.host
+            os.environ["ROBODATA_WEB_PORT"] = str(args.port)
             if args.hf_repo:
                 os.environ["ROBODATA_STUDIO_OPEN_KIND"] = "hf_repo"
                 os.environ["ROBODATA_STUDIO_OPEN_TARGET"] = args.hf_repo.strip()
@@ -506,8 +515,9 @@ def main(argv=None):
                 os.environ.pop("ROBODATA_STUDIO_OPEN_KIND", None)
                 os.environ.pop("ROBODATA_STUDIO_OPEN_TARGET", None)
 
-            url = f"http://{args.host}:{args.port}"
-            print(f"RoboData Studio 已启动：{url}", flush=True)
+            browser_host = "127.0.0.1" if args.host in {"0.0.0.0", "::", ""} else args.host
+            url = f"http://{browser_host}:{args.port}"
+            print(f"RoboData Studio 已启动：{url}（监听 {args.host}:{args.port}）", flush=True)
             if not args.no_browser:
                 threading.Timer(0.9, lambda: webbrowser.open(url)).start()
             uvicorn.run("robodata.web:app", host=args.host, port=args.port, reload=False)

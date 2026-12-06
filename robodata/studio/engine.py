@@ -19,11 +19,13 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import threading
 import time
 from typing import Any
+import uuid
 
 import numpy as np
 import pyarrow as pa
@@ -63,6 +65,66 @@ _SCAN_POOL = ThreadPoolExecutor(
     max_workers=min(8, max(2, os.cpu_count() or 4)),
     thread_name_prefix="robodata-studio-scan",
 )
+MAX_ACTIVE_SESSIONS = 4
+
+
+def _finite_float(value: Any, default: float | None = None) -> float | None:
+    if value is None or isinstance(value, bool):
+        return default
+    try:
+        v = float(value)
+        return v if math.isfinite(v) else default
+    except (TypeError, ValueError):
+        return default
+
+
+def _to_episode_2d_float32(raw: Any, row_count: int) -> np.ndarray:
+    """Safely convert one episode's sliced state/action (ndarray or Python list) into (T, D) float32."""
+    if raw is None or row_count <= 0:
+        return np.zeros((max(0, row_count), 0), dtype=np.float32)
+    if isinstance(raw, np.ndarray) and raw.dtype != object:
+        arr = raw.astype(np.float32, copy=False)
+        if arr.ndim == 1:
+            return arr[:, None]
+        if arr.ndim > 2:
+            return arr.reshape(arr.shape[0], -1)
+        return arr
+    # Fallback when shard had nulls/ragged rows in ANOTHER episode -> salvage this episode cleanly!
+    valid_rows: list[np.ndarray] = []
+    dim: int | None = None
+    for item in raw:
+        if item is None:
+            valid_rows.append(np.array([], dtype=np.float32))
+            continue
+        try:
+            v = np.asarray(item, dtype=np.float32).reshape(-1)
+            if v.size > 0 and dim is None:
+                dim = int(v.size)
+            valid_rows.append(v)
+        except (TypeError, ValueError):
+            valid_rows.append(np.array([], dtype=np.float32))
+    if not dim:
+        return np.zeros((row_count, 0), dtype=np.float32)
+    out = np.full((len(valid_rows), dim), np.nan, dtype=np.float32)
+    for idx, v in enumerate(valid_rows):
+        if v.size == dim:
+            out[idx] = v
+    return out
+
+
+def _safe_int_indices(raw: Any, row_count: int) -> np.ndarray:
+    """Convert nullable/float frame_index column safely without casting NaN to INT64_MIN."""
+    if raw is None or row_count <= 0:
+        return np.arange(max(0, row_count), dtype=np.int64)
+    try:
+        arr = np.asarray(raw, dtype=np.float64)
+        fallback = np.arange(len(arr), dtype=np.int64)
+        finite = np.isfinite(arr)
+        out = fallback.copy()
+        out[finite] = np.round(arr[finite]).astype(np.int64)
+        return out
+    except (TypeError, ValueError):
+        return np.arange(row_count, dtype=np.int64)
 
 
 def _extract_feature_names(info: dict[str, Any]) -> list[str]:
@@ -143,6 +205,7 @@ def _sort_episodes_bad_first(episodes: list[dict[str, Any]]) -> list[dict[str, A
 @dataclass
 class StudioSession:
     session_id: str
+    recipe_id: str
     label: str
     source_kind: str  # "local" | "hf_repo" | "demo"
     root_path: Path
@@ -294,14 +357,20 @@ class StudioSession:
             decision = (self.recipe.get("decisions") or {}).get(key, "unreviewed")
             trim = (self.recipe.get("trims") or {}).get(key)
 
+            ts_list = [
+                round(float(v), 4) if (isinstance(v, (int, float, np.number)) and math.isfinite(float(v)))
+                else round(i / max(self.fps, 1.0), 4)
+                for i, v in enumerate(ts_arr[:n_frames])
+            ]
+            fi_list = [int(v) for v in fi_arr[:n_frames]]
+
             return {
                 **ep,
                 "decision": decision,
                 "trim": trim,
                 "channel_names": channel_names,
-                "timestamps": [round(float(v), 4) if np.isfinite(v) else round(i / max(self.fps, 1.0), 4)
-                               for i, v in enumerate(ts_arr[:n_frames])],
-                "frame_indices": [int(v) if np.isfinite(v) else i for i, v in enumerate(fi_arr[:n_frames])],
+                "timestamps": ts_list,
+                "frame_indices": fi_list,
                 "state_series": state_series,
                 "action_series": action_series,
                 "cameras": cameras_payload,
@@ -343,6 +412,25 @@ class StudioManager:
                 raise KeyError(f"会话不存在或已过期：{session_id}")
             return session
 
+    def _register_session(self, session: StudioSession) -> None:
+        """Store session in RAM and evict oldest sessions beyond MAX_ACTIVE_SESSIONS (prevents RAM leak)."""
+        evicted: list[StudioSession] = []
+        with self._lock:
+            self._sessions[session.session_id] = session
+            while len(self._sessions) > MAX_ACTIVE_SESSIONS:
+                oldest_id = min(self._sessions, key=lambda sid: self._sessions[sid].created_at)
+                if oldest_id == session.session_id:
+                    break
+                evicted.append(self._sessions.pop(oldest_id))
+        for old in evicted:
+            old._cancelled = True
+            old.broadcast("scan_complete", {
+                "elapsed_ms": old.deep_scan_ms or 0.0,
+                "completed": old.deep_scan_completed,
+                "total": old.deep_scan_total,
+                "episodes": [],
+                "summary": {},
+            })
     def list_sessions(self) -> list[dict[str, Any]]:
         with self._lock:
             return [
@@ -410,17 +498,19 @@ class StudioManager:
             )
 
         t0 = time.perf_counter()
-        metadata = load_metadata(root)
+        metadata = load_metadata(root, allow_generic_v2=True, allow_no_video=True)
         info = metadata["info"]
         source = metadata["source"]
-        fps = float(source.get("fps") or info.get("fps") or 30.0)
-        cameras = list(source.get("cameras") or [source.get("camera", "observation.images.main")])
+        fps = _finite_float(source.get("fps") or info.get("fps"), 30.0) or 30.0
+        raw_cams = source.get("cameras")
+        cameras = list(raw_cams) if raw_cams is not None else ([source["camera"]] if source.get("camera") else [])
         feature_names = _extract_feature_names(info)
         all_indices = list(metadata["episode_indices"])
         if max_episodes is not None and max_episodes > 0:
             all_indices = all_indices[:max_episodes]
 
-        session_id = hashlib.sha256(f"{kind}:{root}".encode("utf-8")).hexdigest()[:16]
+        recipe_id = hashlib.sha256(f"{kind}:{root}".encode("utf-8")).hexdigest()[:16]
+        session_id = f"{recipe_id}-{uuid.uuid4().hex[:6]}"
 
         # Group episodes by Parquet data shard so each shard file is read ONCE into RAM!
         shard_to_eps: dict[Path, list[int]] = {}
@@ -438,9 +528,8 @@ class StudioManager:
             for cam in cameras:
                 if info.get("codebase_version") == "v3.0":
                     segs[cam] = {
-                        "from_timestamp": float(entry.get(f"videos/{cam}/from_timestamp", 0.0) or 0.0),
-                        "to_timestamp": float(entry[f"videos/{cam}/to_timestamp"])
-                        if entry.get(f"videos/{cam}/to_timestamp") is not None else None,
+                        "from_timestamp": _finite_float(entry.get(f"videos/{cam}/from_timestamp"), 0.0) or 0.0,
+                        "to_timestamp": _finite_float(entry.get(f"videos/{cam}/to_timestamp"), None),
                     }
                 else:
                     segs[cam] = {"from_timestamp": 0.0, "to_timestamp": None}
@@ -468,25 +557,32 @@ class StudioManager:
             state_all = _arrow_vector_column_to_2d(table.column("observation.state")) if "observation.state" in col_names else None
             action_all = _arrow_vector_column_to_2d(table.column("action")) if "action" in col_names else None
 
-            # Build O(N) start/end slice map per episode_index inside this shard
+            # Build O(N) start/end slice map per episode_index inside this shard (safe against NaN/null)
             slice_map: dict[int, slice | np.ndarray] = {}
             if ep_col_np is not None and len(ep_col_np) > 0:
-                if len(ep_list) == 1 and int(ep_col_np[0]) == ep_list[0] and int(ep_col_np[-1]) == ep_list[0]:
-                    slice_map[ep_list[0]] = slice(0, len(ep_col_np))
-                else:
-                    # Fast contiguous run-length slicing (standard in LeRobot v3 shards)
-                    change_pts = np.flatnonzero(np.diff(ep_col_np) != 0) + 1
+                ep_col_f = np.asarray(ep_col_np, dtype=np.float64)
+                all_ep_finite = bool(np.isfinite(ep_col_f).all())
+                if all_ep_finite and len(ep_list) == 1 and int(ep_col_f[0]) == ep_list[0] and int(ep_col_f[-1]) == ep_list[0]:
+                    slice_map[ep_list[0]] = slice(0, len(ep_col_f))
+                elif all_ep_finite:
+                    ep_col_int = ep_col_f.astype(np.int64)
+                    change_pts = np.flatnonzero(np.diff(ep_col_int) != 0) + 1
                     starts = np.concatenate(([0], change_pts))
-                    ends = np.concatenate((change_pts, [len(ep_col_np)]))
+                    ends = np.concatenate((change_pts, [len(ep_col_int)]))
                     seen: dict[int, list[tuple[int, int]]] = {}
                     for s_i, e_i in zip(starts.tolist(), ends.tolist()):
-                        eid = int(ep_col_np[s_i])
+                        eid = int(ep_col_int[s_i])
                         seen.setdefault(eid, []).append((s_i, e_i))
                     for eid, spans in seen.items():
                         if len(spans) == 1:
                             slice_map[eid] = slice(spans[0][0], spans[0][1])
                         else:
                             slice_map[eid] = np.concatenate([np.arange(a, b) for a, b in spans])
+                else:
+                    for eid in ep_list:
+                        hits = np.flatnonzero(np.isfinite(ep_col_f) & (ep_col_f == float(eid)))
+                        if hits.size > 0:
+                            slice_map[eid] = hits
 
             for ep_idx in ep_list:
                 idx_sel = slice_map.get(ep_idx)
@@ -518,13 +614,17 @@ class StudioManager:
                 if action_all is not None:
                     ep_cols["action"] = _slice_any(action_all, idx_sel)
 
+                ep_meta_entry = metadata["episodes"][ep_idx]
+                raw_expected_len = ep_meta_entry.get("length")
+                expected_len = int(raw_expected_len) if isinstance(raw_expected_len, (int, np.integer)) and not isinstance(raw_expected_len, bool) else None
                 analyzed = analyze_episode_table(
                     ep_idx,
                     ep_cols,
                     fps=fps,
                     feature_names=feature_names,
+                    expected_length=expected_len,
                 )
-                task_text = _extract_task_text(metadata, metadata["episodes"][ep_idx])
+                task_text = _extract_task_text(metadata, ep_meta_entry)
                 cpaths = ep_cam_paths[ep_idx]
                 cmeta = {cam: header_cache[cpaths[cam]] for cam in cameras}
                 # Immediate missing-video check in Stage 1 (0 ms!)
@@ -556,12 +656,10 @@ class StudioManager:
                 }
 
                 # Prepare contiguous arrays for instant < 5 ms episode_detail switching
-                st_raw = ep_cols.get("observation.state")
-                ac_raw = ep_cols.get("action")
-                st_np = st_raw if isinstance(st_raw, np.ndarray) and st_raw.ndim == 2 else np.zeros((analyzed["row_count"], 0), dtype=np.float32)
-                ac_np = ac_raw if isinstance(ac_raw, np.ndarray) and ac_raw.ndim == 2 else np.zeros((analyzed["row_count"], 0), dtype=np.float32)
+                st_np = _to_episode_2d_float32(ep_cols.get("observation.state"), analyzed["row_count"])
+                ac_np = _to_episode_2d_float32(ep_cols.get("action"), analyzed["row_count"])
                 ts_np = np.asarray(ep_cols.get("timestamp", np.arange(analyzed["row_count"]) / max(fps, 1.0)), dtype=np.float64)
-                fi_np = np.asarray(ep_cols.get("frame_index", np.arange(analyzed["row_count"])), dtype=np.int64)
+                fi_np = _safe_int_indices(ep_cols.get("frame_index"), analyzed["row_count"])
 
                 episodes_cache[ep_idx] = {
                     "state": st_np,
@@ -575,10 +673,12 @@ class StudioManager:
                 }
 
         stage1_ms = round((time.perf_counter() - t0) * 1000.0, 1)
-        recipe = load_recipe(session_id, root, self._recipe_cache_root)
+        recipe = load_recipe(recipe_id, root, self._recipe_cache_root)
+        should_scan = bool(start_deep_scan and all_indices and cameras)
 
         session = StudioSession(
             session_id=session_id,
+            recipe_id=recipe_id,
             label=label,
             source_kind=kind,
             root_path=root,
@@ -593,18 +693,14 @@ class StudioManager:
             episodes=episodes_summary,
             episodes_cache=episodes_cache,
             recipe=recipe,
-            deep_scan_status="running" if start_deep_scan else "completed",
-            deep_scan_completed=0 if start_deep_scan else len(all_indices),
+            deep_scan_status="running" if should_scan else "completed",
+            deep_scan_completed=0 if should_scan else len(all_indices),
             deep_scan_total=len(all_indices),
         )
 
-        with self._lock:
-            old = self._sessions.get(session_id)
-            if old is not None:
-                old._cancelled = True
-            self._sessions[session_id] = session
+        self._register_session(session)
 
-        if start_deep_scan and all_indices:
+        if should_scan:
             self._start_stage2_scan(session, all_indices)
 
         return session
@@ -692,8 +788,9 @@ class StudioManager:
             }
 
         stage1_ms = round((time.perf_counter() - t0) * 1000.0, 1)
-        session_id = hashlib.sha256(f"{fmt}:{root}".encode("utf-8")).hexdigest()[:16]
-        recipe = load_recipe(session_id, root, self._recipe_cache_root)
+        recipe_id = hashlib.sha256(f"{fmt}:{root}".encode("utf-8")).hexdigest()[:16]
+        session_id = f"{recipe_id}-{uuid.uuid4().hex[:6]}"
+        recipe = load_recipe(recipe_id, root, self._recipe_cache_root)
         info = {
             "codebase_version": loaded["format_version"],
             "robot_type": loaded["robot"],
@@ -707,6 +804,7 @@ class StudioManager:
         should_scan = bool(start_deep_scan and all_indices and cameras)
         session = StudioSession(
             session_id=session_id,
+            recipe_id=recipe_id,
             label=label,
             source_kind="local",
             root_path=root,
@@ -727,11 +825,7 @@ class StudioManager:
             deep_scan_completed=0 if should_scan else len(all_indices),
             deep_scan_total=len(all_indices),
         )
-        with self._lock:
-            old = self._sessions.get(session_id)
-            if old is not None:
-                old._cancelled = True
-            self._sessions[session_id] = session
+        self._register_session(session)
 
         if should_scan:
             self._start_stage2_scan(session, all_indices)
@@ -860,6 +954,7 @@ class StudioManager:
                 "elapsed_ms": elapsed_ms,
                 "completed": session.deep_scan_completed,
                 "total": session.deep_scan_total,
+                "episodes": ep_list,
                 "summary": summary,
             })
 

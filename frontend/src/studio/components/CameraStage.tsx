@@ -60,11 +60,23 @@ export function CameraStage({
   const effectiveIn = trim ? trim[0] : 0;
   const effectiveOut = trim ? trim[1] : maxFrame;
   const hasSuggestedTrim =
-    episode.metrics.suggested_trim_in !== null && episode.metrics.suggested_trim_out !== null;
+    episode.metrics?.suggested_trim_in != null && episode.metrics?.suggested_trim_out != null;
 
   const targetTimeForFrame = (frame: number) => {
     const clamped = Math.max(0, Math.min(maxFrame, frame));
-    return episode.timestamps[clamped] ?? clamped / Math.max(fps, 1);
+    const t0 = episode.timestamps[0] ?? 0;
+    const raw = episode.timestamps[clamped];
+    const rel = Number.isFinite(raw) ? Math.max(0, raw - t0) : clamped / Math.max(fps, 1);
+    return rel;
+  };
+
+  const clampCameraTime = (cam: { segment_start: number; segment_end: number | null }, relTime: number) => {
+    const rawTarget = cam.segment_start + relTime;
+    if (cam.segment_end != null && Number.isFinite(cam.segment_end)) {
+      const upper = Math.max(cam.segment_start, cam.segment_end - 0.5 / Math.max(fps, 1));
+      return Math.min(upper, rawTarget);
+    }
+    return rawTarget;
   };
 
   // Preload next 4 frames for smooth HDF5 / ROS 2 MCAP lazy-frame scrubbing & playback
@@ -88,7 +100,7 @@ export function CameraStage({
       const el = videoRefs.current[cam.name];
       if (!el || cam.missing) continue;
       el.playbackRate = playbackRate;
-      const desired = cam.segment_start + relTime;
+      const desired = clampCameraTime(cam, relTime);
       if (!playing || Math.abs(el.currentTime - desired) > Math.max(0.12, 2.5 / Math.max(fps, 1))) {
         try {
           if (el.readyState >= 1) {
@@ -103,14 +115,20 @@ export function CameraStage({
 
   // Smooth 60fps playback clock driving frame index + syncing videos
   useEffect(() => {
+    // If user starts playing outside active trim bounds, snap immediately to effectiveIn
+    let startFrame = lastFrameRef.current;
+    if (playing && (startFrame < effectiveIn || startFrame > effectiveOut)) {
+      startFrame = effectiveIn;
+      onFrameChange(effectiveIn);
+    }
     for (const cam of episode.cameras) {
       if (cam.media_kind === 'frames') continue;
       const el = videoRefs.current[cam.name];
       if (!el || cam.missing) continue;
       el.playbackRate = playbackRate;
       if (playing) {
-        const relTime = targetTimeForFrame(lastFrameRef.current);
-        const desired = cam.segment_start + relTime;
+        const relTime = targetTimeForFrame(startFrame);
+        const desired = clampCameraTime(cam, relTime);
         if (Math.abs(el.currentTime - desired) > 0.15 && el.readyState >= 1) {
           el.currentTime = desired;
         }
@@ -124,7 +142,7 @@ export function CameraStage({
 
     let rafId = 0;
     let lastTs = performance.now();
-    let accFrame = lastFrameRef.current;
+    let accFrame = startFrame;
 
     const tick = (now: number) => {
       const dt = Math.min(0.1, (now - lastTs) / 1000);
@@ -132,12 +150,16 @@ export function CameraStage({
       accFrame += dt * fps * playbackRate;
       if (accFrame > effectiveOut) {
         accFrame = effectiveIn;
-        // Loop videos back to trim in-point cleanly
+        // Loop videos back to trim in-point cleanly (and resume if browser hit EOF!)
         const loopRel = targetTimeForFrame(effectiveIn);
         for (const cam of episode.cameras) {
+          if (cam.media_kind === 'frames') continue;
           const el = videoRefs.current[cam.name];
           if (el && !cam.missing && el.readyState >= 1) {
-            el.currentTime = cam.segment_start + loopRel;
+            el.currentTime = clampCameraTime(cam, loopRel);
+            if (el.paused || el.ended) {
+              el.play().catch(() => {});
+            }
           }
         }
       }
@@ -228,7 +250,12 @@ export function CameraStage({
 
       {/* Synchronized Multi-Camera Viewport */}
       <div className={cn('grid min-h-0 flex-1 gap-2 p-2.5', gridCols)}>
-        {visibleCameras.map((cam) => (
+        {visibleCameras.length === 0 ? (
+          <div className="flex flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed border-[var(--border-strong)] bg-[var(--bg-panel)]/50 text-xs text-[var(--fg-muted)]">
+            <span className="font-semibold text-[var(--fg-secondary)]">纯关节时序模式</span>
+            <span>当前数据集未包含相机图像流，可直接通过下方 uPlot 多轨波形审片与裁剪。</span>
+          </div>
+        ) : visibleCameras.map((cam) => (
           <div
             key={cam.name}
             className="group relative flex min-h-0 items-center justify-center overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-black/95"

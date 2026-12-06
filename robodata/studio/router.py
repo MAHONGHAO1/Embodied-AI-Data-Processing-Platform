@@ -8,11 +8,14 @@ streaming, and non-destructive LeRobot v3.0 export.
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
 from typing import Literal
+import uuid
 
+import av
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
@@ -130,35 +133,59 @@ async def stream_session_events(session_id: str):
     async def event_generator():
         sub = session.subscribe()
         try:
-            # Always send current deep-scan state immediately on connect
-            with session._lock:
-                already_done = session.deep_scan_status == "completed"
-                completed = session.deep_scan_completed
-                total = session.deep_scan_total
-                elapsed_ms = session.deep_scan_ms
-            if already_done:
+            # Immediately sync full current episode list + progress right after subscribing
+            # so Stage-2 updates that completed before EventSource connected are NEVER lost!
+            snap = session.snapshot()
+            deep = snap["deep_scan"]
+            if deep["status"] == "completed":
                 payload = json.dumps(
                     {
-                        "elapsed_ms": elapsed_ms or 0.0,
-                        "completed": completed,
-                        "total": total,
-                        "summary": session.snapshot()["summary"],
+                        "elapsed_ms": deep["elapsed_ms"] or 0.0,
+                        "completed": deep["completed"],
+                        "total": deep["total"],
+                        "episodes": snap["episodes"],
+                        "summary": snap["summary"],
                     },
                     ensure_ascii=False,
+                    allow_nan=False,
                 )
                 yield f"event: scan_complete\ndata: {payload}\n\n"
                 return
 
-            yield f"event: status\ndata: {json.dumps({'completed': completed, 'total': total}, ensure_ascii=False)}\n\n"
+            sync_payload = json.dumps(
+                {
+                    "completed": deep["completed"],
+                    "total": deep["total"],
+                    "episodes": snap["episodes"],
+                    "summary": snap["summary"],
+                },
+                ensure_ascii=False,
+                allow_nan=False,
+            )
+            yield f"event: sync\ndata: {sync_payload}\n\n"
             _, queue = sub
             while True:
                 try:
                     event_type, payload_obj = await asyncio.wait_for(queue.get(), timeout=15.0)
                 except asyncio.TimeoutError:
-                    yield ": keepalive\n\n"
                     with session._lock:
-                        if session.deep_scan_status == "completed":
-                            break
+                        is_done = session.deep_scan_status == "completed"
+                    if is_done:
+                        done_snap = session.snapshot()
+                        done_payload = json.dumps(
+                            {
+                                "elapsed_ms": done_snap["deep_scan"]["elapsed_ms"] or 0.0,
+                                "completed": done_snap["deep_scan"]["completed"],
+                                "total": done_snap["deep_scan"]["total"],
+                                "episodes": done_snap["episodes"],
+                                "summary": done_snap["summary"],
+                            },
+                            ensure_ascii=False,
+                            allow_nan=False,
+                        )
+                        yield f"event: scan_complete\ndata: {done_payload}\n\n"
+                        break
+                    yield ": keepalive\n\n"
                     continue
                 payload = json.dumps(payload_obj, ensure_ascii=False, allow_nan=False)
                 yield f"event: {event_type}\ndata: {payload}\n\n"
@@ -268,7 +295,8 @@ async def export_dataset(session_id: str, request: ExportRequest):
     if request.output_dir and request.output_dir.strip():
         out_path = Path(request.output_dir.strip()).expanduser().resolve()
     else:
-        stamp = f"{session.root_path.name}_curated_{int(asyncio.get_running_loop().time())}"
+        ts_tag = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+        stamp = f"{session.root_path.name}_curated_{ts_tag}_{uuid.uuid4().hex[:4]}"
         out_path = (runtime_home() / "exports" / stamp).resolve()
 
     try:
@@ -278,5 +306,5 @@ async def export_dataset(session_id: str, request: ExportRequest):
             output_dir=out_path,
             mode=request.mode,
         )
-    except (ValueError, OSError, RuntimeError) as exc:
+    except (ValueError, OSError, RuntimeError, av.error.FFmpegError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import math
 from pathlib import Path
+import threading
 
 import av
 import numpy as np
@@ -24,6 +25,7 @@ DEMO_VERSION = "studio-demo-v1"
 DEMO_FPS = 20
 DEMO_CAMERAS = ("observation.images.cam_high", "observation.images.cam_wrist")
 DEMO_STATE_NAMES = ["shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll", "gripper"]
+_DEMO_LOCK = threading.Lock()
 
 
 def _render_frame(
@@ -185,12 +187,17 @@ def ensure_studio_demo(cache_root: Path | None = None) -> Path:
     """Create (or reuse cached) 12-episode LeRobot v3.0 demo dataset with 2 synced cameras."""
     root = (cache_root or (runtime_home() / "studio_demo_v1")).resolve()
     marker = root / ".demo_ready.json"
-    if marker.is_file():
-        try:
-            if json.loads(marker.read_text(encoding="utf-8")).get("version") == DEMO_VERSION:
-                return root
-        except (OSError, ValueError):
-            pass
+    with _DEMO_LOCK:
+        if marker.is_file():
+            try:
+                if json.loads(marker.read_text(encoding="utf-8")).get("version") == DEMO_VERSION:
+                    return root
+            except (OSError, ValueError):
+                pass
+        return _build_studio_demo(root, marker)
+
+
+def _build_studio_demo(root: Path, marker: Path) -> Path:
 
     (root / "meta" / "episodes" / "chunk-000").mkdir(parents=True, exist_ok=True)
     (root / "data" / "chunk-000").mkdir(parents=True, exist_ok=True)
