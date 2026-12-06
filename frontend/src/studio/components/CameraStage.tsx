@@ -66,12 +66,19 @@ export function CameraStage({
   const [soloCamera, setSoloCamera] = useState<string | null>(null);
   const [editingTask, setEditingTask] = useState(false);
   const [draftTask, setDraftTask] = useState(taskText);
+  const [fallbackCams, setFallbackCams] = useState<Record<string, boolean>>({});
+  const [camErrors, setCamErrors] = useState<Record<string, string>>({});
   const videoRefs = useRef<Record<string, HTMLVideoElement | null>>({});
 
   useEffect(() => {
     setEditingTask(false);
     setDraftTask(taskText);
   }, [episode.episode_index, taskText]);
+
+  useEffect(() => {
+    setFallbackCams({});
+    setCamErrors({});
+  }, [episode.episode_index]);
   const lastFrameRef = useRef(currentFrame);
   lastFrameRef.current = currentFrame;
 
@@ -98,18 +105,26 @@ export function CameraStage({
     return rawTarget;
   };
 
-  // Preload next 4 frames for smooth HDF5 / ROS 2 MCAP lazy-frame scrubbing & playback
+  // Preload next frames for smooth HDF5 / MCAP lazy frames OR PyAV software-fallback video decoding
   useEffect(() => {
     for (const cam of episode.cameras) {
-      if (cam.media_kind !== 'frames' || cam.missing) continue;
-      for (let delta = 1; delta <= 4; delta++) {
+      if (cam.missing || camErrors[cam.name]) continue;
+      const baseFrameUrl =
+        cam.media_kind === 'frames'
+          ? cam.url
+          : fallbackCams[cam.name] && cam.fallback_frame_url
+            ? cam.fallback_frame_url
+            : null;
+      if (!baseFrameUrl) continue;
+      const lookahead = cam.media_kind === 'frames' ? 4 : 2;
+      for (let delta = 1; delta <= lookahead; delta++) {
         const nextF = currentFrame + delta;
         if (nextF > maxFrame) break;
         const img = new Image();
-        img.src = `${cam.url}/${nextF}`;
+        img.src = `${baseFrameUrl}/${nextF}`;
       }
     }
-  }, [currentFrame, maxFrame, episode.cameras]);
+  }, [currentFrame, maxFrame, episode.cameras, fallbackCams, camErrors]);
 
   // Sync all <video> elements to currentFrame when paused or scrubbed
   useEffect(() => {
@@ -327,20 +342,47 @@ export function CameraStage({
             <span className="font-semibold text-[var(--fg-secondary)]">纯关节时序模式</span>
             <span>当前数据集未包含相机图像流，可直接通过下方 uPlot 多轨波形审片与裁剪。</span>
           </div>
-        ) : visibleCameras.map((cam) => (
+        ) : visibleCameras.map((cam) => {
+          const isFallback = Boolean(fallbackCams[cam.name] && cam.fallback_frame_url);
+          const camErr = camErrors[cam.name];
+          return (
           <div
             key={cam.name}
             className="group relative flex min-h-0 items-center justify-center overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-black/95"
           >
             {cam.missing ? (
-              <div className="flex flex-col items-center gap-1.5 text-xs text-[var(--danger)]">
+              <div className="flex flex-col items-center gap-1.5 px-4 text-center text-xs text-[var(--danger)]">
                 <X className="h-5 w-5" />
                 <span>相机文件缺失：{cam.short_name}</span>
               </div>
-            ) : cam.media_kind === 'frames' ? (
+            ) : camErr ? (
+              <div className="flex flex-col items-center gap-1.5 px-4 text-center text-xs text-[var(--danger)]">
+                <X className="h-5 w-5" />
+                <span className="font-semibold">相机画面无法解码：{cam.short_name}</span>
+                <span className="max-w-xs text-[11px] text-slate-300">{camErr}</span>
+              </div>
+            ) : cam.media_kind === 'frames' || isFallback ? (
               <img
-                src={`${cam.url}/${currentFrame}`}
+                src={`${isFallback ? cam.fallback_frame_url : cam.url}/${currentFrame}`}
                 alt={cam.short_name}
+                onError={() => {
+                  const errUrl = `${isFallback ? cam.fallback_frame_url : cam.url}/${currentFrame}`;
+                  fetch(errUrl)
+                    .then(async (r) => {
+                      if (r.ok) return;
+                      let msg = `解码失败 (HTTP ${r.status})`;
+                      try {
+                        const j = (await r.json()) as { detail?: string };
+                        if (typeof j.detail === 'string' && j.detail) msg = j.detail;
+                      } catch {
+                        // non-JSON response
+                      }
+                      setCamErrors((prev) => ({ ...prev, [cam.name]: msg }));
+                    })
+                    .catch(() => {
+                      setCamErrors((prev) => ({ ...prev, [cam.name]: '无法连接后端视频帧流接口' }));
+                    });
+                }}
                 className="h-full w-full object-contain select-none"
                 draggable={false}
               />
@@ -358,13 +400,23 @@ export function CameraStage({
                   el.playbackRate = playbackRate;
                   el.currentTime = cam.segment_start + targetTimeForFrame(lastFrameRef.current);
                 }}
+                onError={() => {
+                  if (cam.fallback_frame_url) {
+                    setFallbackCams((prev) => ({ ...prev, [cam.name]: true }));
+                  } else {
+                    setCamErrors((prev) => ({
+                      ...prev,
+                      [cam.name]: `浏览器无法解码该路视频（编码：${cam.codec}）`,
+                    }));
+                  }
+                }}
                 className="h-full w-full object-contain"
               />
             )}
 
             {/* Camera HUD Pill */}
             <div className="pointer-events-none absolute left-2 top-2 flex items-center gap-1.5 rounded bg-black/65 px-2 py-0.5 text-[11px] text-slate-200 backdrop-blur-xs">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+              <span className={cn('h-1.5 w-1.5 rounded-full', camErr ? 'bg-rose-400' : isFallback ? 'bg-amber-400' : 'bg-emerald-400')} />
               <span className="font-mono font-medium">{cam.short_name}</span>
               {cam.width > 0 && (
                 <span className="font-mono text-[10px] text-slate-400">
@@ -374,6 +426,14 @@ export function CameraStage({
               {cam.media_kind === 'frames' && (
                 <span className="rounded bg-sky-500/25 px-1 text-[9px] font-mono text-sky-300">
                   {cam.codec === 'jpeg' ? 'JPEG 懒流' : 'RAW 懒流'}
+                </span>
+              )}
+              {isFallback && (
+                <span
+                  className="rounded bg-amber-500/25 px-1 text-[9px] font-mono text-amber-300"
+                  title="浏览器原生解码器不支持该编码，已自动降级为后端 PyAV 逐帧解码流"
+                >
+                  兼容解码 (PyAV)
                 </span>
               )}
             </div>
@@ -389,7 +449,8 @@ export function CameraStage({
               </button>
             )}
           </div>
-        ))}
+          );
+        })}
       </div>
 
       {/* Transport & Playback Control Bar */}

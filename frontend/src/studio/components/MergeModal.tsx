@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   FolderGit2,
   FolderOpen,
+  FolderSearch,
   HardDrive,
   Loader2,
   Plus,
@@ -18,6 +19,7 @@ import { Input } from '../../components/ui/input';
 import { cn } from '../../lib/utils';
 import { studioApi } from '../api';
 import type { MergeProbeResponse, MergeRunResponse } from '../types';
+import { DirectoryBrowserModal } from './DirectoryBrowserModal';
 
 interface MergeModalProps {
   open: boolean;
@@ -52,6 +54,7 @@ export function MergeModal({
   const [merging, setMerging] = useState(false);
   const [mergeError, setMergeError] = useState('');
   const [result, setResult] = useState<MergeRunResponse | null>(null);
+  const [browseTarget, setBrowseTarget] = useState<null | { kind: 'source'; idx: number } | { kind: 'output' }>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -133,6 +136,7 @@ export function MergeModal({
   };
 
   return (
+    <>
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-3xl max-h-[88vh] overflow-y-auto">
         <DialogHeader>
@@ -173,10 +177,22 @@ export function MergeModal({
                 onChange={(e) => updateSource(idx, e.target.value)}
                 placeholder={idx === 0 ? '基准数据集目录路径（定义目标相机名与 FPS）' : `第 ${idx + 1} 个待合并数据集目录路径`}
               />
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => setBrowseTarget({ kind: 'source', idx })}
+                title="浏览选择源数据集目录"
+              >
+                <FolderSearch className="h-3.5 w-3.5 text-sky-400" />
+                <span>浏览</span>
+              </Button>
               {sources.length > 2 && (
                 <Button
                   variant="ghost"
                   size="icon"
+                  aria-label={`删除源 #${idx}`}
+                  title="移除此源集"
                   onClick={() => {
                     setSources((prev) => prev.filter((_, i) => i !== idx));
                     invalidateProbe();
@@ -419,11 +435,22 @@ export function MergeModal({
 
             <div className="space-y-1">
               <label className="text-[11px] text-[var(--fg-muted)]">目标合并目录（留空则自动写入默认导出目录）</label>
-              <Input
-                value={outputDir}
-                onChange={(e) => setOutputDir(e.target.value)}
-                placeholder={`留空默认写入 ${defaultExportRoot}`}
-              />
+              <div className="flex items-center gap-1.5">
+                <Input
+                  value={outputDir}
+                  onChange={(e) => setOutputDir(e.target.value)}
+                  placeholder={`留空默认写入 ${defaultExportRoot}`}
+                />
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setBrowseTarget({ kind: 'output' })}
+                >
+                  <FolderSearch className="h-3.5 w-3.5 text-sky-400" />
+                  <span>浏览…</span>
+                </Button>
+              </div>
             </div>
           </div>
         )}
@@ -457,6 +484,11 @@ export function MergeModal({
             <div className="text-[11px] text-[var(--fg-secondary)]">
               已重算 meta/stats.json · 时间戳自检：{result.timestamp_verification.ok ? 'PASS' : 'WARN'}（最大漂移 {result.timestamp_verification.max_duration_drift_s}s）
             </div>
+            {result.cross_device_copy && (
+              <div className="text-[11px] text-amber-300">
+                ℹ 检测到跨磁盘合并，已自动将 MP4 分片切换为安全文件拷贝（原目录仍 100% 只读）。
+              </div>
+            )}
             {result.stats_warnings.length > 0 && (
               <div className="text-[11px] text-amber-300">
                 {result.stats_warnings.map((w, i) => (
@@ -483,5 +515,26 @@ export function MergeModal({
         </div>
       </DialogContent>
     </Dialog>
+    <DirectoryBrowserModal
+      open={browseTarget !== null}
+      onOpenChange={(isOpen) => {
+        if (!isOpen) setBrowseTarget(null);
+      }}
+      mode={browseTarget?.kind === 'output' ? 'output_dir' : 'open'}
+      initialPath={
+        browseTarget?.kind === 'source'
+          ? sources[browseTarget.idx] || initialSourcePath
+          : outputDir || defaultExportRoot
+      }
+      title={browseTarget?.kind === 'output' ? '选择合并输出目录' : '选择待合并的 LeRobot 源目录'}
+      onSelect={(selected) => {
+        if (browseTarget?.kind === 'source') {
+          updateSource(browseTarget.idx, selected);
+        } else if (browseTarget?.kind === 'output') {
+          setOutputDir(selected);
+        }
+      }}
+    />
+    </>
   );
 }

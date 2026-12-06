@@ -64,6 +64,8 @@ function StudioWorkbench() {
   const [openError, setOpenError] = useState<string>('');
   const [busyBatch, setBusyBatch] = useState<boolean>(false);
   const [defaultExportRoot, setDefaultExportRoot] = useState<string>('~/.cache/robodata/exports');
+  const [browseEnabled, setBrowseEnabled] = useState<boolean>(true);
+  const [osFamily, setOsFamily] = useState<'windows' | 'macos' | 'linux'>('linux');
   const [toast, setToast] = useState<string>('');
   const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
   const filteredEpisodesRef = useRef<number[]>([]);
@@ -134,6 +136,8 @@ function StudioWorkbench() {
       .health()
       .then((h) => {
         if (h.default_export_root) setDefaultExportRoot(h.default_export_root);
+        if (typeof h.browse_enabled === 'boolean') setBrowseEnabled(h.browse_enabled);
+        if (h.os_family) setOsFamily(h.os_family);
         if (h.initial_open) {
           if (h.initial_open.kind === 'demo') {
             void handleOpenDataset({ kind: 'demo' });
@@ -798,6 +802,9 @@ function StudioWorkbench() {
         onOpenChange={setOpenModal}
         loading={opening}
         error={openError}
+        onClearError={() => setOpenError('')}
+        browseEnabled={browseEnabled}
+        osFamily={osFamily}
         onOpenDataset={(payload) => void handleOpenDataset(payload)}
       />
 

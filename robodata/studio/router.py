@@ -18,12 +18,22 @@ import uuid
 import av
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse, Response, StreamingResponse
+import pyarrow as pa
 from pydantic import BaseModel, Field
+import requests
 
 from ..config import APP_VERSION, RULE_VERSION, runtime_home
 from ..errors import explain_error
 from .engine import NeedsMappingError, get_studio_manager
 from .formats import MissingFormatDependencyError
+from .fs import (
+    browse_directory,
+    detect_os_family,
+    is_loopback_host,
+    is_remote_browse_allowed,
+    list_recent_datasets,
+    normalize_user_path,
+)
 from .merge import merge_lerobot_datasets, probe_merge_sources
 
 router = APIRouter(prefix="/api/studio", tags=["studio"])
@@ -95,14 +105,41 @@ class MergeRunRequest(BaseModel):
 def studio_health():
     initial_kind = os.getenv("ROBODATA_STUDIO_OPEN_KIND", "").strip() or None
     initial_target = os.getenv("ROBODATA_STUDIO_OPEN_TARGET", "").strip() or None
+    bind_host = os.getenv("ROBODATA_WEB_HOST", "127.0.0.1").strip() or "127.0.0.1"
     return {
         "ok": True,
         "version": APP_VERSION,
         "rule_version": RULE_VERSION,
         "studio": "v1",
+        "os_family": detect_os_family(),
+        "host_scope": "loopback" if is_loopback_host(bind_host) else "remote",
+        "browse_enabled": is_remote_browse_allowed(),
         "initial_open": {"kind": initial_kind, "target": initial_target} if initial_kind else None,
         "default_export_root": str((runtime_home() / "exports").resolve()),
     }
+
+
+@router.get("/fs/browse")
+def browse_fs(path: str | None = None, include_files: bool = True, show_hidden: bool = False):
+    if not is_remote_browse_allowed():
+        raise HTTPException(
+            status_code=403,
+            detail="远程监听模式（--host 0.0.0.0）默认关闭服务端目录浏览以保护隐私。推荐改用 ssh -L 端口转发，或在可信内网启动时显式添加 --allow-remote-browse。",
+        )
+    try:
+        return browse_directory(path, include_files=include_files, show_hidden=show_hidden)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=explain_error(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=explain_error(exc)) from exc
+    except (ValueError, OSError) as exc:
+        raise HTTPException(status_code=422, detail=explain_error(exc)) from exc
+
+
+@router.get("/recent")
+def get_recent_datasets():
+    manager = get_studio_manager()
+    return {"items": list_recent_datasets(manager._recipe_cache_root)}
 
 
 @router.get("/sessions")
@@ -116,10 +153,12 @@ async def probe_local_path(request: ProbeRequest):
     try:
         return await asyncio.to_thread(manager.probe_local, request.path)
     except FileNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        raise HTTPException(status_code=404, detail=explain_error(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=explain_error(exc)) from exc
     except MissingFormatDependencyError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except (ValueError, OSError) as exc:
+    except (ValueError, OSError, json.JSONDecodeError, pa.ArrowException, RuntimeError) as exc:
         raise HTTPException(status_code=422, detail=explain_error(exc)) from exc
 
 
@@ -140,12 +179,20 @@ async def open_dataset(request: OpenDatasetRequest):
         )
         return {"status": "ready", **session.snapshot()}
     except NeedsMappingError as exc:
-        return {"status": "needs_mapping", "path": request.path, "probe": exc.probe}
+        return {"status": "needs_mapping", "path": exc.probe.get("path") or request.path, "probe": exc.probe}
     except MissingFormatDependencyError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except FileNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except (ValueError, KeyError, OSError) as exc:
+        raise HTTPException(status_code=404, detail=explain_error(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=explain_error(exc)) from exc
+    except requests.exceptions.HTTPError as exc:
+        status = getattr(getattr(exc, "response", None), "status_code", None)
+        http_code = status if status in {401, 403, 404, 429} else 502
+        raise HTTPException(status_code=http_code, detail=explain_error(exc)) from exc
+    except requests.exceptions.RequestException as exc:
+        raise HTTPException(status_code=503, detail=explain_error(exc)) from exc
+    except (ValueError, KeyError, OSError, json.JSONDecodeError, pa.ArrowException, av.error.FFmpegError, RuntimeError) as exc:
         raise HTTPException(status_code=422, detail=explain_error(exc)) from exc
 
 
@@ -268,6 +315,29 @@ def stream_episode_video(session_id: str, episode_index: int, camera_name: str):
     )
 
 
+@router.get("/sessions/{session_id}/video-frame/{episode_index}/{camera_name:path}/{frame_index}")
+async def stream_video_frame_fallback(session_id: str, episode_index: int, camera_name: str, frame_index: int):
+    """PyAV frame-by-frame JPEG fallback for browsers that cannot natively decode AV1/HEVC."""
+    manager = get_studio_manager()
+    try:
+        jpeg_bytes = await asyncio.to_thread(
+            manager.get_video_frame_jpeg,
+            session_id,
+            episode_index,
+            camera_name,
+            frame_index,
+        )
+    except (KeyError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=404, detail=explain_error(exc) if isinstance(exc, FileNotFoundError) else str(exc)) from exc
+    except (ValueError, OSError, av.error.FFmpegError) as exc:
+        raise HTTPException(status_code=422, detail=explain_error(exc)) from exc
+    return Response(
+        content=jpeg_bytes,
+        media_type="image/jpeg",
+        headers={"Cache-Control": "private, max-age=3600"},
+    )
+
+
 @router.get("/sessions/{session_id}/frames/{episode_index}/{camera_name:path}/{frame_index}")
 async def stream_episode_frame(session_id: str, episode_index: int, camera_name: str, frame_index: int):
     manager = get_studio_manager()
@@ -339,7 +409,10 @@ async def export_dataset(session_id: str, request: ExportRequest):
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     if request.output_dir and request.output_dir.strip():
-        out_path = Path(request.output_dir.strip()).expanduser().resolve()
+        try:
+            out_path = normalize_user_path(request.output_dir)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
     else:
         ts_tag = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
         stamp = f"{session.root_path.name}_curated_{ts_tag}_{uuid.uuid4().hex[:4]}"
@@ -356,8 +429,10 @@ async def export_dataset(session_id: str, request: ExportRequest):
             skip_short=request.skip_short,
             val_ratio=request.val_ratio,
         )
-    except (ValueError, OSError, RuntimeError, av.error.FFmpegError) as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=explain_error(exc)) from exc
+    except (ValueError, OSError, RuntimeError, av.error.FFmpegError, pa.ArrowException) as exc:
+        raise HTTPException(status_code=422, detail=explain_error(exc)) from exc
 
 
 @router.post("/merge/probe")
@@ -365,15 +440,20 @@ async def probe_merge_endpoint(request: MergeProbeRequest):
     try:
         return await asyncio.to_thread(probe_merge_sources, request.sources)
     except FileNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except (ValueError, OSError) as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        raise HTTPException(status_code=404, detail=explain_error(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=explain_error(exc)) from exc
+    except (ValueError, OSError, json.JSONDecodeError, pa.ArrowException, av.error.FFmpegError) as exc:
+        raise HTTPException(status_code=422, detail=explain_error(exc)) from exc
 
 
 @router.post("/merge/run")
 async def run_merge_endpoint(request: MergeRunRequest):
     if request.output_dir and request.output_dir.strip():
-        out_path = Path(request.output_dir.strip()).expanduser().resolve()
+        try:
+            out_path = normalize_user_path(request.output_dir)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
     else:
         ts_tag = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
         out_path = (runtime_home() / "exports" / f"merged_{ts_tag}_{uuid.uuid4().hex[:4]}").resolve()
@@ -394,6 +474,8 @@ async def run_merge_endpoint(request: MergeRunRequest):
             target_height=request.target_height,
         )
     except FileNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except (ValueError, TypeError, OSError, RuntimeError, av.error.FFmpegError) as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        raise HTTPException(status_code=404, detail=explain_error(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=explain_error(exc)) from exc
+    except (ValueError, TypeError, OSError, RuntimeError, av.error.FFmpegError, pa.ArrowException) as exc:
+        raise HTTPException(status_code=422, detail=explain_error(exc)) from exc

@@ -1,5 +1,22 @@
 # 变更记录
 
+## v1.2.0（2026-12-06）· 全平台适配（Windows / macOS / Ubuntu SSH）、零手输目录浏览器与全按钮 1:1 报错核验
+
+- **Windows + macOS Apple Silicon + Ubuntu（桌面 & 无头远程 SSH）三端全适配**：
+  - GitHub CI 正式接入 **`macos-latest`（Apple Silicon ARM64）**，与 Ubuntu / Windows 组成三端全量验证矩阵；
+  - `robodata open` 自动检测无头 Linux / SSH 环境：跳过自动弹浏览器并在终端打印可直接复制的 `ssh -L <port>:127.0.0.1:<port> <user>@<host>` 转发命令；
+  - 默认端口（`8765`）被占用时自动顺延检测 `[port..port+20]` 可用端口并提示，告别端口冲突崩溃；
+  - 前端按操作系统自适应展示快捷键（macOS 显示 `⌘ + Z`）与路径占位示例。
+- **前 5 分钟零阻力开箱体验**：
+  - 新增**服务端可视化目录浏览弹窗**（`/api/studio/fs/browse` + `DirectoryBrowserModal`），支持一键切盘符/`~`/`/Volumes`、自动嗅探标注 `LeRobot / HDF5 / MCAP` 徽标、支持新建输出子目录，全面接入「打开数据集 / 合并批次 / 导出数据集」全部路径框；`127.0.0.1` / `ssh -L` 默认开放，`--host 0.0.0.0` 默认返回 `403` 防局域网隐私泄露（支持显式 `--allow-remote-browse`）；
+  - 新增**最近打开记录**（`/api/studio/recent`），持久化最近 10 个本地/HF 数据集支持一键重开；
+  - 统一路径清洗：自动剥离 Windows「复制文件地址」自带外层引号（`"C:\..."`）、展开 `~` 并兼容 macOS/Linux 终端拖入的转义空格；
+  - 新增**视频解码失败自动降级 PyAV 单帧流**（`/api/studio/sessions/{id}/video-frame/...`）：Safari / 旧浏览器遇到 AV1 等不支持硬解的 MP4 时无缝切换 PyAV 逐帧 JPEG 流并展示 `兼容解码 (PyAV)` 徽标；若视频本身损坏则直显后端真实解码报错，杜绝沉默黑框；
+  - 逻辑导出与安全合并跨盘退化为文件拷贝时显式提示 `cross_device_copy`。
+- **前后端报错 1:1 真实对齐与实机 QA 验收（见 `docs/UX_QA_REPORT_V120.md`）**：
+  - 修复 `OpenDatasetModal` 切换 Tab 残留旧报错与 `DirectoryBrowserModal` 并发目录加载竞态；结构化中文化 HuggingFace 401/403（`HF_TOKEN`）、404、离线/超时（`HF_ENDPOINT`）、损坏 JSON/Parquet/MP4 与权限报错；
+  - 完成 **30/30 零 Mock 全按钮实机巡检**、**16/16 前后端报错 1:1 逐字对照** 与 **1,000 条轨迹（100,000 帧）压测**（`1.43s` 首屏、`+38.3 MB` 内存、`0.12 ms` 切集）。
+
 ## v1.1.1（2026-12-06）· v1.1 红队深审、真数据集压测与实机导播台仿真修复（18 项加固）
 
 - **官方 LeRobot v3.0 `meta/tasks.parquet` 索引格式完全对齐（P0）**：导出与合并现在均按官方 LeRobot v3.0 索引格式（任务文本作为 DataFrame index、`task_index` 为列）写出 `meta/tasks.parquet`；多批次合并直接复用 `load_metadata` 解析出的索引式 `tasks.parquet` 与 v2.x `tasks.jsonl`，完整保留多子任务按帧标签。

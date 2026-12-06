@@ -15,9 +15,11 @@ Performance design:
 from __future__ import annotations
 
 import asyncio
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 import hashlib
+import io
 import json
 import math
 import os
@@ -27,7 +29,9 @@ import time
 from typing import Any
 import uuid
 
+import av
 import numpy as np
+from PIL import Image
 import pyarrow as pa
 import pyarrow.parquet as pq
 
@@ -51,6 +55,7 @@ from .formats import (
     probe_mcap,
     save_mapping,
 )
+from .fs import normalize_user_path, record_recent_dataset
 from .metrics import (
     analyze_episode_table,
     compute_quality_score,
@@ -343,13 +348,16 @@ class StudioSession:
                 meta = cam_meta.get(cam) or {}
                 if self.media_kind == "frames":
                     url = f"/api/studio/sessions/{self.session_id}/frames/{episode_index}/{cam}"
+                    fallback_frame_url = None
                 else:
                     url = f"/api/studio/sessions/{self.session_id}/videos/{episode_index}/{cam}"
+                    fallback_frame_url = f"/api/studio/sessions/{self.session_id}/video-frame/{episode_index}/{cam}"
                 cameras_payload.append({
                     "name": cam,
                     "short_name": cam.split(".")[-1],
                     "media_kind": self.media_kind,
                     "url": url,
+                    "fallback_frame_url": fallback_frame_url,
                     "segment_start": float(seg.get("from_timestamp") or 0.0),
                     "segment_end": float(seg["to_timestamp"]) if seg.get("to_timestamp") is not None else None,
                     "width": meta.get("width", 0),
@@ -402,9 +410,11 @@ class StudioManager:
         self._recipe_cache_root = recipe_cache_root
         self._demo_cache_root = demo_cache_root
         self._mapping_cache_root = mapping_cache_root
+        self._video_frame_cache: OrderedDict[tuple[str, int, str, int], bytes] = OrderedDict()
+        self._video_frame_lock = threading.Lock()
 
     def probe_local(self, path: str) -> dict[str, Any]:
-        root = Path(path.strip()).expanduser().resolve()
+        root = normalize_user_path(path)
         fmt = detect_local_format(root)
         if fmt == "lerobot":
             return {"format_kind": "lerobot", "confident": True, "path": str(root)}
@@ -490,13 +500,13 @@ class StudioManager:
         else:
             if not path or not str(path).strip():
                 raise ValueError("请提供本地数据集路径（支持 LeRobot 目录、.hdf5/.h5 或 .mcap）")
-            root = Path(path.strip()).expanduser().resolve()
+            root = normalize_user_path(path)
             local_fmt = detect_local_format(root)
             label = root.name or str(root)
             repo_or_path = str(root)
 
         if local_fmt in {"hdf5", "mcap"}:
-            return self._open_frame_dataset(
+            session = self._open_frame_dataset(
                 root=root,
                 fmt=local_fmt,
                 label=label,
@@ -506,6 +516,16 @@ class StudioManager:
                 force_probe=force_probe,
                 start_deep_scan=start_deep_scan,
             )
+            if kind in {"local", "hf_repo"}:
+                record_recent_dataset(
+                    kind=kind,
+                    target=repo_or_path,
+                    label=session.label,
+                    format_version=session.format_version,
+                    episode_count=len(session.episodes),
+                    cache_root=self._recipe_cache_root,
+                )
+            return session
 
         t0 = time.perf_counter()
         metadata = load_metadata(root, allow_generic_v2=True, allow_no_video=True)
@@ -713,6 +733,16 @@ class StudioManager:
         if should_scan:
             self._start_stage2_scan(session, all_indices)
 
+        if kind in {"local", "hf_repo"}:
+            record_recent_dataset(
+                kind=kind,
+                target=repo_or_path,
+                label=session.label,
+                format_version=session.format_version,
+                episode_count=len(session.episodes),
+                cache_root=self._recipe_cache_root,
+            )
+
         return session
 
     def _open_frame_dataset(
@@ -840,6 +870,77 @@ class StudioManager:
         if should_scan:
             self._start_stage2_scan(session, all_indices)
         return session
+
+    def get_video_frame_jpeg(self, session_id: str, episode_index: int, camera_name: str, frame_index: int) -> bytes:
+        """PyAV software-decoded single-frame JPEG fallback for browsers that cannot natively decode AV1/HEVC."""
+        cache_key = (session_id, int(episode_index), camera_name, int(frame_index))
+        with self._video_frame_lock:
+            hit = self._video_frame_cache.get(cache_key)
+            if hit is not None:
+                self._video_frame_cache.move_to_end(cache_key)
+                return hit
+
+        session = self.get_session(session_id)
+        with session._lock:
+            cached = session.episodes_cache.get(episode_index)
+            if cached is None:
+                raise KeyError(f"未找到轨迹 #{episode_index}")
+            video_path = (cached.get("camera_paths") or {}).get(camera_name)
+            if video_path is None:
+                raise KeyError(f"未找到相机 {camera_name}")
+            seg = (cached.get("camera_segments") or {}).get(camera_name) or {}
+            fps = float(session.fps or 30.0)
+            seg_start = float(seg.get("from_timestamp") or 0.0)
+            seg_end = float(seg["to_timestamp"]) if seg.get("to_timestamp") is not None else None
+            ts_arr = cached.get("timestamps")
+            if ts_arr is not None and len(ts_arr) > 0:
+                clamped_f = max(0, min(len(ts_arr) - 1, int(frame_index)))
+                t0 = float(ts_arr[0]) if math.isfinite(float(ts_arr[0])) else 0.0
+                raw_t = float(ts_arr[clamped_f]) if math.isfinite(float(ts_arr[clamped_f])) else (clamped_f / max(fps, 1.0))
+                rel_t = max(0.0, raw_t - t0)
+            else:
+                rel_t = max(0, int(frame_index)) / max(fps, 1.0)
+
+        resolved = Path(video_path).resolve()
+        if not resolved.is_file():
+            raise FileNotFoundError(f"视频文件不存在：{resolved.name}")
+
+        target_ts = seg_start + rel_t
+        if seg_end is not None and math.isfinite(seg_end):
+            target_ts = min(target_ts, max(seg_start, seg_end - 0.5 / max(fps, 1.0)))
+
+        chosen_rgb: np.ndarray | None = None
+        try:
+            with av.open(str(resolved)) as container:
+                stream = container.streams.video[0]
+                tb = float(stream.time_base) if stream.time_base else (1.0 / max(fps, 1.0))
+                seek_s = max(0.0, target_ts - 1.5 / max(fps, 1.0))
+                if seek_s > 0.1:
+                    try:
+                        container.seek(int(seek_s / tb), stream=stream, backward=True, any_frame=False)
+                    except av.error.FFmpegError:
+                        container.seek(0, stream=stream)
+                for frame in container.decode(stream):
+                    chosen_rgb = frame.to_ndarray(format="rgb24")
+                    if frame.pts is not None and frame.time_base is not None:
+                        pts_s = float(frame.pts * frame.time_base)
+                        if pts_s >= target_ts - (0.35 / max(fps, 1.0)):
+                            break
+        except av.error.FFmpegError as exc:
+            raise ValueError(f"PyAV 解码视频帧失败（文件可能损坏或编码异常）：{resolved.name}") from exc
+
+        if chosen_rgb is None:
+            raise ValueError(f"视频中未解码出有效画面：{resolved.name}")
+
+        buf = io.BytesIO()
+        Image.fromarray(chosen_rgb).save(buf, format="JPEG", quality=82)
+        jpeg_bytes = buf.getvalue()
+        with self._video_frame_lock:
+            self._video_frame_cache[cache_key] = jpeg_bytes
+            self._video_frame_cache.move_to_end(cache_key)
+            while len(self._video_frame_cache) > 64:
+                self._video_frame_cache.popitem(last=False)
+        return jpeg_bytes
 
     def get_frame_jpeg(self, session_id: str, episode_index: int, camera_name: str, frame_index: int) -> bytes:
         session = self.get_session(session_id)

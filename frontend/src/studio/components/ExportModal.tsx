@@ -5,6 +5,7 @@ import {
   Copy,
   Download,
   FileJson,
+  FolderSearch,
   HardDrive,
   Layers,
   Loader2,
@@ -18,6 +19,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from '../../components/ui/input';
 import { cn } from '../../lib/utils';
 import type { ExportResponse, StudioSessionSnapshot } from '../types';
+import { DirectoryBrowserModal } from './DirectoryBrowserModal';
 
 interface ExportModalProps {
   open: boolean;
@@ -52,6 +54,7 @@ export function ExportModal({
   const [result, setResult] = useState<ExportResponse | null>(null);
   const [error, setError] = useState('');
   const [copiedCmd, setCopiedCmd] = useState(false);
+  const [browseOpen, setBrowseOpen] = useState(false);
 
   useEffect(() => {
     if (open) {
@@ -111,6 +114,7 @@ export function ExportModal({
   };
 
   return (
+    <>
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
@@ -321,11 +325,17 @@ export function ExportModal({
           <label className="text-xs font-medium text-[var(--fg-secondary)]">
             目标导出目录（留空则自动生成在默认导出目录）
           </label>
-          <Input
-            value={outputDir}
-            onChange={(e) => setOutputDir(e.target.value)}
-            placeholder={`留空默认写入 ${defaultExportRoot}`}
-          />
+          <div className="flex items-center gap-1.5">
+            <Input
+              value={outputDir}
+              onChange={(e) => setOutputDir(e.target.value)}
+              placeholder={`留空默认写入 ${defaultExportRoot}`}
+            />
+            <Button type="button" variant="secondary" size="sm" onClick={() => setBrowseOpen(true)}>
+              <FolderSearch className="h-3.5 w-3.5 text-sky-400" />
+              <span>浏览…</span>
+            </Button>
+          </div>
         </div>
 
         {/* Official CLI Command Copy Box */}
@@ -377,6 +387,11 @@ export function ExportModal({
                 meta/stats.json 已重算 · 时间戳自检 {result.timestamp_verification?.ok ? 'PASS' : 'WARN'}
               </span>
             </div>
+            {result.cross_device_copy && (
+              <div className="text-[11px] text-amber-300">
+                ℹ 检测到跨磁盘导出，无法使用硬链接，已自动切换为安全文件拷贝（原目录仍 100% 只读）。
+              </div>
+            )}
             {result.stats_warnings && result.stats_warnings.length > 0 && (
               <div className="mt-1 space-y-0.5 rounded bg-amber-500/15 px-2 py-1.5 text-[11px] text-amber-300">
                 {result.stats_warnings.map((w, i) => (
@@ -408,5 +423,14 @@ export function ExportModal({
         </div>
       </DialogContent>
     </Dialog>
+    <DirectoryBrowserModal
+      open={browseOpen}
+      onOpenChange={setBrowseOpen}
+      mode="output_dir"
+      initialPath={outputDir || defaultExportRoot}
+      title="选择清洗数据集导出目录"
+      onSelect={(selected) => setOutputDir(selected)}
+    />
+    </>
   );
 }

@@ -3,9 +3,11 @@ import type {
   DecisionState,
   ExportResponse,
   FieldMapping,
+  FsBrowseResponse,
   MergeProbeResponse,
   MergeRunResponse,
   OpenDatasetResponse,
+  RecentDatasetEntry,
   StudioEpisodeDetail,
   StudioEpisodeSummary,
   StudioHealthResponse,
@@ -54,6 +56,15 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 
 export const studioApi = {
   health: () => requestJson<StudioHealthResponse>('/api/studio/health'),
+
+  browseFs: (path?: string, includeFiles = true) => {
+    const params = new URLSearchParams();
+    if (path && path.trim()) params.set('path', path.trim());
+    params.set('include_files', includeFiles ? 'true' : 'false');
+    return requestJson<FsBrowseResponse>(`/api/studio/fs/browse?${params.toString()}`);
+  },
+
+  recentDatasets: () => requestJson<{ items: RecentDatasetEntry[] }>('/api/studio/recent'),
 
   open: (payload: {
     kind: 'local' | 'hf_repo' | 'demo';

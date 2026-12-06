@@ -37,6 +37,7 @@ from .curation import (
     verify_exported_timestamps,
     write_lerobot_v3_tasks_parquet,
 )
+from .fs import normalize_user_path
 
 
 def _inspect_mp4_brief(mp4_path: Path) -> dict[str, Any]:
@@ -66,7 +67,7 @@ def _inspect_mp4_brief(mp4_path: Path) -> dict[str, Any]:
 
 
 def _read_source_summary(root: Path) -> dict[str, Any]:
-    resolved = root.expanduser().resolve()
+    resolved = normalize_user_path(root)
     if not resolved.is_dir():
         raise FileNotFoundError(f"未找到数据集目录：{resolved}")
     meta = load_metadata(resolved, allow_generic_v2=True, allow_no_video=True)
@@ -284,8 +285,8 @@ def merge_lerobot_datasets(
         raise ValueError("验证集比例 val_ratio 必须在 [0.0, 0.5) 之间")
     min_frames = max(1, int(min_frames))
 
-    resolved_sources = [Path(p).expanduser().resolve() for p in source_paths]
-    target = Path(output_dir).expanduser().resolve()
+    resolved_sources = [normalize_user_path(p) for p in source_paths]
+    target = normalize_user_path(output_dir)
     for src in resolved_sources:
         if target == src or target.is_relative_to(src) or src.is_relative_to(target):
             raise ValueError(f"输出目录不能与源数据目录重合或嵌套：{src}")
@@ -735,4 +736,5 @@ def merge_lerobot_datasets(
         "stats_warnings": stats_warnings,
         "timestamp_verification": ts_verify,
         "video_link_modes": sorted(link_modes),
+        "cross_device_copy": "copy" in link_modes,
     }

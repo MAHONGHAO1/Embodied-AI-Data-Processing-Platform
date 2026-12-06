@@ -1,15 +1,22 @@
-import { useState } from 'react';
-import { CloudDownload, FolderOpen, Loader2, Sparkles } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Clock, CloudDownload, FolderOpen, FolderSearch, Loader2, Sparkles } from 'lucide-react';
+import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../../components/ui/dialog';
 import { Input } from '../../components/ui/input';
 import { cn } from '../../lib/utils';
+import { studioApi } from '../api';
+import type { RecentDatasetEntry } from '../types';
+import { DirectoryBrowserModal } from './DirectoryBrowserModal';
 
 interface OpenDatasetModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   loading: boolean;
   error: string;
+  onClearError?: () => void;
+  browseEnabled?: boolean;
+  osFamily?: 'windows' | 'macos' | 'linux';
   onOpenDataset: (payload: {
     kind: 'local' | 'hf_repo' | 'demo';
     path?: string;
@@ -24,154 +31,243 @@ export function OpenDatasetModal({
   onOpenChange,
   loading,
   error,
+  onClearError,
+  browseEnabled = true,
+  osFamily = 'linux',
   onOpenDataset,
 }: OpenDatasetModalProps) {
   const [tab, setTab] = useState<'demo' | 'local' | 'hf_repo'>('demo');
   const [localPath, setLocalPath] = useState('');
   const [hfRepo, setHfRepo] = useState('lerobot/aloha_static_coffee');
   const [maxEpisodes, setMaxEpisodes] = useState('10');
+  const [recent, setRecent] = useState<RecentDatasetEntry[]>([]);
+  const [browseOpen, setBrowseOpen] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    onClearError?.();
+    studioApi
+      .recentDatasets()
+      .then((res) => setRecent(res.items || []))
+      .catch(() => setRecent([]));
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const handleSwitchTab = (next: 'demo' | 'local' | 'hf_repo') => {
+    setTab(next);
+    onClearError?.();
+  };
+
+  const localPlaceholder =
+    osFamily === 'windows'
+      ? '例如：C:\\data\\aloha_hdf5 或 C:\\bags\\demo.mcap 或 C:\\data\\so100'
+      : osFamily === 'macos'
+        ? '例如：~/datasets/aloha_hdf5 或 /Users/you/bags/demo.mcap'
+        : '例如：~/datasets/aloha_hdf5 或 /data/bags/demo.mcap 或 /data/so100';
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg">
-        <DialogHeader>
-          <DialogTitle>零拷贝秒开具身数据集</DialogTitle>
-          <DialogDescription>
-            原目录 100% 只读不复制文件，首屏毫秒级出 17 项体检评分与首尾死区裁剪建议。
-          </DialogDescription>
-        </DialogHeader>
+    <>
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>零拷贝秒开具身数据集</DialogTitle>
+            <DialogDescription>
+              原目录 100% 只读不复制文件，首屏毫秒级出 17 项体检评分与首尾死区裁剪建议。
+            </DialogDescription>
+          </DialogHeader>
 
-        {/* Source Kind Tabs */}
-        <div className="mb-4 grid grid-cols-3 gap-1.5 rounded-lg bg-[var(--bg-muted)] p-1 text-xs">
-          {(
-            [
-              ['demo', '内置坏片 Demo', Sparkles],
-              ['local', '本地目录', FolderOpen],
-              ['hf_repo', 'HuggingFace', CloudDownload],
-            ] as const
-          ).map(([key, label, Icon]) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setTab(key)}
-              className={cn(
-                'flex items-center justify-center gap-1.5 rounded-md py-1.5 font-medium transition-colors cursor-pointer',
-                tab === key
-                  ? 'bg-[var(--bg-elevated)] text-[var(--fg-primary)] shadow-xs'
-                  : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]',
-              )}
-            >
-              <Icon className="h-3.5 w-3.5" />
-              <span>{label}</span>
-            </button>
-          ))}
-        </div>
-
-        {tab === 'demo' && (
-          <div className="space-y-3">
-            <div className="rounded-lg border border-sky-500/25 bg-sky-500/8 p-3 text-xs leading-relaxed text-[var(--fg-secondary)]">
-              <div className="font-semibold text-[var(--fg-primary)]">SO-100 双相机内置坏片演示集（12 条轨迹）</div>
-              <p className="mt-1">
-                包含真实构造的 <strong>相机黑屏</strong>、<strong>关节单帧毛刺</strong>、<strong>死锁不动</strong>、
-                <strong>首尾超长发呆死区</strong>、<strong>遥操作高频手抖 Jerk</strong>、<strong>夹爪反复抽搐</strong> 以及 5 条干净演示，打开即可体验坏片置顶与快捷键裁剪。
-              </p>
-            </div>
-            <Button
-              variant="default"
-              size="md"
-              className="w-full"
-              disabled={loading}
-              onClick={() => onOpenDataset({ kind: 'demo' })}
-            >
-              {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
-              <span>{loading ? '正在秒开演示集…' : '一键秒开内置坏片 Demo'}</span>
-            </Button>
-          </div>
-        )}
-
-        {tab === 'local' && (
-          <form
-            className="space-y-3"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!localPath.trim()) return;
-              onOpenDataset({ kind: 'local', path: localPath.trim() });
-            }}
-          >
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-[var(--fg-secondary)]">
-                本地路径（支持 LeRobot v2/v3 目录、ALOHA/Robomimic .hdf5、ROS 2 .mcap）
-              </label>
-              <Input
-                value={localPath}
-                onChange={(e) => setLocalPath(e.target.value)}
-                placeholder="例如：C:\data\aloha_hdf5 或 C:\bags\demo.mcap 或 C:\data\so100"
-                autoFocus
-              />
-              <p className="text-[11px] text-[var(--fg-muted)]">
-                主流格式自动匹配免配置直开；自定义 HDF5 / MCAP 字段将弹出 3 秒下拉指认卡，源目录 100% 只读。
-              </p>
-            </div>
-            <div className="flex gap-2">
-              <Button type="submit" variant="default" size="md" className="flex-1" disabled={loading || !localPath.trim()}>
-                {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <FolderOpen className="h-4 w-4" />}
-                <span>{loading ? '正在嗅探与读取…' : '零拷贝秒开本地数据'}</span>
-              </Button>
-              <Button
+          {/* Source Kind Tabs */}
+          <div className="mb-4 grid grid-cols-3 gap-1.5 rounded-lg bg-[var(--bg-muted)] p-1 text-xs">
+            {(
+              [
+                ['demo', '内置坏片 Demo', Sparkles],
+                ['local', '本地目录', FolderOpen],
+                ['hf_repo', 'HuggingFace', CloudDownload],
+              ] as const
+            ).map(([key, label, Icon]) => (
+              <button
+                key={key}
                 type="button"
-                variant="secondary"
-                size="md"
-                disabled={loading || !localPath.trim()}
-                onClick={() => onOpenDataset({ kind: 'local', path: localPath.trim(), force_probe: true })}
-                title="强制弹出字段/Topic 映射指认卡"
+                onClick={() => handleSwitchTab(key)}
+                className={cn(
+                  'flex items-center justify-center gap-1.5 rounded-md py-1.5 font-medium transition-colors cursor-pointer',
+                  tab === key
+                    ? 'bg-[var(--bg-elevated)] text-[var(--fg-primary)] shadow-xs'
+                    : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]',
+                )}
               >
-                手动映射
+                <Icon className="h-3.5 w-3.5" />
+                <span>{label}</span>
+              </button>
+            ))}
+          </div>
+
+          {tab === 'demo' && (
+            <div className="space-y-3">
+              <div className="rounded-lg border border-sky-500/25 bg-sky-500/8 p-3 text-xs leading-relaxed text-[var(--fg-secondary)]">
+                <div className="font-semibold text-[var(--fg-primary)]">SO-100 双相机内置坏片演示集（12 条轨迹）</div>
+                <p className="mt-1">
+                  包含真实构造的 <strong>相机黑屏</strong>、<strong>关节单帧毛刺</strong>、<strong>死锁不动</strong>、
+                  <strong>首尾超长发呆死区</strong>、<strong>遥操作高频手抖 Jerk</strong>、<strong>夹爪反复抽搐</strong> 以及 5 条干净演示，打开即可体验坏片置顶与快捷键裁剪。
+                </p>
+              </div>
+              <Button
+                variant="default"
+                size="md"
+                className="w-full"
+                disabled={loading}
+                onClick={() => onOpenDataset({ kind: 'demo' })}
+              >
+                {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+                <span>{loading ? '正在秒开演示集…' : '一键秒开内置坏片 Demo'}</span>
               </Button>
             </div>
-          </form>
-        )}
+          )}
 
-        {tab === 'hf_repo' && (
-          <form
-            className="space-y-3"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!hfRepo.trim()) return;
-              const maxN = Number(maxEpisodes) > 0 ? Number(maxEpisodes) : 10;
-              onOpenDataset({ kind: 'hf_repo', hf_repo: hfRepo.trim(), max_episodes: maxN });
-            }}
-          >
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-[var(--fg-secondary)]">HuggingFace 数据集仓库 ID</label>
-              <Input
-                value={hfRepo}
-                onChange={(e) => setHfRepo(e.target.value)}
-                placeholder="lerobot/aloha_static_coffee"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-[var(--fg-secondary)]">抽检前 N 条轨迹（快速预览）</label>
-              <Input
-                type="number"
-                min={1}
-                max={200}
-                value={maxEpisodes}
-                onChange={(e) => setMaxEpisodes(e.target.value)}
-              />
-            </div>
-            <Button type="submit" variant="default" size="md" className="w-full" disabled={loading || !hfRepo.trim()}>
-              {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <CloudDownload className="h-4 w-4" />}
-              <span>{loading ? '正在拉取并体检…' : '在线拉取并秒开'}</span>
-            </Button>
-          </form>
-        )}
+          {tab === 'local' && (
+            <form
+              className="space-y-3"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!localPath.trim()) return;
+                onOpenDataset({ kind: 'local', path: localPath.trim() });
+              }}
+            >
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-[var(--fg-secondary)]">
+                  本地路径（支持 LeRobot v2/v3 目录、ALOHA/Robomimic .hdf5、ROS 2 .mcap）
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <Input
+                    value={localPath}
+                    onChange={(e) => setLocalPath(e.target.value)}
+                    placeholder={localPlaceholder}
+                    autoFocus
+                  />
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="md"
+                    disabled={loading}
+                    onClick={() => setBrowseOpen(true)}
+                    title={
+                      browseEnabled
+                        ? '可视化浏览目录或 .hdf5 / .mcap 文件'
+                        : '远程监听默认关闭目录浏览，点击查看安全提示'
+                    }
+                  >
+                    <FolderSearch className="h-4 w-4 text-sky-400" />
+                    <span>浏览…</span>
+                  </Button>
+                </div>
+                <p className="text-[11px] text-[var(--fg-muted)]">
+                  可直接粘贴 Windows「复制文件地址」带引号路径或 ~/ 路径；源目录 100% 只读。
+                </p>
+              </div>
+              <div className="flex gap-2">
+                <Button type="submit" variant="default" size="md" className="flex-1" disabled={loading || !localPath.trim()}>
+                  {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <FolderOpen className="h-4 w-4" />}
+                  <span>{loading ? '正在嗅探与读取…' : '零拷贝秒开本地数据'}</span>
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="md"
+                  disabled={loading || !localPath.trim()}
+                  onClick={() => onOpenDataset({ kind: 'local', path: localPath.trim(), force_probe: true })}
+                  title="强制弹出字段/Topic 映射指认卡"
+                >
+                  手动映射
+                </Button>
+              </div>
+            </form>
+          )}
 
-        {error && (
-          <div className="mt-3 rounded-md border border-[var(--danger)]/35 bg-[var(--danger-soft)] px-3 py-2 text-xs text-[var(--danger)]">
-            {error}
-          </div>
-        )}
-      </DialogContent>
-    </Dialog>
+          {tab === 'hf_repo' && (
+            <form
+              className="space-y-3"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!hfRepo.trim()) return;
+                const maxN = Math.max(1, Math.min(5000, Number(maxEpisodes) || 10));
+                onOpenDataset({ kind: 'hf_repo', hf_repo: hfRepo.trim(), max_episodes: maxN });
+              }}
+            >
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-[var(--fg-secondary)]">HuggingFace 数据集仓库 ID</label>
+                <Input
+                  value={hfRepo}
+                  onChange={(e) => setHfRepo(e.target.value)}
+                  placeholder="lerobot/aloha_static_coffee"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-[var(--fg-secondary)]">抽检前 N 条轨迹（快速预览）</label>
+                <Input
+                  type="number"
+                  min={1}
+                  max={5000}
+                  value={maxEpisodes}
+                  onChange={(e) => setMaxEpisodes(e.target.value)}
+                />
+              </div>
+              <Button type="submit" variant="default" size="md" className="w-full" disabled={loading || !hfRepo.trim()}>
+                {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <CloudDownload className="h-4 w-4" />}
+                <span>{loading ? '正在拉取并体检…' : '在线拉取并秒开'}</span>
+              </Button>
+            </form>
+          )}
+
+          {/* Recent Datasets Quick Picker */}
+          {recent.length > 0 && (
+            <div className="mt-4 space-y-1.5 border-t border-[var(--border-subtle)] pt-3">
+              <div className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--fg-muted)]">
+                <Clock className="h-3 w-3" />
+                <span>最近打开</span>
+              </div>
+              <div className="max-h-28 space-y-1 overflow-y-auto">
+                {recent.slice(0, 5).map((item) => (
+                  <button
+                    key={`${item.kind}:${item.target}`}
+                    type="button"
+                    disabled={loading}
+                    onClick={() => {
+                      if (item.kind === 'hf_repo') {
+                        onOpenDataset({ kind: 'hf_repo', hf_repo: item.target });
+                      } else {
+                        onOpenDataset({ kind: 'local', path: item.target });
+                      }
+                    }}
+                    className="flex w-full items-center justify-between gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 px-2.5 py-1.5 text-left text-[11px] hover:border-sky-500/45 hover:bg-[var(--bg-elevated)] cursor-pointer"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate font-medium text-[var(--fg-primary)]">{item.label}</div>
+                      <div className="truncate font-mono text-[10px] text-[var(--fg-muted)]">{item.target}</div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      {item.format_version && <Badge variant="default">{item.format_version}</Badge>}
+                      {item.exists === false && <Badge variant="error">已移动</Badge>}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {error && (
+            <div className="mt-3 rounded-md border border-[var(--danger)]/35 bg-[var(--danger-soft)] px-3 py-2 text-xs text-[var(--danger)]">
+              {error}
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      <DirectoryBrowserModal
+        open={browseOpen}
+        onOpenChange={setBrowseOpen}
+        mode="open"
+        initialPath={localPath}
+        onSelect={(selected) => setLocalPath(selected)}
+      />
+    </>
   );
 }

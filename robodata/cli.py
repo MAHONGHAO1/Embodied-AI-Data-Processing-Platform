@@ -124,8 +124,13 @@ def main(argv=None):
     open_cmd.add_argument("--hf-repo", default=None,
                           help="直接拉取并打开 HuggingFace 数据集（如 lerobot/aloha_static_coffee）")
     open_cmd.add_argument("--host", default="127.0.0.1", help="监听地址（默认 127.0.0.1）")
-    open_cmd.add_argument("--port", type=int, default=8765, help="监听端口（默认 8765）")
+    open_cmd.add_argument("--port", type=int, default=8765, help="监听端口（默认 8765，占用时自动顺延）")
     open_cmd.add_argument("--no-browser", action="store_true", help="仅启动服务，不自动弹出浏览器")
+    open_cmd.add_argument(
+        "--allow-remote-browse",
+        action="store_true",
+        help="配合 --host 0.0.0.0 显式允许局域网目录浏览（仅建议可信内网使用；公网/远程推荐 ssh -L）",
+    )
     merge_cmd = sub.add_parser(
         "merge",
         help="多批次安全合并多个 LeRobot 数据集（支持相机重映射、自动重算 stats.json、规避 FrameTimestampError）",
@@ -560,6 +565,13 @@ def main(argv=None):
             import os
             import threading
             import webbrowser
+            from .studio.fs import (
+                format_ssh_tunnel_hint,
+                is_headless_or_ssh,
+                is_loopback_host,
+                normalize_user_path,
+                pick_available_port,
+            )
             try:
                 import uvicorn
             except ModuleNotFoundError:
@@ -569,8 +581,17 @@ def main(argv=None):
                 )
                 return 1
 
+            chosen_port, shifted = pick_available_port(args.host, args.port)
+            if shifted:
+                print(f"提示：端口 {args.port} 已被占用，已自动顺延至 {chosen_port}", flush=True)
+
             os.environ["ROBODATA_WEB_HOST"] = args.host
-            os.environ["ROBODATA_WEB_PORT"] = str(args.port)
+            os.environ["ROBODATA_WEB_PORT"] = str(chosen_port)
+            if args.allow_remote_browse:
+                os.environ["ROBODATA_ALLOW_REMOTE_BROWSE"] = "1"
+            else:
+                os.environ.pop("ROBODATA_ALLOW_REMOTE_BROWSE", None)
+
             if args.hf_repo:
                 os.environ["ROBODATA_STUDIO_OPEN_KIND"] = "hf_repo"
                 os.environ["ROBODATA_STUDIO_OPEN_TARGET"] = args.hf_repo.strip()
@@ -580,17 +601,28 @@ def main(argv=None):
                     os.environ["ROBODATA_STUDIO_OPEN_TARGET"] = "demo"
                 else:
                     os.environ["ROBODATA_STUDIO_OPEN_KIND"] = "local"
-                    os.environ["ROBODATA_STUDIO_OPEN_TARGET"] = str(Path(args.target).expanduser().resolve())
+                    os.environ["ROBODATA_STUDIO_OPEN_TARGET"] = str(normalize_user_path(args.target))
             else:
                 os.environ.pop("ROBODATA_STUDIO_OPEN_KIND", None)
                 os.environ.pop("ROBODATA_STUDIO_OPEN_TARGET", None)
 
             browser_host = "127.0.0.1" if args.host in {"0.0.0.0", "::", ""} else args.host
-            url = f"http://{browser_host}:{args.port}"
-            print(f"RoboData Studio 已启动：{url}（监听 {args.host}:{args.port}）", flush=True)
-            if not args.no_browser:
+            url = f"http://{browser_host}:{chosen_port}"
+            headless_ssh = is_headless_or_ssh()
+            print(f"RoboData Studio 已启动：{url}（监听 {args.host}:{chosen_port}）", flush=True)
+            if headless_ssh:
+                print(
+                    f"检测到无头/SSH 环境，已跳过自动弹浏览器。请在本机终端执行转发后访问 {url}：\n  {format_ssh_tunnel_hint(chosen_port)}",
+                    flush=True,
+                )
+            elif not is_loopback_host(args.host) and not args.allow_remote_browse:
+                print(
+                    "安全提示：--host 非本机回环时默认关闭目录浏览器（推荐改用 ssh -L，或在可信内网加 --allow-remote-browse）。",
+                    flush=True,
+                )
+            if not args.no_browser and not headless_ssh:
                 threading.Timer(0.9, lambda: webbrowser.open(url)).start()
-            uvicorn.run("robodata.web:app", host=args.host, port=args.port, reload=False)
+            uvicorn.run("robodata.web:app", host=args.host, port=chosen_port, reload=False)
             return 0
         elif args.command == "check":
             from .runtime import get_run, start_run

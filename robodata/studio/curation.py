@@ -28,6 +28,7 @@ import pyarrow.parquet as pq
 import uuid
 
 from ..config import APP_VERSION, RULE_VERSION, runtime_home
+from .fs import normalize_user_path
 
 
 def recipe_path_for(session_id: str, cache_root: Path | None = None) -> Path:
@@ -664,8 +665,8 @@ def export_clean_lerobot_v3(
         raise ValueError("验证集比例 val_ratio 必须在 [0.0, 0.5) 之间")
     min_frames = max(1, int(min_frames))
 
-    source_root = Path(session_meta["root_path"]).expanduser().resolve()
-    target = Path(output_dir).expanduser().resolve()
+    source_root = normalize_user_path(session_meta["root_path"])
+    target = normalize_user_path(output_dir)
     if target == source_root or target.is_relative_to(source_root) or source_root.is_relative_to(target):
         raise ValueError("导出目标目录不能与原始数据目录重合或嵌套，以确保原始数据 100% 只读安全")
     if target.exists():
@@ -1191,5 +1192,6 @@ def export_clean_lerobot_v3(
         "stats_warnings": stats_warnings,
         "timestamp_verification": ts_verify,
         "video_link_modes": sorted(link_modes),
+        "cross_device_copy": "copy" in link_modes,
         "summary": summary,
     }

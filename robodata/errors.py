@@ -19,9 +19,15 @@ def explain_error(exc: BaseException, context: str = "") -> str:
     in a collapsed diagnostic section when the exact library message is useful.
     """
     if isinstance(exc, FileNotFoundError):
-        message = "所需文件不存在。请检查数据目录，并重新获取缺失的样本文件。"
+        if re.search(r"[\u4e00-\u9fff]", str(exc)):
+            message = str(exc)
+        else:
+            message = "所需文件或目录不存在。请检查路径是否正确，或确认文件未被移动。"
     elif isinstance(exc, PermissionError):
-        message = "没有权限访问文件，或文件正被其他程序占用。请检查目录权限并关闭占用程序。"
+        if re.search(r"[\u4e00-\u9fff]", str(exc)):
+            message = str(exc)
+        else:
+            message = "没有权限访问文件或目录，或文件正被其他程序占用。请检查目录权限并关闭占用程序。"
     elif isinstance(exc, json.JSONDecodeError):
         message = f"元数据不是有效的 JSON 格式，错误位于第 {exc.lineno} 行、第 {exc.colno} 列。请检查文件内容或重新获取样本。"
     elif isinstance(exc, UnicodeError):
@@ -31,18 +37,22 @@ def explain_error(exc: BaseException, context: str = "") -> str:
     elif isinstance(exc, requests.exceptions.SSLError):
         message = "下载连接的证书校验失败。请检查网络或代理配置后重试。"
     elif isinstance(exc, requests.exceptions.Timeout):
-        message = "操作超时。请检查网络和代理是否可用，稍后重试；已完整获取的文件可以复用。"
+        message = "网络请求超时。请检查网络、代理或设置镜像端点（HF_ENDPOINT）后重试。"
     elif isinstance(exc, TimeoutError):
         message = "操作超时。请查看运行记录中的节点、超时参数和原始错误详情。"
     elif isinstance(exc, requests.exceptions.HTTPError):
         status = getattr(getattr(exc, "response", None), "status_code", None)
-        reasons = {401: "数据源要求身份验证", 403: "数据源拒绝访问", 404: "数据源中找不到所需文件",
-                   429: "访问过于频繁，数据源暂时限制请求"}
+        reasons = {
+            401: "数据源要求身份验证（私有/受限仓库请先配置 HF_TOKEN）",
+            403: "数据源拒绝访问（私有/受限仓库请先申请权限并配置 HF_TOKEN）",
+            404: "数据源中找不到该仓库或所需文件（请核对仓库名与分支）",
+            429: "访问过于频繁，数据源暂时限制请求",
+        }
         reason = reasons.get(status, "数据源返回请求错误")
         code = f"（HTTP {status}）" if status is not None else ""
-        message = f"{reason}{code}。请稍后重试，并确认固定版本仍可访问。"
+        message = f"{reason}{code}。"
     elif isinstance(exc, requests.exceptions.ConnectionError):
-        message = "无法连接数据源。请检查网络和代理是否可用，然后重试。"
+        message = "无法连接远端数据源。请检查网络连接、代理或镜像配置（HF_ENDPOINT）后重试。"
     elif isinstance(exc, requests.exceptions.RequestException):
         message = "下载请求未完成。请检查网络连接，稍后重试；已完整获取的文件可以复用。"
     elif isinstance(exc, av.error.FFmpegError):

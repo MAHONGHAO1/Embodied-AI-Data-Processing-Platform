@@ -53,6 +53,7 @@ export interface StudioCameraStream {
   short_name: string;
   media_kind?: 'video' | 'frames';
   url: string;
+  fallback_frame_url?: string | null;
   segment_start: number;
   segment_end: number | null;
   width: number;
@@ -65,6 +66,8 @@ export interface StudioCameraStream {
 export interface StudioEpisodeDetail extends StudioEpisodeSummary {
   decision: DecisionState;
   trim: [number, number] | null;
+  task_override?: string | null;
+  segments?: SubtaskSegment[];
   channel_names: string[];
   timestamps: number[];
   frame_indices: number[];
@@ -183,8 +186,40 @@ export interface StudioHealthResponse {
   version: string;
   rule_version: string;
   studio: string;
+  os_family?: 'windows' | 'macos' | 'linux';
+  host_scope?: 'loopback' | 'remote';
+  browse_enabled?: boolean;
   initial_open: { kind: 'local' | 'hf_repo' | 'demo'; target: string } | null;
   default_export_root: string;
+}
+
+export interface FsBrowseEntry {
+  name: string;
+  path: string;
+  kind: 'dir' | 'file';
+  badge?: 'lerobot' | 'hdf5' | 'mcap' | null;
+  size_mb?: number | null;
+}
+
+export interface FsBrowseResponse {
+  current_path: string;
+  parent_path: string | null;
+  current_badge?: 'lerobot' | 'hdf5' | 'mcap' | null;
+  os_family: 'windows' | 'macos' | 'linux';
+  platform: string;
+  roots: Array<{ label: string; path: string }>;
+  entries: FsBrowseEntry[];
+  truncated: boolean;
+}
+
+export interface RecentDatasetEntry {
+  kind: 'local' | 'hf_repo';
+  target: string;
+  label: string;
+  format_version: string;
+  episode_count: number;
+  opened_at: string;
+  exists?: boolean;
 }
 
 export interface StatsWarning {
@@ -214,6 +249,7 @@ export interface ExportResponse {
   stats_warnings?: StatsWarning[];
   timestamp_verification?: TimestampVerification;
   video_link_modes: string[];
+  cross_device_copy?: boolean;
   summary: BeforeAfterSummary;
 }
 
@@ -265,4 +301,5 @@ export interface MergeRunResponse {
   stats_warnings: StatsWarning[];
   timestamp_verification: TimestampVerification;
   video_link_modes: string[];
+  cross_device_copy?: boolean;
 }

@@ -10,6 +10,9 @@ interface InspectorRailProps {
   onAdoptSuggestedTrim: () => void;
 }
 
+const IS_MAC =
+  typeof navigator !== 'undefined' && /mac|iphone|ipad/i.test(navigator.platform || navigator.userAgent || '');
+
 const SHORTCUTS: Array<[string, string]> = [
   ['↑ / ↓ 或 W / S', '切换上下条轨迹'],
   ['Space', '播放 / 暂停'],
@@ -19,7 +22,7 @@ const SHORTCUTS: Array<[string, string]> = [
   ['A', '采纳首尾死区裁剪建议'],
   ['C', '在当前帧切分子任务'],
   ['K / X', '保留 / 剔除并跳下一条'],
-  ['Ctrl + Z', '撤销上一步操作'],
+  [IS_MAC ? '⌘ + Z' : 'Ctrl + Z', '撤销上一步操作'],
 ];
 
 export function InspectorRail({ episode, onJumpToFrame, onAdoptSuggestedTrim }: InspectorRailProps) {
