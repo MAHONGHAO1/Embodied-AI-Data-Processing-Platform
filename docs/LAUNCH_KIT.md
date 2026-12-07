@@ -1,17 +1,17 @@
-# RoboData Studio v1.3.0 — Open-Source Launch Kit & Resume Bullets
+# RoboData Studio v1.3.1 — Open-Source Launch Kit & Resume Bullets
 
 > **Zero Fabricated Metrics**: Every single number below is directly backed by reproducible artifacts in this repository:
 > - **v1.3.0 UX & Cross-Platform Craft**: Default clean 4-step guided pipeline (Import → Inspect & 1-Click Auto-Clean → Task Relabel & Subtask Split → Verify & Export with printable HTML quality report) + 1-click Pro Mode (full uPlot waveforms & shortcuts), 16:9 desktop & 9:16 mobile responsive, 3-OS CI verified (**Windows + macOS Apple Silicon ARM64 + Ubuntu/SSH**), visual directory browser, PyAV video fallback, 1,000-episode / 100k-frame benchmark (`1.43s` load, `+38.3 MB` RSS, `0.12 ms` switch, [`docs/UX_QA_REPORT_V120.md`](UX_QA_REPORT_V120.md)).
 > - **Real GitHub Pain-Driven Core Workflows**: Safe multi-dataset merge (`robodata merge`, curing LeRobot `#5576` time_base collision & `#3177` `FrameTimestampError`), visual task relabeling & `C`-key subtask segmentation (`split_episodes` or `dense_task_index`), automatic `meta/stats.json` (`q01/q99`) recomputation + zero-variance `NaN` warnings + `min_frames` guard (`tests/test_v110_production_workflows.py`).
 > - **9-Dataset Public HuggingFace Audit**: [`docs/PUBLIC_STUDIO_AUDIT.md`](PUBLIC_STUDIO_AUDIT.md) (`scripts/audit_studio_v1_public.py`)
 > - **Closed-Loop PushT Diffusion Policy Ablation**: [`docs/ABLATION_PUSHT.md`](ABLATION_PUSHT.md) (`scripts/ablation_pusht_cleaning.py`, RTX 3060, 50 fixed `gym-pusht/PushT-v0` seeds)
-> - **Live Studio Workflow GIF**: [`docs/assets/studio-demo-v1.gif`](assets/studio-demo-v1.gif)
+> - **Live Studio Workflow GIF (Real SO-101)**: [`docs/assets/studio-demo-v13.gif`](assets/studio-demo-v13.gif)
 
 ---
 
 ## 1. English Launch Post — HuggingFace LeRobot Discord (`#show-and-tell`)
 
-**Attach**: `docs/assets/studio-demo-v1.gif` and `docs/assets/ablation-pusht-chart.png`
+**Attach**: `docs/assets/studio-demo-v13.gif` and `docs/assets/ablation-pusht-chart.png`
 
 > **Show & Tell: I built `RoboData Studio v1.3.0` — a zero-copy 4-step visual dataset doctor, trimmer, subtask splitter & safe multi-dataset merger for LeRobot/OpenPI (`#5576`/`#3177`/`#2326`) verified on Win/macOS ARM64/Ubuntu (`pip install "robodata-workbench[all]"`)**
 >
@@ -29,7 +29,7 @@
 > **Try it in 10 seconds (100% read-only on your source data, exports clean LeRobot v3.0 in ~0.2s via hardlinks):**
 > ```bash
 > pip install "robodata-workbench[all]"
-> robodata open demo          # built-in 12-ep bad-demo showcase
+> robodata open demo          # built-in real SO-101 dual-camera demo (2.16 MB offline)
 > robodata open /path/to/data # local LeRobot / HDF5 / ROS 2 .mcap
 > ```
 >
@@ -45,7 +45,7 @@
 
 **Title**: `[P] I audited 9 public HuggingFace LeRobot datasets (84.5k frames) and ran a 50-seed PushT closed-loop ablation on why cleaning teleop data before training matters (open-source tool: RoboData Studio v1.3.0)`
 
-**Attach**: `docs/assets/studio-demo-v1.gif`, `docs/assets/ablation-pusht-chart.png`, `docs/assets/ablation-pusht-rollout.gif`
+**Attach**: `docs/assets/studio-demo-v13.gif`, `docs/assets/ablation-pusht-chart.png`, `docs/assets/ablation-pusht-rollout.gif`
 
 **Body**:
 > Everyone in embodied AI / imitation learning knows "garbage in, garbage out," yet most teams still inspect robot demonstrations by clicking through random MP4s or writing throwaway scripts.
@@ -79,7 +79,7 @@
 
 **标题**：《我在本地 RTX 3060 上跑了 50 组 PushT 闭环消融，又扫了 9 个 HuggingFace 公开 LeRobot 数据集：为什么「开训前花 7 秒洗数据」能让策略效果翻 4.7 倍？》
 
-**配图顺序**：`docs/assets/studio-demo-v1.gif` → `docs/assets/ablation-pusht-chart.png` → `docs/assets/ablation-pusht-rollout.gif`
+**配图顺序**：`docs/assets/studio-demo-v13.gif` → `docs/assets/ablation-pusht-chart.png` → `docs/assets/ablation-pusht-rollout.gif`
 
 **正文结构**：
 1. **痛点开篇**：做具身智能 / VLA / Diffusion Policy 的同学都踩过这个坑——真机遥操作辛辛苦苦采了几百条轨迹，直接喂进 `lerobot-train` 训完却发现机械臂原地发呆、末端高频抖动，或者训练中途因为某路 MP4 缺帧/PTS 错位/传感器单帧毛刺白烧几十小时卡时。但市面上一直缺一个**零拷贝秒开、烂片自动置顶、像剪映一样键盘流掐头去尾、还能无缝导出标准 LeRobot v3.0** 的本地工具。
@@ -103,7 +103,7 @@
 
 ## 4. 短平快图文版 — 小红书 / 朋友圈
 
-**配图**：`ablation-pusht-rollout.gif`（首图动图最吸睛）+ `studio-demo-v1.gif` + `ablation-pusht-chart.png`
+**配图**：`ablation-pusht-rollout.gif`（首图动图最吸睛）+ `studio-demo-v13.gif` + `ablation-pusht-chart.png`
 
 **文案**：
 > 做具身智能 / 机器人模仿学习的同学注意避坑！🤖

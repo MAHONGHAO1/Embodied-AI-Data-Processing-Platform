@@ -12,7 +12,7 @@
 
 `robodata` bridges the gap between raw teleoperation capture and VLA training: open **LeRobot v2/v3**, **HuggingFace Hub**, **ALOHA/Robomimic/custom `.hdf5`**, or **ROS 2 `.mcap`** in place (zero copy, 100% read-only source), automatically float the worst demos to the top with **17 quality checks**, trim idle head/tail dead-zones with keyboard shortcuts, and export a clean **LeRobot v3.0** dataset ready for `lerobot-train` or OpenPI.
 
-![RoboData Studio v1.3.1 real SO-101 4-step inspection & smart scrubber](docs/assets/studio-v13-so101-review.png)
+![RoboData Studio v1.3.1 real SO-101 10-second live workflow](docs/assets/studio-demo-v13.gif)
 
 > **RoboData Studio v1.3.1** — Ships with an **offline 2.16 MB real SO-101 dual-camera robot demo** (`lerobot/svla_so101_pickplace`, Apache-2.0), native camera aspect-ratio multi-cam player (`4:3 / 16:9 / 3:4` with 1-click solo zoom & `0.5x–5x` speed), clean **4-step guided pipeline** (`Import & Align → Inspect & Clean → Task Relabel & Subtask Split → Verify & Export`) in a crisp Indigo-Slate light UI (16:9 desktop + 9:16 mobile responsive) with **1-click Pro Mode** for full uPlot waveforms & keyboard NLE shortcuts. Cross-platform verified on **Windows, macOS Apple Silicon (ARM64), and Ubuntu (desktop + headless SSH)** with `<500 ms` zero-copy Stage-1 open, **17 live quality checks & score histogram**, **safe multi-dataset merge (`robodata merge`, curing LeRobot `#5576` / `#3177` `FrameTimestampError`)**, **PyAV video fallback**, **directory browser**, **printable HTML quality report**, and **zero-crash LeRobot v3.0 export with recomputed `meta/stats.json` (`q01/q99`)**.
 
@@ -26,7 +26,7 @@ Install only what you need from PyPI (the Studio web bundle is pre-built inside 
 # 1. Full Studio workbench + HDF5 & ROS 2 MCAP support (recommended)
 pip install "robodata-workbench[all]"
 
-# 2. Launch Studio immediately with the built-in 12-episode bad-demo showcase
+# 2. Launch Studio immediately with the built-in real SO-101 dual-camera demo (offline, 2.16 MB)
 robodata open demo
 
 # 3. Open any local LeRobot v2/v3 directory, ALOHA/Robomimic .hdf5, or ROS 2 .mcap
@@ -65,7 +65,7 @@ Every episode receives a deterministic **0–100 quality score** (bad episodes a
 
 ### Keyboard-First Curation, Subtask Segmentation & Safe Multi-Dataset Merge
 
-- **Navigate & Scrub**: `↑ / ↓` or `W / S` switch episodes · `Space` play/pause · `← / →` frame step · `1 / 2 / 4` speed (`0.5x–4x`)
+- **Navigate & Scrub**: `↑ / ↓` or `W / S` switch episodes · `Space` play/pause · `← / →` frame step · `1 / 2 / 4 / 5` speed (`0.5x–5x`)
 - **Trim, Relabel & Split Subtasks**: `[` / `]` set trim in/out · `A` adopt suggested head/tail trim · **`C` split long trajectory into subtask segments at playhead** · inline & batch task relabeling · `K` keep & next · `X` drop & next · `Ctrl+Z` undo
 - **Safe Multi-Dataset Merge (`robodata merge` & Studio Merge Modal)**: combines multi-day / multi-collector LeRobot v2/v3 datasets with **camera key remapping**, strict **FPS/DoF mismatch blocking**, and dual zero-drift video modes (`safe_sharded` hardlinks separate MP4 shards so heterogeneous `time_base` never collides — curing LeRobot `#5576` & `#3177`; `reencode_h264` unifies codec & resolution with integer PTS).
 - **Zero-Crash Training Handoff (100% Read-Only Source)**:

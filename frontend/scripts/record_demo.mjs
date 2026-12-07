@@ -2,92 +2,158 @@ import { chromium } from 'playwright';
 import fs from 'node:fs';
 import path from 'node:path';
 
-const outDir = process.argv[2];
-const baseUrl = process.argv[3] || 'http://127.0.0.1:8770';
-fs.mkdirSync(outDir, { recursive: true });
+const outDir = process.argv[2] || path.resolve('demo-record');
+const baseUrl = process.argv[3] || 'http://127.0.0.1:8765';
+const exportDir = process.argv[4] || 'C:\\Temp\\so101_clean_v3';
 
-let idx = 0;
-async function snap(page, label, ms = 1200) {
-  const file = path.join(outDir, `${String(idx).padStart(2, '0')}_${label}_${ms}.png`);
-  await page.screenshot({ path: file });
-  console.log('SNAP:', path.basename(file));
-  idx += 1;
+fs.mkdirSync(outDir, { recursive: true });
+fs.rmSync(exportDir, { recursive: true, force: true });
+
+async function launchBrowser() {
+  for (const channel of ['msedge', 'chrome', undefined]) {
+    try {
+      const browser = await chromium.launch({
+        headless: true,
+        ...(channel ? { channel } : {}),
+        args: ['--autoplay-policy=no-user-gesture-required'],
+      });
+      console.log('BROWSER_CHANNEL:', channel || 'bundled-chromium');
+      return browser;
+    } catch {
+      // try next channel
+    }
+  }
+  throw new Error('Could not launch any Chromium/Edge browser');
 }
 
-const browser = await chromium.launch({ headless: true });
-const page = await browser.newPage({ viewport: { width: 1280, height: 760 } });
+const browser = await launchBrowser();
+
+// First, ensure the live session starts completely unreviewed before recording
+{
+  const prepCtx = await browser.newContext({ viewport: { width: 1440, height: 810 } });
+  const prepPage = await prepCtx.newPage();
+  await prepPage.goto(baseUrl, { waitUntil: 'networkidle' });
+  const demoBtn = prepPage.getByRole('button', { name: /一键体验演示数据/ });
+  if (await demoBtn.isVisible({ timeout: 2500 }).catch(() => false)) {
+    await demoBtn.click();
+  }
+  await prepPage.waitForSelector('text=三项核心质检评分', { timeout: 20000 });
+  const resetBtn = prepPage.getByRole('button', { name: /一键还原|撤销自动修好/ }).first();
+  if (await resetBtn.isVisible({ timeout: 1000 }).catch(() => false)) {
+    await resetBtn.click();
+    await prepPage.waitForTimeout(450);
+  }
+  await prepCtx.close();
+}
+
+// Record at crisp 1440x810 (exact 16:9 so full 17-Rule Board + Histogram fit cleanly)
+const t0 = Date.now();
+const context = await browser.newContext({
+  viewport: { width: 1440, height: 810 },
+  deviceScaleFactor: 1,
+  recordVideo: {
+    dir: outDir,
+    size: { width: 1440, height: 810 },
+  },
+});
+const page = await context.newPage();
 
 await page.goto(baseUrl, { waitUntil: 'networkidle' });
-await page.waitForSelector('text=Episode #001', { timeout: 15000 });
-// Ensure a clean initial unreviewed state so Before -> After transition is authentic
-const resetBtn = page.getByRole('button', { name: /重置全部筛选与裁剪标记/ });
-if (await resetBtn.isVisible()) {
-  await resetBtn.click();
-  await page.waitForTimeout(350);
-  await page.locator('button', { hasText: '#001' }).first().click();
-  await page.waitForSelector('text=Episode #001');
+
+const demoBtn = page.getByRole('button', { name: /一键体验演示数据/ });
+if (await demoBtn.isVisible({ timeout: 1500 }).catch(() => false)) {
+  await demoBtn.click();
 }
-await page.waitForTimeout(800);
-await snap(page, '01_auto_open_bad_first', 1600);
+await page.waitForSelector('text=三项核心质检评分', { timeout: 20000 });
 
-// Jump to exact spike frame @42f
-const spikeBtn = page.locator('button', { hasText: '@42f' }).first();
-if (await spikeBtn.isVisible()) {
-  await spikeBtn.click();
-  await page.waitForTimeout(450);
-  await snap(page, '02_jump_spike_frame42', 1500);
+// Wait until background deep scan completes & initial toast clears for an ultra-clean opening frame
+await page.waitForFunction(
+  () => !document.body.innerText.includes('视频深度扫描'),
+  { timeout: 10000 },
+).catch(() => {});
+await page.waitForTimeout(400);
+
+const trimStartSec = Math.max(0, (Date.now() - t0) / 1000);
+console.log('TRIM_START_SEC:', trimStartSec.toFixed(3));
+
+// 1) Step 2 Health Overview (Before Clean: ring 83, full 17-Rule Board, Score Histogram)
+await page.waitForTimeout(1600);
+
+// 2) Click 1-Click Auto-Clean -> ring jumps 83 -> 98 (+14), rules flip to cleared
+const autoCleanBtn = page.getByRole('button', { name: /一键自动修好/ });
+await autoCleanBtn.hover();
+await page.waitForTimeout(200);
+await autoCleanBtn.click();
+await page.waitForSelector('button:has-text("已自动修好")', { timeout: 10000 });
+await page.waitForTimeout(1500);
+
+// 3) Click Video Review -> real SO-101 4:3 dual cameras (up + side)
+const reviewBtn = page.getByRole('button', { name: /看视频人工抽查/ });
+await reviewBtn.hover();
+await page.waitForTimeout(150);
+await reviewBtn.click();
+await page.waitForSelector('[aria-label="视频智能彩色进度条"]', { timeout: 15000 });
+
+// Select #0 (clean trimmed trajectory where SO-101 picks & places the red block)
+const ep0Btn = page.locator('aside button', { hasText: '#0' }).first();
+if (await ep0Btn.isVisible({ timeout: 1500 }).catch(() => false)) {
+  await ep0Btn.click();
+  await page.waitForTimeout(300);
 }
 
-// Press X to drop #001 -> switches to #002
-await page.keyboard.press('x');
-await page.waitForTimeout(500);
-await snap(page, '03_drop_ep1_show_ep2', 1200);
-
-// Click #003 (severe head/tail idle dead-zone)
-await page.locator('button', { hasText: '#003' }).first().click();
-await page.waitForSelector('text=Episode #003');
-await page.waitForTimeout(600);
-await snap(page, '04_ep3_idle_deadzone', 1600);
-
-// Press A to adopt suggested trim [45-104]
-await page.keyboard.press('a');
-await page.waitForTimeout(450);
-await snap(page, '05_ep3_trimmed', 1400);
-
-// Press C to split into 2 subtask segments right at playhead!
-await page.keyboard.press('c');
-await page.waitForTimeout(450);
-await snap(page, '05b_ep3_subtask_split', 1700);
-
-// One-click batch drop <70 & batch adopt all trims
-await page.getByRole('button', { name: /剔除 <70 分/ }).click();
+await page.waitForFunction(() => {
+  const vids = Array.from(document.querySelectorAll('video'));
+  if (vids.length > 0) return vids.every((v) => v.readyState >= 2);
+  const imgs = Array.from(document.querySelectorAll('img'));
+  return imgs.length > 0 && imgs.every((img) => img.complete && img.naturalWidth > 0);
+}, { timeout: 10000 }).catch(() => {});
 await page.waitForTimeout(350);
-await page.getByRole('button', { name: /全集掐头去尾/ }).click();
-await page.waitForTimeout(450);
-await snap(page, '06_batch_cleaned', 1400);
 
-// Open Before/After Export Modal
-await page.getByRole('button', { name: /导出干净数据集/ }).click();
-await page.waitForSelector('text=清洗前后对比战报');
-await page.waitForTimeout(400);
-await snap(page, '07_export_before_after', 2200);
+// 4) Switch speed to 5x & press Play -> smooth full grasp-and-place motion across both 4:3 cameras
+const speed5Btn = page.getByRole('button', { name: '5x', exact: true });
+await speed5Btn.click();
+await page.waitForTimeout(150);
 
-// Run 0.2s logical export
-await page.getByRole('button', { name: /一键导出/ }).click();
-await page.waitForSelector('text=导出成功', { timeout: 15000 });
-await page.waitForTimeout(400);
-await snap(page, '08_export_success', 2000);
+const playBtn = page.getByRole('button', { name: '播放' });
+await playBtn.click();
+// 1.7s at 5x covers ~8.5s of the 10.1s trajectory (reach -> pick red cube -> move to orange box!)
+await page.waitForTimeout(1700);
 
-// Close modal & briefly preview Light theme
-await page.getByRole('button', { name: '关闭', exact: true }).click();
-await page.waitForTimeout(300);
-await page.getByRole('button', { name: '切换主题' }).click();
-await page.waitForTimeout(450);
-await snap(page, '09_light_theme', 1400);
+// 5) 1-click solo zoom on top camera for ~0.95s while arm continues moving
+const zoomBtn = page.getByRole('button', { name: /放大/ }).first();
+if (await zoomBtn.isVisible({ timeout: 1000 }).catch(() => false)) {
+  await zoomBtn.click();
+  await page.waitForTimeout(950);
+}
 
-// Back to Dark Studio
-await page.getByRole('button', { name: '切换主题' }).click();
-await page.waitForTimeout(350);
-await snap(page, '10_dark_studio_final', 1500);
+const pauseBtn = page.getByRole('button', { name: '暂停' });
+if (await pauseBtn.isVisible({ timeout: 500 }).catch(() => false)) {
+  await pauseBtn.click();
+}
 
+// 6) Jump to Step 4 Final Check & Export
+const step4Btn = page.locator('header nav button', { hasText: '终检导出' }).first();
+await step4Btn.click();
+await page.waitForSelector('text=LeRobot v3.0 交付包结构', { timeout: 10000 });
+await page.waitForTimeout(650);
+
+const dirInput = page.locator('input[placeholder*="默认自动保存"]');
+await dirInput.fill(exportDir);
+await page.waitForTimeout(120);
+
+const exportBtn = page.getByRole('button', { name: /一键导出/ });
+await exportBtn.click();
+await page.waitForSelector('text=导出成功', { timeout: 20000 });
+await page.waitForTimeout(1750);
+
+const totalSec = (Date.now() - t0) / 1000;
+console.log('TOTAL_SEC:', totalSec.toFixed(3));
+console.log('CLIP_DURATION_SEC:', (totalSec - trimStartSec).toFixed(3));
+
+const videoPath = await page.video()?.path();
+await context.close();
 await browser.close();
+
+if (videoPath) {
+  console.log('VIDEO_PATH:', videoPath);
+}

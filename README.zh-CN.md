@@ -12,7 +12,7 @@
 
 `robodata` 专注解决「真机遥操作采完数据 → 开训 VLA 之前」的脏数据清洗痛点：原地零拷贝秒开 **LeRobot v2/v3**、**HuggingFace 仓库**、**ALOHA/Robomimic/自定义 `.hdf5`** 与 **ROS 2 `.mcap`**（原目录 100% 只读零修改），自动执行 **17 项具身遥操作体检**并把烂片排到最前，用剪映式快捷键极速剔除废片、掐头去尾裁掉发呆死区，一键导出干净的标准 **LeRobot v3.0** 训练集。
 
-![RoboData Studio v1.3.1 真实 SO-101 机械臂双相机洗片与智能进度条](docs/assets/studio-v13-so101-review.png)
+![RoboData Studio v1.3.1 真实 SO-101 机械臂 10 秒全流程录屏演示](docs/assets/studio-demo-v13.gif)
 
 > **RoboData Studio v1.3.1** —— 内置 **2.16 MB 开源真实 SO-101 双相机机械臂演示集**（源自 `lerobot/svla_so101_pickplace`，Apache-2.0，离线秒开）；支持原生相机比例自适应平铺（`4:3 / 16:9 / 3:4` 零黑边、单路一键放大）与全站 **`0.5x–5x`** 播放倍速；默认清爽科技蓝灰 **4 步极简流水线**（导入对齐 → 体检洗片 → 任务指令与子任务切段 → 终检导出，适配 16:9 宽屏与 9:16 竖屏），右上角一键切换**专业模式**（完整 uPlot 多轨波形与快捷键）。**Windows / macOS Apple Silicon / Ubuntu（含无头 SSH）三端全绿**，支持 **17 项质检实时看板与分数柱状图**、可视化目录浏览、PyAV 视频兜底解码、**多批次安全合并（`robodata merge`）**、**可打印 HTML 体检报告**与重算完整 `meta/stats.json` 的标准 LeRobot v3.0 导出。
 
@@ -26,7 +26,7 @@
 # 1. 全家桶安装：CLI + Studio 网页工作台 + HDF5 / ROS 2 MCAP 支持（推荐）
 pip install "robodata-workbench[all]"
 
-# 2. 一键秒开内置 12 条多相机坏片演示集，3 秒体验坏片置顶与快捷键裁剪
+# 2. 一键秒开内置开源真实 SO-101 双相机演示集（离线 2.16 MB），10 秒体验体检、5x 速览与一键洗片
 robodata open demo
 
 # 3. 零拷贝秒开本地 LeRobot v2/v3 目录、ALOHA/Robomimic .hdf5 或 ROS 2 .mcap
@@ -65,7 +65,7 @@ robodata check --hf-repo lerobot/svla_so101_pickplace --max-episodes 5
 
 ### 键盘流极速洗片、切子任务与多批次安全合并
 
-- **审片快捷键**：`↑ / ↓` 或 `W / S` 切集 · `Space` 播停 · `← / →` 逐帧步进 · `1 / 2 / 4` 倍速（`0.5x–4x`）
+- **审片快捷键**：`↑ / ↓` 或 `W / S` 切集 · `Space` 播停 · `← / →` 逐帧步进 · `1 / 2 / 4 / 5` 倍速（`0.5x–5x`）
 - **裁剪、改指令与切子任务**：`[` / `]` 设入出点 · `A` 一键采纳首尾死区裁剪 · **`C` 键在当前播放头一刀切分子任务** · 行内与批量查找替换任务指令 · `K` 保留 · `X` 剔除 · `Ctrl+Z` 撤销
 - **多批次安全合并（`robodata merge` 与 Studio「合并批次」弹窗）**：支持跨源相机名映射对齐（如 `cam_top → cam_high`），严格拦截 FPS / 关节维度不一致；默认 **`safe_sharded` 独立分片硬链接零拼接** 从根上消灭异构 `time_base` 与 `FrameTimestampError`（#5576 / #3177），也可选 `reencode_h264` 统一编码与分辨率。
 - **零崩溃开训导出（原目录 100% 只读）**：
