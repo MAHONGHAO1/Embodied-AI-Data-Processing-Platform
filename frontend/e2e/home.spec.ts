@@ -194,6 +194,7 @@ test('Studio opens built-in demo, runs keyboard drop & auto-trim, and shows Befo
   });
 
   await page.goto('/');
+  await page.getByRole('button', { name: /专业模式/ }).click();
   await expect(page.getByRole('heading', { name: /RoboData Studio/ })).toBeVisible();
   await page.getByRole('button', { name: /一键体验内置坏片 Demo/ }).click();
 
@@ -298,13 +299,12 @@ test('Studio opens 3-second ROS 2 MCAP Topic MappingModal and renders lazy JPEG 
   );
 
   await page.goto('/');
-  await page.getByRole('button', { name: /打开本地目录 \/ HuggingFace/ }).click();
-  await page.getByRole('button', { name: /本地目录/ }).click();
-  await page.getByPlaceholder(/aloha_hdf5/).fill('/tmp/custom.mcap');
-  await page.getByRole('button', { name: /零拷贝秒开本地数据/ }).click();
+  await page.getByPlaceholder(/选择文件夹/).fill('/tmp/custom.mcap');
+  await page.getByRole('button', { name: /开始自动体检/ }).click();
 
   await expect(page.getByText(/ROS 2 MCAP Topic 映射确认/)).toBeVisible();
   await page.getByRole('button', { name: /确认映射并秒开/ }).click();
+  await page.getByRole('button', { name: /看视频人工抽查/ }).click();
   await expect(page.getByText('JPEG 懒流')).toBeVisible();
 });
 
@@ -415,6 +415,7 @@ test('Studio v1.1 supports C-key subtask split, inline task relabel, dual-mode e
   );
 
   await page.goto('/');
+  await page.getByRole('button', { name: /专业模式/ }).click();
   await page.getByRole('button', { name: /一键体验内置坏片 Demo/ }).click();
   await expect(page.getByText('Episode #001')).toBeVisible();
 
@@ -448,4 +449,75 @@ test('Studio v1.1 supports C-key subtask split, inline task relabel, dual-mode e
   await page.getByRole('button', { name: /预检 FPS/ }).click();
   await expect(page.getByText(/可安全合并/)).toBeVisible();
   await expect(page.getByText(/相机映射对齐/)).toBeVisible();
+});
+
+test('Studio v1.3 defaults to light 4-step guided pipeline with 17-rule board, smart scrubber & deliverable checklist', async ({ page }) => {
+  await page.route('**/api/studio/health', (route) =>
+    route.fulfill({
+      json: {
+        ok: true,
+        version: '1.3.0',
+        rule_version: '1.0.0',
+        studio: 'v1',
+        initial_open: null,
+        default_export_root: '/tmp/exports',
+      },
+    }),
+  );
+  await page.route('**/api/studio/recent', (route) => route.fulfill({ json: { items: [] } }));
+  await page.route('**/api/studio/open', (route) => route.fulfill({ json: mockSession }));
+  await page.route('**/api/studio/sessions/e2e-demo-1/episodes/*', async (route) => {
+    const epIdx = Number(route.request().url().split('/').pop());
+    const ep = mockSession.episodes.find((e) => e.episode_index === epIdx) ?? mockSession.episodes[0];
+    await route.fulfill({
+      json: {
+        ...ep,
+        decision: 'unreviewed',
+        trim: null,
+        channel_names: mockSession.feature_names,
+        timestamps: Array.from({ length: ep.row_count }, (_, i) => i / 20),
+        frame_indices: Array.from({ length: ep.row_count }, (_, i) => i),
+        state_series: [Array.from({ length: ep.row_count }, (_, i) => Math.sin(i / 10))],
+        action_series: [Array.from({ length: ep.row_count }, (_, i) => Math.sin(i / 10))],
+        cameras: [],
+      },
+    });
+  });
+  await page.route('**/api/studio/sessions/e2e-demo-1/curation', async (route) => {
+    const body = route.request().postDataJSON();
+    await route.fulfill({
+      json: {
+        recipe: { ...mockSession.recipe, decisions: body.decisions ?? {}, trims: body.trims ?? {} },
+        summary: {
+          ...mockSession.summary,
+          dropped_count: 1,
+          episodes_after: 1,
+          trimmed_episodes: 1,
+          avg_score_after: 96.0,
+          score_delta: 24.5,
+        },
+      },
+    });
+  });
+
+  await page.goto('/');
+  await expect(page.locator('html')).not.toHaveClass(/dark/);
+  await page.getByRole('button', { name: /一键体验演示数据/ }).click();
+
+  // Step 2: Health Overview with 3 dimensions + 17-rule board + histogram
+  await expect(page.getByText('三项核心质检评分')).toBeVisible();
+  await expect(page.getByText('17 项质检规则实时状态')).toBeVisible();
+  await expect(page.getByText('质量分分布')).toBeVisible();
+
+  await page.getByRole('button', { name: /一键自动修好/ }).click();
+  await expect(page.getByRole('button', { name: /已自动修好/ })).toBeVisible();
+
+  // Video Review -> Smart Color Scrubber
+  await page.getByRole('button', { name: /看视频人工抽查/ }).click();
+  await expect(page.getByRole('slider', { name: '视频智能彩色进度条' })).toBeVisible();
+
+  // Step 3 -> Skip -> Step 4 Deliverable Checklist
+  await page.getByRole('button', { name: /下一步：标注与切段/ }).click();
+  await page.getByRole('button', { name: /无需修改，直接去导出/ }).click();
+  await expect(page.getByText('LeRobot v3.0 交付包结构')).toBeVisible();
 });
