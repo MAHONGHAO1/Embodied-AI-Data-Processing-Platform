@@ -1,7 +1,8 @@
-# RoboData Studio v1.1.0 — Open-Source Launch Kit & Resume Bullets
+# RoboData Studio v1.3.0 — Open-Source Launch Kit & Resume Bullets
 
 > **Zero Fabricated Metrics**: Every single number below is directly backed by reproducible artifacts in this repository:
-> - **Real GitHub Pain-Driven `v1.1.0` Features**: Safe multi-dataset merge (`robodata merge`, curing LeRobot `#5576` time_base collision & `#3177` `FrameTimestampError`), visual task relabeling & `C`-key subtask segmentation (`split_episodes` or `dense_task_index`), automatic `meta/stats.json` (`q01/q99`) recomputation + zero-variance `NaN` warnings + `min_frames` guard (`tests/test_v110_production_workflows.py`).
+> - **v1.3.0 UX & Cross-Platform Craft**: Default clean 4-step guided pipeline (Import → Inspect & 1-Click Auto-Clean → Task Relabel & Subtask Split → Verify & Export with printable HTML quality report) + 1-click Pro Mode (full uPlot waveforms & shortcuts), 16:9 desktop & 9:16 mobile responsive, 3-OS CI verified (**Windows + macOS Apple Silicon ARM64 + Ubuntu/SSH**), visual directory browser, PyAV video fallback, 1,000-episode / 100k-frame benchmark (`1.43s` load, `+38.3 MB` RSS, `0.12 ms` switch, [`docs/UX_QA_REPORT_V120.md`](UX_QA_REPORT_V120.md)).
+> - **Real GitHub Pain-Driven Core Workflows**: Safe multi-dataset merge (`robodata merge`, curing LeRobot `#5576` time_base collision & `#3177` `FrameTimestampError`), visual task relabeling & `C`-key subtask segmentation (`split_episodes` or `dense_task_index`), automatic `meta/stats.json` (`q01/q99`) recomputation + zero-variance `NaN` warnings + `min_frames` guard (`tests/test_v110_production_workflows.py`).
 > - **9-Dataset Public HuggingFace Audit**: [`docs/PUBLIC_STUDIO_AUDIT.md`](PUBLIC_STUDIO_AUDIT.md) (`scripts/audit_studio_v1_public.py`)
 > - **Closed-Loop PushT Diffusion Policy Ablation**: [`docs/ABLATION_PUSHT.md`](ABLATION_PUSHT.md) (`scripts/ablation_pusht_cleaning.py`, RTX 3060, 50 fixed `gym-pusht/PushT-v0` seeds)
 > - **Live Studio Workflow GIF**: [`docs/assets/studio-demo-v1.gif`](assets/studio-demo-v1.gif)
@@ -12,9 +13,9 @@
 
 **Attach**: `docs/assets/studio-demo-v1.gif` and `docs/assets/ablation-pusht-chart.png`
 
-> **Show & Tell: I built `RoboData Studio v1.1.0` — a zero-copy visual trimmer, subtask splitter & safe multi-dataset merger for LeRobot/OpenPI (`#5576`/`#3177`/`#2326`) + 50-seed PushT ablation proof (`pip install "robodata-workbench[all]"`)**
+> **Show & Tell: I built `RoboData Studio v1.3.0` — a zero-copy 4-step visual dataset doctor, trimmer, subtask splitter & safe multi-dataset merger for LeRobot/OpenPI (`#5576`/`#3177`/`#2326`) verified on Win/macOS ARM64/Ubuntu (`pip install "robodata-workbench[all]"`)**
 >
-> Hey everyone! After seeing how often LeRobot/OpenPI teams get bitten by `FrameTimestampError` when merging multi-day datasets (`#5576`/`#3177`), stale `meta/stats.json` after trimming, painful task relabeling (`#2326`), and silent dead-zones/spikes in raw teleop runs, I shipped **RoboData Studio v1.1.0** (MIT, 100% read-only on source data, supports **LeRobot v2/v3, HF Hub, HDF5, and pure-Python ROS 2 `.mcap`**).
+> Hey everyone! After seeing how often LeRobot/OpenPI teams get bitten by `FrameTimestampError` when merging multi-day datasets (`#5576`/`#3177`), stale `meta/stats.json` after trimming, painful task relabeling (`#2326`), and silent dead-zones/spikes in raw teleop runs, I shipped **RoboData Studio v1.3.0** (MIT, 100% read-only on source data, supports **LeRobot v2/v3, HF Hub, HDF5, and pure-Python ROS 2 `.mcap`** across Windows, macOS Apple Silicon, and Ubuntu/SSH).
 >
 > **What it actually replaces in daily workflows:**
 > - **Safe Multi-Dataset Merge (`robodata merge` + UI modal)**: remaps mismatched camera keys (`cam_top -> cam_high`), blocks mismatched FPS/DoF, and preserves separate hardlinked v3.0 MP4 shards in `safe_sharded` mode (or integer-PTS `reencode_h264`) so heterogeneous video time-bases never trigger `FrameTimestampError`.
@@ -42,14 +43,14 @@
 
 ## 2. English Launch Post — Reddit (`r/robotics` / `r/MachineLearning` [P])
 
-**Title**: `[P] I audited 9 public HuggingFace LeRobot datasets (84.5k frames) and ran a 50-seed PushT closed-loop ablation on why cleaning teleop data before training matters (open-source tool: RoboData Studio v1.0.1)`
+**Title**: `[P] I audited 9 public HuggingFace LeRobot datasets (84.5k frames) and ran a 50-seed PushT closed-loop ablation on why cleaning teleop data before training matters (open-source tool: RoboData Studio v1.3.0)`
 
 **Attach**: `docs/assets/studio-demo-v1.gif`, `docs/assets/ablation-pusht-chart.png`, `docs/assets/ablation-pusht-rollout.gif`
 
 **Body**:
 > Everyone in embodied AI / imitation learning knows "garbage in, garbage out," yet most teams still inspect robot demonstrations by clicking through random MP4s or writing throwaway scripts.
 >
-> I open-sourced **RoboData Studio v1.0.1** (MIT, on PyPI as `robodata-workbench`) — a zero-copy visual dataset doctor & keyboard-first trimmer for **LeRobot v2/v3, HDF5 (ALOHA/Robomimic), and ROS 2 `.mcap`** that ranks bad episodes to the top using **17 deterministic + teleoperation quality checks**, auto-suggests `[trim_in, trim_out]` bounds for head/tail idle dead-zones, and exports clean **LeRobot v3.0** datasets in ~0.2s (hardlink logical mode) without touching source files.
+> I open-sourced **RoboData Studio v1.3.0** (MIT, on PyPI as `robodata-workbench`) — a zero-copy 4-step visual dataset doctor & trimmer (plus 1-click Pro Mode with uPlot waveforms & shortcuts) for **LeRobot v2/v3, HDF5 (ALOHA/Robomimic), and ROS 2 `.mcap`** that ranks bad episodes to the top using **17 deterministic + teleoperation quality checks**, auto-suggests `[trim_in, trim_out]` bounds for head/tail idle dead-zones, generates printable HTML quality reports, and exports clean **LeRobot v3.0** datasets in ~0.2s (hardlink logical mode) without touching source files.
 >
 > ### Experiment 1: Auditing 9 Pinned HuggingFace LeRobot v3.0 Datasets (389 eps / 84,566 frames)
 > - All 9 datasets opened zero-copy in **<500 ms** (Stage 1).

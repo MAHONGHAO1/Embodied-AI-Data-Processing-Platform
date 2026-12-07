@@ -3,43 +3,51 @@
 
 @layer base {
   :root {
-    --bg-canvas: #f5f3ee;
-    --bg-panel: #fbfaf7;
+    --bg-canvas: #f8fafc;
+    --bg-panel: #ffffff;
     --bg-elevated: #ffffff;
-    --bg-muted: #ebe8e0;
-    --border-subtle: rgba(24, 24, 27, 0.10);
-    --border-strong: rgba(24, 24, 27, 0.20);
-    --fg-primary: #14161a;
-    --fg-secondary: #4b5563;
-    --fg-muted: #71717a;
-    --accent: #0284c7;
-    --accent-soft: rgba(2, 132, 199, 0.12);
-    --danger: #dc2626;
-    --danger-soft: rgba(220, 38, 38, 0.12);
-    --warn: #d97706;
-    --warn-soft: rgba(217, 119, 6, 0.14);
-    --ok: #16a34a;
-    --ok-soft: rgba(22, 163, 74, 0.12);
+    --bg-muted: #f1f5f9;
+    --border-subtle: #e2e8f0;
+    --border-strong: #cbd5e1;
+    --fg-primary: #0f172a;
+    --fg-secondary: #475569;
+    --fg-muted: #64748b;
+    --accent: #4338ca;
+    --accent-soft: rgba(67, 56, 202, 0.08);
+    --auto-blue: #4338ca;
+    --auto-blue-soft: rgba(67, 56, 202, 0.08);
+    --human-orange: #b45309;
+    --human-orange-soft: rgba(180, 83, 9, 0.09);
+    --danger: #be123c;
+    --danger-soft: rgba(190, 18, 60, 0.08);
+    --warn: #b45309;
+    --warn-soft: rgba(180, 83, 9, 0.09);
+    --ok: #15803d;
+    --ok-soft: rgba(21, 128, 61, 0.08);
   }
 
   html.dark {
-    --bg-canvas: #0b0d11;
-    --bg-panel: #11141b;
-    --bg-elevated: #171b24;
-    --bg-muted: #1e2430;
-    --border-subtle: rgba(255, 255, 255, 0.08);
-    --border-strong: rgba(255, 255, 255, 0.16);
-    --fg-primary: #f1f5f9;
-    --fg-secondary: #a1acbe;
-    --fg-muted: #6c778b;
-    --accent: #38bdf8;
-    --accent-soft: rgba(56, 189, 248, 0.14);
-    --danger: #f87171;
-    --danger-soft: rgba(248, 113, 113, 0.15);
+    --bg-canvas: #0b0f17;
+    --bg-panel: #111827;
+    --bg-elevated: #172033;
+    --bg-muted: #1e293b;
+    --border-subtle: rgba(148, 163, 184, 0.14);
+    --border-strong: rgba(148, 163, 184, 0.24);
+    --fg-primary: #f8fafc;
+    --fg-secondary: #94a3b8;
+    --fg-muted: #64748b;
+    --accent: #818cf8;
+    --accent-soft: rgba(129, 140, 248, 0.14);
+    --auto-blue: #818cf8;
+    --auto-blue-soft: rgba(129, 140, 248, 0.15);
+    --human-orange: #fbbf24;
+    --human-orange-soft: rgba(251, 191, 36, 0.14);
+    --danger: #fb7185;
+    --danger-soft: rgba(251, 113, 133, 0.14);
     --warn: #fbbf24;
-    --warn-soft: rgba(251, 191, 36, 0.14);
-    --ok: #4ade80;
-    --ok-soft: rgba(74, 222, 128, 0.14);
+    --warn-soft: rgba(251, 191, 36, 0.13);
+    --ok: #34d399;
+    --ok-soft: rgba(52, 211, 153, 0.13);
   }
 
   * {

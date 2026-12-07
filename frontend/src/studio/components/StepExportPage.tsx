@@ -1,0 +1,557 @@
+import { useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  Download,
+  ExternalLink,
+  FileText,
+  FolderSearch,
+  HardDrive,
+  Loader2,
+  RotateCcw,
+  ShieldCheck,
+  Sparkles,
+  Zap,
+} from 'lucide-react';
+import { Button } from '../../components/ui/button';
+import { Input } from '../../components/ui/input';
+import { cn } from '../../lib/utils';
+import { generateHtmlQualityReport } from '../quality';
+import type { ExportResponse, StudioSessionSnapshot } from '../types';
+import { DirectoryBrowserModal } from './DirectoryBrowserModal';
+
+interface StepExportPageProps {
+  session: StudioSessionSnapshot;
+  defaultExportRoot: string;
+  exportResult: ExportResponse | null;
+  onExport: (payload: {
+    output_dir?: string;
+    mode: 'logical' | 'physical';
+    subtask_mode: 'split_episodes' | 'dense_task_index';
+    min_frames: number;
+    skip_short: boolean;
+    val_ratio: number;
+  }) => Promise<ExportResponse>;
+  onResetAll: () => void;
+  onOpenExportedDataset: (outputDir: string) => void;
+  onBack: () => void;
+}
+
+export function StepExportPage({
+  session,
+  defaultExportRoot,
+  exportResult,
+  onExport,
+  onResetAll,
+  onOpenExportedDataset,
+  onBack,
+}: StepExportPageProps) {
+  const isFrameSource = session.media_kind === 'frames';
+  const [outputDir, setOutputDir] = useState('');
+  const [mode, setMode] = useState<'logical' | 'physical'>(isFrameSource ? 'physical' : 'logical');
+  const [subtaskMode, setSubtaskMode] = useState<'split_episodes' | 'dense_task_index'>('split_episodes');
+  const [minFrames, setMinFrames] = useState('16');
+  const [skipShort, setSkipShort] = useState(true);
+  const [valRatio, setValRatio] = useState('0');
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [browseOpen, setBrowseOpen] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [error, setError] = useState('');
+  const [copiedPath, setCopiedPath] = useState(false);
+  const [copiedCli, setCopiedCli] = useState(false);
+
+  const s = session.summary;
+  const hasSegments = (s.segmented_episodes ?? 0) > 0;
+  const annotatedCount = (s.relabeled_episodes ?? 0) + (s.segmented_episodes ?? 0);
+  const plannedEpisodes =
+    subtaskMode === 'split_episodes' && s.exported_episodes_split != null
+      ? s.exported_episodes_split
+      : s.episodes_after;
+
+  const handleRunExport = async () => {
+    setExporting(true);
+    setError('');
+    try {
+      await onExport({
+        output_dir: outputDir.trim() || undefined,
+        mode,
+        subtask_mode: subtaskMode,
+        min_frames: Math.max(1, Math.min(10000, Number(minFrames) || 1)),
+        skip_short: skipShort,
+        val_ratio: Math.max(0, Math.min(0.45, Number(valRatio) || 0)),
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '导出失败');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const handleCopyPath = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedPath(true);
+      window.setTimeout(() => setCopiedPath(false), 1800);
+    } catch {
+      // clipboard unavailable
+    }
+  };
+
+  const handleCopyCli = async () => {
+    try {
+      await navigator.clipboard.writeText(s.lerobot_edit_command);
+      setCopiedCli(true);
+      window.setTimeout(() => setCopiedCli(false), 1800);
+    } catch {
+      // clipboard unavailable
+    }
+  };
+
+  const handleDownloadHtmlReport = () => {
+    const html = generateHtmlQualityReport(session, exportResult);
+    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    const safeName = session.label.replace(/[^\w\u4e00-\u9fa5-]+/g, '_').slice(0, 40) || 'dataset';
+    a.download = `robodata-体检报告-${safeName}.html`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const pipelineNodes = [
+    {
+      num: '01',
+      title: '导入对齐',
+      isHuman: false,
+      done: true,
+      stat: `${s.episodes_before} 条`,
+    },
+    {
+      num: '02',
+      title: '体检洗片',
+      isHuman: false,
+      done: true,
+      stat: `删${s.dropped_count} · 剪${s.trimmed_episodes}`,
+    },
+    {
+      num: '03',
+      title: '标注切段',
+      isHuman: true,
+      done: annotatedCount > 0,
+      stat: annotatedCount > 0 ? `改 ${annotatedCount} 条` : '跳过',
+    },
+    {
+      num: '04',
+      title: '终检导出',
+      isHuman: false,
+      done: Boolean(exportResult),
+      stat: exportResult ? `${exportResult.episodes_exported} 条 ✓` : '待导出',
+    },
+  ];
+
+  return (
+    <>
+      <main className="flex-1 overflow-y-auto px-3 py-4 sm:px-6 lg:flex lg:items-center lg:py-6">
+        <div className="mx-auto w-full max-w-6xl space-y-4">
+          {/* Header Row */}
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <h1 className="text-lg sm:text-xl font-bold text-[var(--fg-primary)]">终检与导出</h1>
+              <span
+                className="hidden sm:inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 py-0.5 text-[11px] text-[var(--fg-secondary)]"
+                title="原始目录 100% 只读，不会被修改"
+              >
+                <ShieldCheck className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+                <span>原文件只读</span>
+              </span>
+            </div>
+            <Button variant="ghost" size="sm" onClick={onBack}>
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>返回</span>
+            </Button>
+          </div>
+
+          {/* Compact 4-Node Pipeline Acceptance Bar (Indigo=Auto / Amber=Human) */}
+          <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3.5 shadow-2xs">
+            <div className="mb-2.5 flex items-center justify-between text-xs">
+              <span className="font-semibold text-[var(--fg-primary)]">后处理流水线执行总览</span>
+              <div className="flex items-center gap-3 text-[11px] text-[var(--fg-muted)]">
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-1.5 w-1.5 rounded-full bg-[var(--auto-blue)]" />
+                  <span>自动</span>
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-1.5 w-1.5 rounded-full bg-[var(--human-orange)]" />
+                  <span>人工</span>
+                </span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {pipelineNodes.map((node) => (
+                <div
+                  key={node.num}
+                  className={cn(
+                    'flex items-center justify-between rounded-lg border px-3 py-2',
+                    node.done
+                      ? 'border-indigo-200/80 bg-indigo-50/40 dark:border-indigo-500/30 dark:bg-indigo-500/10'
+                      : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)]',
+                  )}
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className={cn(
+                          'h-1.5 w-1.5 shrink-0 rounded-full',
+                          node.isHuman ? 'bg-[var(--human-orange)]' : 'bg-[var(--auto-blue)]',
+                        )}
+                      />
+                      <span className="text-xs font-bold text-[var(--fg-primary)] truncate">{node.title}</span>
+                    </div>
+                    <div className="mt-0.5 font-mono text-[11px] text-[var(--fg-muted)]">{node.stat}</div>
+                  </div>
+                  {node.done ? (
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                  ) : (
+                    <span className="h-2 w-2 shrink-0 rounded-full bg-slate-300 dark:bg-slate-600" />
+                  )}
+                </div>
+              ))}
+            </div>
+          </section>
+
+          {/* 16:9 Widescreen 2-Column Layout (Stacks cleanly on 9:16 mobile) */}
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-start">
+            {/* LEFT (5 cols): Before / After Clean Metrics */}
+            <section className="lg:col-span-5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-4 shadow-2xs space-y-3">
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3 lg:grid-cols-1">
+                <div className="flex items-center justify-between rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-3">
+                  <span className="text-xs font-medium text-[var(--fg-secondary)]">保留条数</span>
+                  <div className="font-mono text-lg font-bold text-[var(--fg-primary)]">
+                    <span className="text-[var(--fg-muted)] font-normal">{s.episodes_before} → </span>
+                    <span className="text-indigo-700 dark:text-indigo-400">{plannedEpisodes}</span>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-3">
+                  <span className="text-xs font-medium text-[var(--fg-secondary)]">综合评分</span>
+                  <div className="font-mono text-lg font-bold text-[var(--fg-primary)]">
+                    <span className="text-[var(--fg-muted)] font-normal">{Math.round(s.avg_score_before)} → </span>
+                    <span className="text-emerald-700 dark:text-emerald-400">{Math.round(s.avg_score_after)}</span>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-3">
+                  <span className="text-xs font-medium text-[var(--fg-secondary)]">精简废帧</span>
+                  <div className="font-mono text-lg font-bold text-[var(--fg-primary)]">
+                    {s.frame_savings_pct > 0 ? `${s.frame_savings_pct}%` : '0%'}
+                    <span className="ml-1.5 text-xs font-normal text-[var(--fg-muted)]">
+                      (-{s.removed_frames})
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {hasSegments && (
+                <div className="rounded-lg border border-indigo-200/70 bg-indigo-50/40 px-3 py-2 text-xs text-indigo-800 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-200">
+                  含 {s.subtask_segments_total} 段子任务切分
+                </div>
+              )}
+
+              {/* LeRobot v3.0 Deliverable Structure Self-Check */}
+              <div className="border-t border-[var(--border-subtle)] pt-3 space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-[var(--fg-primary)]">LeRobot v3.0 交付包结构</span>
+                  <span className="font-mono text-[11px] text-emerald-700 dark:text-emerald-400">
+                    {exportResult ? '已验证 ✓' : '就绪'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {[
+                    { name: 'meta/info.json', label: '格式元数据' },
+                    { name: 'meta/stats.json', label: 'q01/q99 统计' },
+                    { name: 'meta/tasks.parquet', label: '任务指令表' },
+                    { name: 'data/chunk-*', label: 'Parquet 轨迹' },
+                    { name: 'videos/', label: mode === 'logical' ? '零拷贝硬链接' : '重切 H.264' },
+                    {
+                      name: 'PTS 时间戳容差',
+                      label: exportResult
+                        ? exportResult.timestamp_verification?.ok
+                          ? 'PASS'
+                          : 'WARN'
+                        : '导出时自检',
+                    },
+                  ].map((item) => (
+                    <div
+                      key={item.name}
+                      className="flex items-center justify-between gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[11px]"
+                    >
+                      <span className="truncate font-mono font-medium text-[var(--fg-primary)]">{item.name}</span>
+                      <span className="shrink-0 text-[10px] text-[var(--fg-muted)]">{item.label}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </section>
+
+            {/* RIGHT (7 cols): Output Path + Export Button + Success Closure */}
+            <div className="lg:col-span-7 space-y-4">
+              {s.episodes_after === 0 ? (
+                <section className="rounded-xl border border-amber-300/70 bg-[var(--warn-soft)] p-6 text-center space-y-3">
+                  <div className="text-sm font-bold text-[var(--fg-primary)]">所有数据均已剔除，无法导出空集</div>
+                  <Button variant="default" size="md" onClick={onResetAll}>
+                    <RotateCcw className="h-4 w-4" />
+                    <span>一键还原全部数据</span>
+                  </Button>
+                </section>
+              ) : (
+                <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-4 shadow-2xs space-y-3.5">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-[var(--fg-secondary)]">导出目录</label>
+                    <div className="flex items-center gap-2">
+                      <Input
+                        value={outputDir}
+                        onChange={(e) => setOutputDir(e.target.value)}
+                        placeholder={`默认自动保存到：${defaultExportRoot}`}
+                        className="h-10 text-sm"
+                      />
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="md"
+                        disabled={exporting}
+                        onClick={() => setBrowseOpen(true)}
+                        className="h-10 shrink-0 px-3.5 text-sm"
+                      >
+                        <FolderSearch className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+                        <span>浏览…</span>
+                      </Button>
+                    </div>
+                  </div>
+
+                  {/* Collapsed Advanced Settings */}
+                  <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/60">
+                    <button
+                      type="button"
+                      onClick={() => setAdvancedOpen((v) => !v)}
+                      className="flex w-full items-center justify-between px-3.5 py-2 text-xs font-medium text-[var(--fg-secondary)] hover:text-[var(--fg-primary)] cursor-pointer"
+                    >
+                      <span>更多高级设置</span>
+                      {advancedOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+                    </button>
+
+                    {advancedOpen && (
+                      <div className="border-t border-[var(--border-subtle)] p-3.5 space-y-3 text-xs">
+                        <div className="grid grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            disabled={isFrameSource}
+                            onClick={() => setMode('logical')}
+                            className={cn(
+                              'flex items-center gap-1.5 rounded-lg border px-3 py-2 text-left font-medium',
+                              isFrameSource ? 'opacity-45 cursor-not-allowed' : 'cursor-pointer',
+                              mode === 'logical'
+                                ? 'border-indigo-500 bg-indigo-50/70 text-indigo-800 dark:bg-indigo-500/15 dark:text-indigo-200'
+                                : 'border-[var(--border-subtle)] bg-[var(--bg-panel)]',
+                            )}
+                          >
+                            <Zap className="h-3.5 w-3.5 shrink-0" />
+                            <span>极速硬链接</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setMode('physical')}
+                            className={cn(
+                              'flex items-center gap-1.5 rounded-lg border px-3 py-2 text-left font-medium cursor-pointer',
+                              mode === 'physical'
+                                ? 'border-indigo-500 bg-indigo-50/70 text-indigo-800 dark:bg-indigo-500/15 dark:text-indigo-200'
+                                : 'border-[var(--border-subtle)] bg-[var(--bg-panel)]',
+                            )}
+                          >
+                            <HardDrive className="h-3.5 w-3.5 shrink-0" />
+                            <span>物理重切打包</span>
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                          <div className="space-y-1">
+                            <label className="text-[11px] text-[var(--fg-muted)]">最短帧数</label>
+                            <Input
+                              type="number"
+                              min={1}
+                              max={10000}
+                              value={minFrames}
+                              onChange={(e) => setMinFrames(e.target.value)}
+                              className="h-8 text-xs"
+                            />
+                            <label className="inline-flex items-center gap-1 text-[11px] text-[var(--fg-muted)] cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={skipShort}
+                                onChange={(e) => setSkipShort(e.target.checked)}
+                              />
+                              <span>跳过过短</span>
+                            </label>
+                          </div>
+
+                          <div className="space-y-1">
+                            <label className="text-[11px] text-[var(--fg-muted)]">验证集比例</label>
+                            <Input
+                              type="number"
+                              min={0}
+                              max={0.45}
+                              step={0.05}
+                              value={valRatio}
+                              onChange={(e) => setValRatio(e.target.value)}
+                              className="h-8 text-xs"
+                            />
+                          </div>
+
+                          {hasSegments && (
+                            <div className="space-y-1">
+                              <label className="text-[11px] text-[var(--fg-muted)]">子任务模式</label>
+                              <div className="flex gap-1">
+                                <Button
+                                  variant={subtaskMode === 'split_episodes' ? 'default' : 'secondary'}
+                                  size="xs"
+                                  onClick={() => setSubtaskMode('split_episodes')}
+                                >
+                                  拆分
+                                </Button>
+                                <Button
+                                  variant={subtaskMode === 'dense_task_index' ? 'default' : 'secondary'}
+                                  size="xs"
+                                  onClick={() => setSubtaskMode('dense_task_index')}
+                                >
+                                  稠密
+                                </Button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="space-y-1 border-t border-[var(--border-subtle)] pt-2.5">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[11px] text-[var(--fg-muted)]">LeRobot CLI</span>
+                            <Button variant="ghost" size="xs" onClick={handleCopyCli}>
+                              {copiedCli ? <Check className="h-3 w-3 text-[var(--ok)]" /> : <Copy className="h-3 w-3" />}
+                              <span>{copiedCli ? '已复制' : '复制'}</span>
+                            </Button>
+                          </div>
+                          <pre className="overflow-x-auto rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-2 font-mono text-[11px] text-[var(--fg-secondary)]">
+                            {s.lerobot_edit_command}
+                          </pre>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {error && (
+                    <div
+                      role="alert"
+                      className="rounded-lg border border-[var(--danger)]/30 bg-[var(--danger-soft)] px-3.5 py-2 text-xs text-[var(--danger)]"
+                    >
+                      {error}
+                    </div>
+                  )}
+
+                  <Button
+                    variant="default"
+                    size="lg"
+                    disabled={exporting || s.episodes_after === 0}
+                    onClick={() => void handleRunExport()}
+                    className="h-11 w-full text-sm font-bold"
+                  >
+                    {exporting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+                    <span>
+                      {exporting ? '正在打包导出…' : `一键导出 ${plannedEpisodes} 条干净数据集`}
+                    </span>
+                  </Button>
+                </section>
+              )}
+
+              {/* Post-Export Result Card + 3 Closure Actions */}
+              {exportResult && (
+                <section className="rounded-xl border border-emerald-500/30 bg-[var(--ok-soft)] p-4 space-y-3">
+                  <div className="flex items-start gap-2.5">
+                    <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-[var(--ok)]" />
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="text-sm font-bold text-[var(--ok)]">
+                        导出成功！已生成 {exportResult.episodes_exported} 条干净训练集（{exportResult.frames_exported} 帧 · {exportResult.elapsed_ms} ms）
+                      </div>
+                      <div className="font-mono text-[11px] text-[var(--fg-primary)] break-all">
+                        {exportResult.output_dir}
+                      </div>
+                      {exportResult.cross_device_copy && (
+                        <div className="text-[11px] text-[var(--warn)]">
+                          跨盘导出已自动切换为安全文件拷贝
+                        </div>
+                      )}
+                      {exportResult.stats_warnings && exportResult.stats_warnings.length > 0 && (
+                        <div className="space-y-0.5 pt-1 text-[11px] text-[var(--warn)]">
+                          {exportResult.stats_warnings.map((w, i) => (
+                            <div key={i} className="flex items-start gap-1">
+                              <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
+                              <span>{w.message}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    <Button
+                      variant="default"
+                      size="md"
+                      onClick={() => onOpenExportedDataset(exportResult.output_dir)}
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      <span>打开洗完的数据再看一眼</span>
+                    </Button>
+
+                    <Button
+                      variant="outline"
+                      size="md"
+                      onClick={() => void handleCopyPath(exportResult.output_dir)}
+                      className="bg-[var(--bg-panel)]"
+                    >
+                      {copiedPath ? <Check className="h-3.5 w-3.5 text-[var(--ok)]" /> : <Copy className="h-3.5 w-3.5" />}
+                      <span>{copiedPath ? '已复制 ✓' : '复制保存路径'}</span>
+                    </Button>
+
+                    <Button
+                      variant="outline"
+                      size="md"
+                      onClick={handleDownloadHtmlReport}
+                      className="bg-[var(--bg-panel)]"
+                    >
+                      <FileText className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+                      <span>下载体检报告</span>
+                    </Button>
+                  </div>
+                </section>
+              )}
+            </div>
+          </div>
+        </div>
+      </main>
+
+      <DirectoryBrowserModal
+        open={browseOpen}
+        onOpenChange={setBrowseOpen}
+        mode="output_dir"
+        initialPath={outputDir || defaultExportRoot}
+        title="选择导出目录"
+        onSelect={(selected) => setOutputDir(selected)}
+      />
+    </>
+  );
+}

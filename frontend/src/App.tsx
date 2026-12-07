@@ -11,11 +11,24 @@ import { MappingModal } from './studio/components/MappingModal';
 import { MergeModal } from './studio/components/MergeModal';
 import { OpenDatasetModal } from './studio/components/OpenDatasetModal';
 import { RelabelModal } from './studio/components/RelabelModal';
+import { SimpleTopBar } from './studio/components/SimpleTopBar';
+import { StepAnnotatePage } from './studio/components/StepAnnotatePage';
+import { StepExportPage } from './studio/components/StepExportPage';
+import { StepImportPage } from './studio/components/StepImportPage';
+import { type ReviewPresetFilter, StepInspectOverview } from './studio/components/StepInspectOverview';
+import { StepVideoReview } from './studio/components/StepVideoReview';
 import { SubtaskBar } from './studio/components/SubtaskBar';
 import { TimelinePlot } from './studio/components/TimelinePlot';
 import { TopBar } from './studio/components/TopBar';
+import {
+  isEpisodeBadCandidate,
+  isEpisodeTrimCandidate,
+  type StudioUiMode,
+  type WizardStep,
+} from './studio/quality';
 import type {
   DecisionState,
+  ExportResponse,
   FieldMapping,
   FormatProbe,
   StudioRecipe,
@@ -45,8 +58,16 @@ function StudioWorkbench() {
   const qc = useQueryClient();
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
     const saved = window.localStorage.getItem('robodata-studio-theme');
-    return saved === 'light' ? 'light' : 'dark';
+    return saved === 'dark' ? 'dark' : 'light';
   });
+  const [uiMode, setUiMode] = useState<StudioUiMode>(() => {
+    const saved = window.localStorage.getItem('robodata-studio-ui-mode');
+    return saved === 'pro' ? 'pro' : 'simple';
+  });
+  const [wizardStep, setWizardStep] = useState<WizardStep>(1);
+  const [reviewSubView, setReviewSubView] = useState<'overview' | 'video'>('overview');
+  const [reviewPreset, setReviewPreset] = useState<ReviewPresetFilter>('issues');
+  const [lastExportResult, setLastExportResult] = useState<ExportResponse | null>(null);
   const [session, setSession] = useState<StudioSessionSnapshot | null>(null);
   const [selectedEp, setSelectedEp] = useState<number>(0);
   const [currentFrame, setCurrentFrame] = useState<number>(0);
@@ -72,12 +93,16 @@ function StudioWorkbench() {
   const patchQueueRef = useRef<Promise<void>>(Promise.resolve());
   const bootedRef = useRef(false);
 
-  // Sync dark/light class onto <html>
+  // Sync dark/light class & UI mode preference
   useEffect(() => {
     const root = document.documentElement;
     root.classList.toggle('dark', theme === 'dark');
     window.localStorage.setItem('robodata-studio-theme', theme);
   }, [theme]);
+
+  useEffect(() => {
+    window.localStorage.setItem('robodata-studio-ui-mode', uiMode);
+  }, [uiMode]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -112,13 +137,16 @@ function StudioWorkbench() {
         const snap = res as StudioSessionSnapshot;
         setSession(snap);
         setUndoStack([]);
+        setLastExportResult(null);
         const firstEp = snap.episodes[0]?.episode_index ?? 0;
         setSelectedEp(firstEp);
         setCurrentFrame(0);
         setPlaying(false);
+        setWizardStep(2);
+        setReviewSubView('overview');
         setOpenModal(false);
         setMappingModal(false);
-        showToast(`零拷贝秒开完成（${snap.episodes.length} 条 · 首屏 ${snap.stage1_ms.toFixed(0)}ms）`);
+        showToast(`体检完成（共 ${snap.episodes.length} 条 · 首屏 ${snap.stage1_ms.toFixed(0)}ms）`);
       } catch (err) {
         setOpenError(err instanceof Error ? err.message : '打开数据集失败');
       } finally {
@@ -498,6 +526,65 @@ function StudioWorkbench() {
     showToast(`已采纳建议裁剪 [${sIn}–${sOut}]`);
   }, [episodeDetail, handleTrimChange, showToast]);
 
+  const handleAutoClean = useCallback(
+    async ({ dropBad, trimIdle }: { dropBad: boolean; trimIdle: boolean }) => {
+      if (!session) return;
+      const decisionsPatch: Record<string, DecisionState> = {};
+      const trimsPatch: Record<string, [number, number] | null> = {};
+      const existingDecisions = session.recipe.decisions || {};
+      const existingTrims = session.recipe.trims || {};
+
+      let droppedAdded = 0;
+      let trimmedAdded = 0;
+
+      for (const ep of session.episodes) {
+        const key = String(ep.episode_index);
+        const alreadyDropped = existingDecisions[key] === 'drop';
+        const willDrop = dropBad && isEpisodeBadCandidate(ep) && !alreadyDropped;
+        if (willDrop) {
+          decisionsPatch[key] = 'drop';
+          droppedAdded += 1;
+          continue;
+        }
+        if (
+          trimIdle &&
+          !alreadyDropped &&
+          !existingTrims[key] &&
+          isEpisodeTrimCandidate(ep) &&
+          ep.metrics.suggested_trim_in !== null &&
+          ep.metrics.suggested_trim_out !== null
+        ) {
+          trimsPatch[key] = [ep.metrics.suggested_trim_in, ep.metrics.suggested_trim_out];
+          trimmedAdded += 1;
+        }
+      }
+
+      if (droppedAdded === 0 && trimmedAdded === 0) {
+        showToast('已经全部修好，无需重复清理');
+        return;
+      }
+
+      setBusyBatch(true);
+      try {
+        const patch: {
+          decisions?: Record<string, DecisionState>;
+          trims?: Record<string, [number, number] | null>;
+        } = {};
+        if (droppedAdded > 0) patch.decisions = decisionsPatch;
+        if (trimmedAdded > 0) patch.trims = trimsPatch;
+        applyCurationPatch(patch, true);
+        await patchQueueRef.current.catch(() => {});
+        const parts: string[] = [];
+        if (droppedAdded > 0) parts.push(`剔除 ${droppedAdded} 条坏数据`);
+        if (trimmedAdded > 0) parts.push(`剪掉 ${trimmedAdded} 条头尾发呆`);
+        showToast(`一键修好完成：${parts.join('，')}`);
+      } finally {
+        setBusyBatch(false);
+      }
+    },
+    [session, applyCurationPatch, showToast],
+  );
+
   const handleBatchAction = useCallback(
     async (
       action: 'drop_below_score' | 'drop_hard_errors' | 'adopt_all_trims' | 'reset_all',
@@ -531,7 +618,7 @@ function StudioWorkbench() {
     [session, showToast],
   );
 
-  // Global keyboard-first curation workflow (per spec.md)
+  // Global keyboard-first curation workflow (full shortcuts in Pro Mode; safe Ctrl+Z & Space in Simple video views)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (!session || openModal || exportModal || mappingModal || mergeModal || relabelModal) return;
@@ -545,6 +632,15 @@ function StudioWorkbench() {
       }
       // Never hijack browser/OS modifier shortcuts like Ctrl+C, Ctrl+X, Ctrl+A, Ctrl+S, Alt+...
       if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+      // In Simple Mode, only allow Space play/pause on video views so users never hit surprise shortcuts
+      if (uiMode === 'simple') {
+        if (e.key === ' ' && ((wizardStep === 2 && reviewSubView === 'video') || wizardStep === 3)) {
+          e.preventDefault();
+          setPlaying((p) => !p);
+        }
+        return;
+      }
 
       switch (e.key) {
         case 'ArrowUp':
@@ -616,6 +712,9 @@ function StudioWorkbench() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     session,
+    uiMode,
+    wizardStep,
+    reviewSubView,
     openModal,
     exportModal,
     mappingModal,
@@ -631,27 +730,196 @@ function StudioWorkbench() {
     handleSetDecision,
   ]);
 
+  const handleOpenVideoReview = useCallback(
+    (preset: ReviewPresetFilter, jumpEpisode?: number) => {
+      setReviewPreset(preset);
+      setPlaying(false);
+      if (jumpEpisode !== undefined) {
+        selectEpisode(jumpEpisode);
+      } else if (session) {
+        const match =
+          preset === 'bad'
+            ? session.episodes.find((e) => isEpisodeBadCandidate(e))
+            : preset === 'trim'
+              ? session.episodes.find((e) => isEpisodeTrimCandidate(e))
+              : preset === 'good'
+                ? session.episodes.find((e) => e.grade === 'good')
+                : session.episodes.find((e) => e.issues.length > 0) ?? session.episodes[0];
+        if (match) selectEpisode(match.episode_index);
+      }
+      setWizardStep(2);
+      setReviewSubView('video');
+    },
+    [session, selectEpisode],
+  );
+
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--fg-primary)]">
-      <TopBar
-        session={session}
-        theme={theme}
-        onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-        onOpenDatasetClick={() => setOpenModal(true)}
-        onOpenMergeClick={() => setMergeModal(true)}
-        onEditMappingClick={
-          session?.media_kind === 'frames'
-            ? () => void handleOpenDataset({ kind: 'local', path: session.root_path, force_probe: true })
-            : undefined
-        }
-        onOpenExportClick={() => setExportModal(true)}
-        inspectorOpen={inspectorOpen}
-        onToggleInspector={() => setInspectorOpen((v) => !v)}
-        canUndo={undoStack.length > 0}
-        onUndo={handleUndo}
-      />
+      {uiMode === 'simple' ? (
+        <>
+          <SimpleTopBar
+            session={session}
+            step={wizardStep}
+            hasExported={Boolean(lastExportResult)}
+            theme={theme}
+            onStepChange={(next) => {
+              setPlaying(false);
+              setWizardStep(next);
+              if (next === 2) setReviewSubView('overview');
+            }}
+            onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+            onSwitchToPro={() => {
+              setPlaying(false);
+              setUiMode('pro');
+            }}
+          />
 
-      {!session ? (
+          {wizardStep === 1 || !session ? (
+            <StepImportPage
+              session={session}
+              loading={opening}
+              error={openError}
+              browseEnabled={browseEnabled}
+              osFamily={osFamily}
+              onClearError={() => setOpenError('')}
+              onOpenDataset={(payload) => void handleOpenDataset(payload)}
+              onOpenMergeClick={() => setMergeModal(true)}
+              onContinueCurrent={() => {
+                setWizardStep(2);
+                setReviewSubView('overview');
+              }}
+            />
+          ) : wizardStep === 2 ? (
+            reviewSubView === 'overview' ? (
+              <StepInspectOverview
+                session={session}
+                busy={busyBatch}
+                canUndo={undoStack.length > 0}
+                onAutoClean={handleAutoClean}
+                onResetAll={() => void handleBatchAction('reset_all')}
+                onUndo={handleUndo}
+                onOpenVideoReview={handleOpenVideoReview}
+                onNextStep={() => {
+                  setPlaying(false);
+                  setWizardStep(3);
+                }}
+              />
+            ) : (
+              <StepVideoReview
+                session={session}
+                episodeDetail={episodeDetail}
+                selectedEp={selectedEp}
+                initialFilter={reviewPreset}
+                currentFrame={currentFrame}
+                playing={playing}
+                playbackRate={playbackRate}
+                canUndo={undoStack.length > 0}
+                onSelectEpisode={selectEpisode}
+                onPrefetchEpisode={prefetchEpisode}
+                onFrameChange={setCurrentFrame}
+                onSeekFrame={(f) => {
+                  setPlaying(false);
+                  setCurrentFrame(f);
+                }}
+                onTogglePlay={() => setPlaying((p) => !p)}
+                onPlaybackRateChange={setPlaybackRate}
+                onSetDecision={(d, autoAdv) => handleSetDecision(d, autoAdv)}
+                onAdoptSuggestedTrim={handleAdoptSuggestedTrim}
+                onClearTrim={() => handleTrimChange(null)}
+                onSetTrimIn={handleSetTrimIn}
+                onSetTrimOut={handleSetTrimOut}
+                onUndo={handleUndo}
+                onBackToOverview={() => {
+                  setPlaying(false);
+                  setReviewSubView('overview');
+                }}
+                onNextStep={() => {
+                  setPlaying(false);
+                  setWizardStep(3);
+                }}
+                filteredEpisodesRef={filteredEpisodesRef}
+              />
+            )
+          ) : wizardStep === 3 ? (
+            <StepAnnotatePage
+              session={session}
+              episodeDetail={episodeDetail}
+              selectedEp={selectedEp}
+              currentFrame={currentFrame}
+              playing={playing}
+              playbackRate={playbackRate}
+              canUndo={undoStack.length > 0}
+              onSelectEpisode={selectEpisode}
+              onPrefetchEpisode={prefetchEpisode}
+              onFrameChange={setCurrentFrame}
+              onSeekFrame={(f) => {
+                setPlaying(false);
+                setCurrentFrame(f);
+              }}
+              onTogglePlay={() => setPlaying((p) => !p)}
+              onTaskChange={handleTaskOverrideChange}
+              onBatchRelabel={handleBatchRelabel}
+              onSplitSubtask={handleSplitSubtaskAtPlayhead}
+              onUpdateSegmentTask={handleUpdateSegmentTask}
+              onDeleteSegment={handleDeleteSegment}
+              onClearSegments={handleClearSegments}
+              onUndo={handleUndo}
+              onBack={() => {
+                setPlaying(false);
+                setWizardStep(2);
+                setReviewSubView('overview');
+              }}
+              onNextStep={() => {
+                setPlaying(false);
+                setWizardStep(4);
+              }}
+            />
+          ) : (
+            <StepExportPage
+              session={session}
+              defaultExportRoot={defaultExportRoot}
+              exportResult={lastExportResult}
+              onExport={async (payload) => {
+                const res = await studioApi.exportDataset(session.session_id, payload);
+                setLastExportResult(res);
+                showToast(`导出成功！已生成 ${res.episodes_exported} 条干净数据`);
+                return res;
+              }}
+              onResetAll={() => void handleBatchAction('reset_all')}
+              onOpenExportedDataset={(outDir) => void handleOpenDataset({ kind: 'local', path: outDir })}
+              onBack={() => setWizardStep(3)}
+            />
+          )}
+        </>
+      ) : (
+        <>
+          <TopBar
+            session={session}
+            theme={theme}
+            onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+            onSwitchToSimple={() => {
+              setPlaying(false);
+              setUiMode('simple');
+              if (session && wizardStep === 1) {
+                setWizardStep(2);
+                setReviewSubView('overview');
+              }
+            }}
+            onOpenDatasetClick={() => setOpenModal(true)}
+            onOpenMergeClick={() => setMergeModal(true)}
+            onEditMappingClick={
+              session?.media_kind === 'frames'
+                ? () => void handleOpenDataset({ kind: 'local', path: session.root_path, force_probe: true })
+                : undefined
+            }
+            onOpenExportClick={() => setExportModal(true)}
+            inspectorOpen={inspectorOpen}
+            onToggleInspector={() => setInspectorOpen((v) => !v)}
+            canUndo={undoStack.length > 0}
+            onUndo={handleUndo}
+          />
+
+          {!session ? (
         /* Zero-friction Studio Welcome Canvas */
         <main className="flex flex-1 flex-col items-center justify-center p-6">
           <div className="w-full max-w-xl rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-panel)] p-8 text-center shadow-xl">
@@ -789,10 +1057,18 @@ function StudioWorkbench() {
           )}
         </div>
       )}
+        </>
+      )}
 
-      {/* Subtle Floating Toast (top-right below header so bottom NLE scrubber stays unobstructed) */}
+      {/* Subtle Floating Toast (bottom-center in Simple Mode so sub-header buttons stay 100% unobstructed) */}
       {toast && (
-        <div className="pointer-events-none fixed top-14 right-4 z-50 rounded-lg border border-sky-500/40 bg-[var(--bg-elevated)]/95 px-3.5 py-1.5 text-xs font-medium text-[var(--fg-primary)] shadow-lg backdrop-blur-xs">
+        <div
+          className={
+            uiMode === 'simple'
+              ? 'pointer-events-none fixed bottom-5 left-1/2 z-50 -translate-x-1/2 rounded-full border border-sky-600/35 bg-[var(--bg-elevated)]/95 px-4 py-2 text-xs font-medium text-[var(--fg-primary)] shadow-lg backdrop-blur-xs'
+              : 'pointer-events-none fixed top-14 right-4 z-50 rounded-lg border border-sky-500/40 bg-[var(--bg-elevated)]/95 px-3.5 py-1.5 text-xs font-medium text-[var(--fg-primary)] shadow-lg backdrop-blur-xs'
+          }
+        >
           {toast}
         </div>
       )}

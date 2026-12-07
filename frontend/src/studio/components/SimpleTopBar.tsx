@@ -1,0 +1,200 @@
+import { Check, Moon, SlidersHorizontal, Sun, Zap } from 'lucide-react';
+import { Button } from '../../components/ui/button';
+import { cn } from '../../lib/utils';
+import type { WizardStep } from '../quality';
+import type { StudioSessionSnapshot } from '../types';
+
+interface SimpleTopBarProps {
+  session: StudioSessionSnapshot | null;
+  step: WizardStep;
+  hasExported: boolean;
+  theme: 'dark' | 'light';
+  onStepChange: (next: WizardStep) => void;
+  onToggleTheme: () => void;
+  onSwitchToPro: () => void;
+}
+
+interface StepDef {
+  id: WizardStep;
+  title: string;
+  shortTitle: string;
+  roleKind: 'auto' | 'mixed' | 'human';
+  hint: string;
+}
+
+const STEPS: StepDef[] = [
+  { id: 1, title: '导入对齐', shortTitle: '导入', roleKind: 'auto', hint: '机器自动：格式识别与对齐' },
+  { id: 2, title: '体检洗片', shortTitle: '洗片', roleKind: 'mixed', hint: '自动体检 + 人工抽查' },
+  { id: 3, title: '标注切段', shortTitle: '标注', roleKind: 'human', hint: '人工介入（选做，可跳过）' },
+  { id: 4, title: '终检导出', shortTitle: '导出', roleKind: 'auto', hint: '机器自动：终检并打包' },
+];
+
+export function SimpleTopBar({
+  session,
+  step,
+  hasExported,
+  theme,
+  onStepChange,
+  onToggleTheme,
+  onSwitchToPro,
+}: SimpleTopBarProps) {
+  const summary = session?.summary;
+  const cleanedAny = Boolean(summary && (summary.dropped_count > 0 || summary.trimmed_episodes > 0));
+  const annotatedAny = Boolean(
+    summary && ((summary.relabeled_episodes ?? 0) > 0 || (summary.segmented_episodes ?? 0) > 0),
+  );
+
+  const isDone = (id: WizardStep): boolean => {
+    if (!session) return false;
+    if (id === 1) return true;
+    if (id === 2) return cleanedAny || step > 2;
+    if (id === 3) return annotatedAny || step > 3;
+    if (id === 4) return hasExported;
+    return false;
+  };
+
+  return (
+    <header className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)]">
+      {/* Row 1: Brand + Desktop Center Stepper + Right Controls */}
+      <div className="flex h-13 items-center justify-between gap-2 px-3 sm:px-5">
+        {/* Brand */}
+        <div className="flex min-w-0 items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => onStepChange(1)}
+            className="flex items-center gap-2 rounded-lg py-1 pr-1.5 text-left transition-opacity hover:opacity-80 cursor-pointer"
+            title="返回导入页"
+          >
+            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-700 text-white dark:bg-indigo-500">
+              <Zap className="h-3.5 w-3.5" />
+            </span>
+            <span className="text-sm font-bold tracking-tight text-[var(--fg-primary)]">RoboData</span>
+          </button>
+
+          {session && (
+            <button
+              type="button"
+              onClick={() => onStepChange(1)}
+              className="hidden xl:inline-flex max-w-[190px] items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 text-xs text-[var(--fg-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)] cursor-pointer"
+              title={`切换数据集：${session.label}`}
+            >
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-600 dark:bg-indigo-400" />
+              <span className="truncate">{session.label}</span>
+            </button>
+          )}
+        </div>
+
+        {/* Desktop 4-Step Pipeline Bar (md+) */}
+        <nav aria-label="数据后处理四步流程" className="hidden md:flex items-center gap-1">
+          {STEPS.map((item, idx) => {
+            const active = step === item.id;
+            const done = isDone(item.id) && !active;
+            const clickable = item.id === 1 || Boolean(session);
+
+            return (
+              <div key={item.id} className="flex items-center gap-1">
+                <button
+                  type="button"
+                  disabled={!clickable}
+                  onClick={() => clickable && onStepChange(item.id)}
+                  title={item.hint}
+                  aria-current={active ? 'step' : undefined}
+                  className={cn(
+                    'flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs transition-all select-none',
+                    clickable ? 'cursor-pointer' : 'cursor-not-allowed opacity-35',
+                    active
+                      ? 'bg-indigo-50 text-indigo-800 ring-1 ring-indigo-200 font-semibold dark:bg-indigo-500/15 dark:text-indigo-200 dark:ring-indigo-400/35'
+                      : done
+                        ? 'text-[var(--fg-primary)] hover:bg-[var(--bg-muted)]'
+                        : 'text-[var(--fg-muted)] hover:bg-[var(--bg-muted)] hover:text-[var(--fg-secondary)]',
+                  )}
+                >
+                  <span
+                    className={cn(
+                      'flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[10px] font-bold',
+                      active
+                        ? 'bg-indigo-700 text-white dark:bg-indigo-500'
+                        : done
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-[var(--bg-muted)] text-[var(--fg-muted)]',
+                    )}
+                  >
+                    {done ? <Check className="h-2.5 w-2.5 stroke-[2.5]" /> : item.id}
+                  </span>
+                  <span className="whitespace-nowrap">{item.title}</span>
+                  <span
+                    className={cn(
+                      'h-1.5 w-1.5 rounded-full',
+                      item.roleKind === 'human'
+                        ? 'bg-amber-600 dark:bg-amber-400'
+                        : 'bg-indigo-600/75 dark:bg-indigo-400',
+                    )}
+                  />
+                </button>
+                {idx < STEPS.length - 1 && (
+                  <div className="h-px w-4 bg-[var(--border-subtle)]" />
+                )}
+              </div>
+            );
+          })}
+        </nav>
+
+        {/* Right Controls */}
+        <div className="flex shrink-0 items-center gap-1.5">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={onSwitchToPro}
+            title="切换专业模式（多轨波形图、全量诊断、快捷键）"
+            className="h-8 gap-1.5 px-2.5 text-xs"
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--fg-secondary)]" />
+            <span>专业模式</span>
+          </Button>
+
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={onToggleTheme}
+            title={theme === 'dark' ? '切换浅色模式' : '切换深色模式'}
+            aria-label="切换主题"
+          >
+            {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+          </Button>
+        </div>
+      </div>
+
+      {/* Row 2: Mobile Portrait (<md) Compact 4-Column Step Bar (Zero Horizontal Overflow) */}
+      <nav
+        aria-label="移动端四步导航"
+        className="grid grid-cols-4 gap-1 border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 px-2 py-1.5 md:hidden"
+      >
+        {STEPS.map((item) => {
+          const active = step === item.id;
+          const done = isDone(item.id) && !active;
+          const clickable = item.id === 1 || Boolean(session);
+          return (
+            <button
+              key={item.id}
+              type="button"
+              disabled={!clickable}
+              onClick={() => clickable && onStepChange(item.id)}
+              className={cn(
+                'flex items-center justify-center gap-1 rounded-md py-1.5 text-[11px] font-medium transition-colors',
+                clickable ? 'cursor-pointer' : 'cursor-not-allowed opacity-35',
+                active
+                  ? 'bg-indigo-700 text-white font-semibold dark:bg-indigo-500'
+                  : done
+                    ? 'bg-[var(--bg-panel)] text-[var(--fg-primary)] border border-[var(--border-subtle)]'
+                    : 'text-[var(--fg-muted)]',
+              )}
+            >
+              <span>{done ? '✓' : item.id}</span>
+              <span>{item.shortTitle}</span>
+            </button>
+          );
+        })}
+      </nav>
+    </header>
+  );
+}

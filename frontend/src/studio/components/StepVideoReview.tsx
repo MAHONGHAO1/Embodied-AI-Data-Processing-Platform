@@ -1,0 +1,430 @@
+import { useMemo, useRef, useState } from 'react';
+import { useVirtualizer } from '@tanstack/react-virtual';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  Loader2,
+  Pause,
+  Play,
+  RotateCcw,
+  Scissors,
+  Trash2,
+  Undo2,
+} from 'lucide-react';
+import { Button } from '../../components/ui/button';
+import { cn } from '../../lib/utils';
+import {
+  getPlainRuleLabel,
+  isEpisodeBadCandidate,
+  isEpisodeTrimCandidate,
+} from '../quality';
+import type { DecisionState, StudioEpisodeDetail, StudioSessionSnapshot } from '../types';
+import { SimpleVideoPlayer } from './SimpleVideoPlayer';
+import { SmartVideoScrubber } from './SmartVideoScrubber';
+import type { ReviewPresetFilter } from './StepInspectOverview';
+
+interface StepVideoReviewProps {
+  session: StudioSessionSnapshot;
+  episodeDetail: StudioEpisodeDetail | undefined;
+  selectedEp: number;
+  initialFilter: ReviewPresetFilter;
+  currentFrame: number;
+  playing: boolean;
+  playbackRate: number;
+  canUndo: boolean;
+  onSelectEpisode: (epIdx: number) => void;
+  onPrefetchEpisode: (epIdx: number) => void;
+  onFrameChange: (frame: number) => void;
+  onSeekFrame: (frame: number) => void;
+  onTogglePlay: () => void;
+  onPlaybackRateChange: (rate: number) => void;
+  onSetDecision: (decision: DecisionState, autoAdvance: boolean) => void;
+  onAdoptSuggestedTrim: () => void;
+  onClearTrim: () => void;
+  onSetTrimIn: () => void;
+  onSetTrimOut: () => void;
+  onUndo: () => void;
+  onBackToOverview: () => void;
+  onNextStep: () => void;
+  filteredEpisodesRef?: React.MutableRefObject<number[]>;
+}
+
+export function StepVideoReview({
+  session,
+  episodeDetail,
+  selectedEp,
+  initialFilter,
+  currentFrame,
+  playing,
+  playbackRate,
+  canUndo,
+  onSelectEpisode,
+  onPrefetchEpisode,
+  onFrameChange,
+  onSeekFrame,
+  onTogglePlay,
+  onPlaybackRateChange,
+  onSetDecision,
+  onAdoptSuggestedTrim,
+  onClearTrim,
+  onSetTrimIn,
+  onSetTrimOut,
+  onUndo,
+  onBackToOverview,
+  onNextStep,
+  filteredEpisodesRef,
+}: StepVideoReviewProps) {
+  const [filterMode, setFilterMode] = useState<'issues' | 'all'>(
+    initialFilter === 'all' || initialFilter === 'good' ? 'all' : 'issues',
+  );
+  const scrollParentRef = useRef<HTMLDivElement>(null);
+
+  const issueEpisodes = useMemo(
+    () =>
+      session.episodes.filter(
+        (ep) => ep.issues.length > 0 || isEpisodeBadCandidate(ep) || isEpisodeTrimCandidate(ep),
+      ),
+    [session.episodes],
+  );
+
+  const visibleEpisodes = useMemo(() => {
+    const base = filterMode === 'issues' && issueEpisodes.length > 0 ? issueEpisodes : session.episodes;
+    const rank = { error: 0, warn: 1, good: 2 };
+    return [...base].sort(
+      (a, b) => rank[a.grade] - rank[b.grade] || a.score - b.score || a.episode_index - b.episode_index,
+    );
+  }, [filterMode, issueEpisodes, session.episodes]);
+
+  if (filteredEpisodesRef) {
+    filteredEpisodesRef.current = visibleEpisodes.map((e) => e.episode_index);
+  }
+
+  const virtualizer = useVirtualizer({
+    count: visibleEpisodes.length,
+    getScrollElement: () => scrollParentRef.current,
+    estimateSize: () => 58,
+    overscan: 6,
+  });
+
+  const decisions = session.recipe.decisions || {};
+  const trims = session.recipe.trims || {};
+  const curDecision: DecisionState = decisions[String(selectedEp)] ?? 'unreviewed';
+  const curTrim = trims[String(selectedEp)] ?? null;
+  const hasSuggestedTrim =
+    episodeDetail?.metrics?.suggested_trim_in != null && episodeDetail?.metrics?.suggested_trim_out != null;
+
+  const curTimeS = useMemo(() => {
+    if (!episodeDetail) return 0;
+    const t0 = episodeDetail.timestamps[0] ?? 0;
+    const raw = episodeDetail.timestamps[Math.min(currentFrame, Math.max(0, episodeDetail.row_count - 1))];
+    return Number.isFinite(raw) ? Math.max(0, raw - t0) : currentFrame / Math.max(1, session.fps);
+  }, [episodeDetail, currentFrame, session.fps]);
+
+  const primaryTag = useMemo(() => {
+    if (!episodeDetail) return '';
+    if (curDecision === 'drop') return '已标记剔除';
+    const remaining = episodeDetail.issues.filter((i) => !(curTrim && i.rule === 'head_tail_idle'));
+    if (remaining.length === 0) return curTrim ? '已剪头尾 · 正常' : '检测正常';
+    return getPlainRuleLabel(remaining[0].rule, remaining[0].label);
+  }, [episodeDetail, curDecision, curTrim]);
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      {/* Slim Sub-header */}
+      <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)] px-3 sm:px-5">
+        <div className="flex items-center gap-2 min-w-0">
+          <Button variant="ghost" size="sm" onClick={onBackToOverview} className="gap-1 px-2">
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <span>总览</span>
+          </Button>
+          <span className="font-mono text-xs text-[var(--fg-muted)] truncate">
+            保留 {session.summary.episodes_after}/{session.summary.episodes_before}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          {canUndo && (
+            <Button variant="outline" size="sm" onClick={onUndo} className="h-8 gap-1">
+              <Undo2 className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">撤销</span>
+            </Button>
+          )}
+          <Button variant="default" size="sm" onClick={onNextStep} className="h-8 gap-1">
+            <span>下一步：标注与切段</span>
+            <ArrowRight className="h-3.5 w-3.5" />
+          </Button>
+        </div>
+      </div>
+
+      {/* Mobile Portrait (<lg): Compact Horizontal Episode Pill Strip (Gives 100% Width to Video!) */}
+      <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)] px-3 py-2 lg:hidden">
+        <button
+          type="button"
+          onClick={() => setFilterMode((m) => (m === 'issues' ? 'all' : 'issues'))}
+          className="shrink-0 rounded-md border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2 py-1 text-[11px] font-medium text-[var(--fg-primary)] cursor-pointer"
+        >
+          {filterMode === 'issues' ? `异常(${issueEpisodes.length})` : `全部(${session.episodes.length})`}
+        </button>
+        <div className="flex flex-1 items-center gap-1.5 overflow-x-auto">
+          {visibleEpisodes.map((ep) => {
+            const key = String(ep.episode_index);
+            const isSel = ep.episode_index === selectedEp;
+            const dec = decisions[key] ?? 'unreviewed';
+            const dot =
+              dec === 'drop'
+                ? 'bg-slate-400'
+                : ep.grade === 'error'
+                  ? 'bg-rose-700'
+                  : ep.grade === 'warn'
+                    ? 'bg-amber-600'
+                    : 'bg-emerald-600';
+            return (
+              <button
+                key={ep.episode_index}
+                type="button"
+                onClick={() => onSelectEpisode(ep.episode_index)}
+                className={cn(
+                  'inline-flex shrink-0 items-center gap-1.5 rounded-md border px-2.5 py-1 font-mono text-xs cursor-pointer',
+                  isSel
+                    ? 'border-indigo-600 bg-indigo-50 text-indigo-800 font-semibold dark:bg-indigo-500/20 dark:text-indigo-200'
+                    : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--fg-secondary)]',
+                  dec === 'drop' && 'opacity-50 line-through',
+                )}
+              >
+                <span className={cn('h-1.5 w-1.5 rounded-full', dot)} />
+                <span>#{ep.episode_index}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Main Content: Desktop Left Rail + Full Video Stage */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        {/* Desktop Only Left Rail (lg+) */}
+        <aside className="hidden lg:flex h-full w-[228px] shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-panel)]">
+          <div className="border-b border-[var(--border-subtle)] p-2.5">
+            <div className="grid grid-cols-2 gap-1 rounded-lg bg-[var(--bg-muted)] p-0.5 text-xs">
+              <button
+                type="button"
+                onClick={() => setFilterMode('issues')}
+                className={cn(
+                  'rounded-md py-1 font-medium transition-colors cursor-pointer',
+                  filterMode === 'issues'
+                    ? 'bg-[var(--bg-panel)] text-[var(--fg-primary)] shadow-2xs'
+                    : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]',
+                )}
+              >
+                异常 ({issueEpisodes.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setFilterMode('all')}
+                className={cn(
+                  'rounded-md py-1 font-medium transition-colors cursor-pointer',
+                  filterMode === 'all'
+                    ? 'bg-[var(--bg-panel)] text-[var(--fg-primary)] shadow-2xs'
+                    : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]',
+                )}
+              >
+                全部 ({session.episodes.length})
+              </button>
+            </div>
+          </div>
+
+          <div ref={scrollParentRef} className="flex-1 overflow-y-auto p-2">
+            <div style={{ height: `${virtualizer.getTotalSize()}px`, width: '100%', position: 'relative' }}>
+              {virtualizer.getVirtualItems().map((vRow) => {
+                const ep = visibleEpisodes[vRow.index];
+                const key = String(ep.episode_index);
+                const isSelected = ep.episode_index === selectedEp;
+                const dec = decisions[key] ?? 'unreviewed';
+                const isTrimmed = Boolean(trims[key]);
+                const firstIssue = ep.issues[0];
+                const dotColor =
+                  dec === 'drop'
+                    ? 'bg-slate-400'
+                    : isTrimmed && ep.issues.every((i) => i.rule === 'head_tail_idle')
+                      ? 'bg-emerald-600'
+                      : ep.grade === 'error'
+                        ? 'bg-rose-700'
+                        : ep.grade === 'warn'
+                          ? 'bg-amber-600'
+                          : 'bg-emerald-600';
+
+                return (
+                  <div
+                    key={ep.episode_index}
+                    style={{
+                      position: 'absolute',
+                      top: 0,
+                      left: 0,
+                      width: '100%',
+                      height: `${vRow.size}px`,
+                      transform: `translateY(${vRow.start}px)`,
+                    }}
+                    className="pb-1"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onSelectEpisode(ep.episode_index)}
+                      onMouseEnter={() => onPrefetchEpisode(ep.episode_index)}
+                      className={cn(
+                        'flex h-full w-full flex-col justify-center gap-0.5 rounded-lg border px-2.5 text-left transition-colors cursor-pointer',
+                        isSelected
+                          ? 'border-indigo-500/50 bg-indigo-50/70 dark:bg-indigo-500/15'
+                          : 'border-transparent hover:bg-[var(--bg-muted)]/70',
+                        dec === 'drop' && 'opacity-50',
+                      )}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5">
+                          <span className={cn('h-2 w-2 shrink-0 rounded-full', dotColor)} />
+                          <span className="font-mono text-xs font-bold text-[var(--fg-primary)]">
+                            #{ep.episode_index}
+                          </span>
+                        </div>
+                        <span className="font-mono text-[11px] text-[var(--fg-muted)]">
+                          {dec === 'drop' ? '已删' : dec === 'keep' ? '已留' : isTrimmed ? '已剪' : `${ep.score}`}
+                        </span>
+                      </div>
+                      <div className="truncate text-[11px] text-[var(--fg-secondary)]">
+                        {firstIssue ? getPlainRuleLabel(firstIssue.rule, firstIssue.label) : '正常'}
+                      </div>
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </aside>
+
+        {/* Video Stage */}
+        <main className="flex min-w-0 flex-1 flex-col overflow-y-auto p-3 sm:p-5 gap-3">
+          {episodeDetail ? (
+            <>
+              {/* Ultra-Concise Single Status Strip */}
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-3.5 py-2 text-xs">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="font-mono font-bold text-[var(--fg-primary)] shrink-0">
+                    #{episodeDetail.episode_index}
+                  </span>
+                  <span className="h-3 w-px bg-[var(--border-subtle)] shrink-0" />
+                  <span className="truncate font-medium text-[var(--fg-secondary)]">{primaryTag}</span>
+                </div>
+                <span className="shrink-0 font-mono font-bold text-[var(--fg-primary)]">
+                  {episodeDetail.score} 分
+                </span>
+              </div>
+
+              {/* Video Viewport */}
+              <SimpleVideoPlayer
+                episode={episodeDetail}
+                fps={session.fps}
+                currentFrame={currentFrame}
+                playing={playing}
+                playbackRate={playbackRate}
+                trim={curTrim}
+                onFrameChange={onFrameChange}
+              />
+
+              {/* Smart Scrubber + Compact Controls */}
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3 space-y-2.5">
+                <SmartVideoScrubber
+                  episode={episodeDetail}
+                  currentFrame={currentFrame}
+                  trim={curTrim}
+                  onSeekFrame={onSeekFrame}
+                />
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Button variant="default" size="sm" onClick={onTogglePlay} className="h-8 min-w-[76px]">
+                      {playing ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+                      <span>{playing ? '暂停' : '播放'}</span>
+                    </Button>
+                    <div className="flex items-center gap-0.5 rounded-lg bg-[var(--bg-muted)] p-0.5 text-xs">
+                      {[1, 2].map((spd) => (
+                        <button
+                          key={spd}
+                          type="button"
+                          onClick={() => onPlaybackRateChange(spd)}
+                          className={cn(
+                            'rounded-md px-2 py-0.5 font-mono text-[11px] transition-colors cursor-pointer',
+                            playbackRate === spd
+                              ? 'bg-[var(--bg-panel)] text-[var(--fg-primary)] font-semibold shadow-2xs'
+                              : 'text-[var(--fg-secondary)]',
+                          )}
+                        >
+                          {spd}x
+                        </button>
+                      ))}
+                    </div>
+                    <span className="font-mono text-xs text-[var(--fg-muted)]">
+                      {curTimeS.toFixed(1)}s / {episodeDetail.duration_s.toFixed(1)}s
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-1">
+                    <Button variant="ghost" size="xs" onClick={onSetTrimIn} title="设为起点">
+                      设起点
+                    </Button>
+                    <Button variant="ghost" size="xs" onClick={onSetTrimOut} title="设为终点">
+                      设终点
+                    </Button>
+                    {curTrim && (
+                      <Button variant="ghost" size="xs" onClick={onClearTrim} title="取消裁剪">
+                        <RotateCcw className="h-3 w-3" />
+                        <span>还原</span>
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* 3 Razor-Sharp Action Buttons */}
+              <div className="grid grid-cols-3 gap-2.5">
+                <Button
+                  variant={curDecision === 'keep' ? 'success' : 'outline'}
+                  size="lg"
+                  onClick={() => onSetDecision(curDecision === 'keep' ? 'unreviewed' : 'keep', true)}
+                  className="h-11 font-semibold"
+                >
+                  <Check className="h-4 w-4" />
+                  <span>{curDecision === 'keep' ? '已保留' : '保留'}</span>
+                </Button>
+
+                <Button
+                  variant={curTrim ? 'warning' : 'outline'}
+                  size="lg"
+                  disabled={!hasSuggestedTrim && !curTrim}
+                  onClick={curTrim ? onClearTrim : onAdoptSuggestedTrim}
+                  className="h-11 font-semibold"
+                >
+                  <Scissors className="h-4 w-4" />
+                  <span>{curTrim ? '已剪头尾' : hasSuggestedTrim ? '剪头尾' : '无需裁剪'}</span>
+                </Button>
+
+                <Button
+                  variant={curDecision === 'drop' ? 'danger' : 'outline'}
+                  size="lg"
+                  onClick={() => onSetDecision(curDecision === 'drop' ? 'unreviewed' : 'drop', true)}
+                  className="h-11 font-semibold"
+                >
+                  <Trash2 className="h-4 w-4" />
+                  <span>{curDecision === 'drop' ? '已剔除' : '剔除'}</span>
+                </Button>
+              </div>
+            </>
+          ) : (
+            <div className="flex flex-1 items-center justify-center gap-2 text-xs text-[var(--fg-muted)]">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              <span>加载中…</span>
+            </div>
+          )}
+        </main>
+      </div>
+    </div>
+  );
+}

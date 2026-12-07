@@ -20,6 +20,7 @@ interface TopBarProps {
   session: StudioSessionSnapshot | null;
   theme: 'dark' | 'light';
   onToggleTheme: () => void;
+  onSwitchToSimple?: () => void;
   onOpenDatasetClick: () => void;
   onOpenMergeClick: () => void;
   onEditMappingClick?: () => void;
@@ -34,6 +35,7 @@ export function TopBar({
   session,
   theme,
   onToggleTheme,
+  onSwitchToSimple,
   onOpenDatasetClick,
   onOpenMergeClick,
   onEditMappingClick,
@@ -144,6 +146,18 @@ export function TopBar({
           <Button variant="default" size="sm" onClick={onOpenExportClick}>
             <Download className="h-3.5 w-3.5" />
             <span>导出干净数据集</span>
+          </Button>
+        )}
+
+        {onSwitchToSimple && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={onSwitchToSimple}
+            title="切回默认 4 步简洁向导模式"
+          >
+            <Sparkles className="h-3.5 w-3.5 text-sky-500" />
+            <span className="hidden sm:inline">简洁模式</span>
           </Button>
         )}
 

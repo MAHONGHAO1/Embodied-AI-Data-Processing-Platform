@@ -255,8 +255,52 @@ describe('RoboData Studio Single-Screen Workbench', () => {
     );
   });
 
-  it('opens built-in demo, supports keyboard drop/trim/undo, and opens Export Before/After modal', async () => {
+  it('defaults to light Simple 4-step pipeline: opens demo, auto-cleans, reviews video, skips annotate, and exports with report/reopen', async () => {
     render(<App />);
+
+    // 0. Defaults to warm light mode (not dark)
+    expect(document.documentElement.classList.contains('dark')).toBe(false);
+
+    // 1. Step 1 Import Page opens built-in demo in 1 click
+    const demoBtn = await screen.findByRole('button', { name: /一键体验演示数据/ });
+    fireEvent.click(demoBtn);
+
+    // 2. Step 2 Health Overview shows score ring + 3 aligned quality dimensions + dataset color strip
+    expect(await screen.findByText('三项核心质检评分')).toBeInTheDocument();
+    expect(screen.getByText('画面与时间同步')).toBeInTheDocument();
+    expect(screen.getByText('动作有效度')).toBeInTheDocument();
+    expect(screen.getByText('格式完整度')).toBeInTheDocument();
+    expect(screen.getByText(/全集健康色块图/)).toBeInTheDocument();
+
+    // 3. Click One-Click Auto Clean -> invokes PATCH /curation
+    fireEvent.click(screen.getByRole('button', { name: /一键自动修好/ }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /已自动修好/ })).toBeInTheDocument();
+    });
+
+    // 4. Open Clean Video Review -> shows Smart Color Scrubber (no scary waveform)
+    fireEvent.click(screen.getByRole('button', { name: /看视频人工抽查/ }));
+    expect(await screen.findByRole('slider', { name: '视频智能彩色进度条' })).toBeInTheDocument();
+
+    // 5. Go to Step 3 Annotate & Skip straight to Step 4 Export
+    fireEvent.click(screen.getByRole('button', { name: /下一步：标注与切段/ }));
+    expect(await screen.findByText(/人工介入 · 选做步骤/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /无需修改，直接去导出/ }));
+
+    // 6. Step 4 Final Inspection & Export -> shows 4-node pipeline + exports + 3 post-export closure buttons
+    expect(await screen.findByText(/后处理流水线执行总览/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /一键导出 .* 条干净数据集/ }));
+    expect(await screen.findByText(/导出成功！已生成 .* 条干净训练集/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /打开洗完的数据再看一眼/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /复制保存路径/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /下载体检报告/ })).toBeInTheDocument();
+  });
+
+  it('switches to Pro Mode and preserves full keyboard drop/trim/undo and Export Modal', async () => {
+    render(<App />);
+
+    // Switch to Pro Mode
+    fireEvent.click(await screen.findByRole('button', { name: /专业模式/ }));
 
     // 1. Welcome canvas opens built-in bad-episode demo in 1 click
     const demoBtn = await screen.findByRole('button', { name: /一键体验内置坏片 Demo/ });
@@ -289,9 +333,11 @@ describe('RoboData Studio Single-Screen Workbench', () => {
     expect(screen.getByText('/tmp/exports/clean_v3')).toBeInTheDocument();
   });
 
-  it('switches dark and light themes cleanly', async () => {
+  it('switches light and dark themes cleanly (defaults to light)', async () => {
     render(<App />);
     const themeBtn = await screen.findByRole('button', { name: '切换主题' });
+    expect(document.documentElement.classList.contains('dark')).toBe(false);
+    fireEvent.click(themeBtn);
     expect(document.documentElement.classList.contains('dark')).toBe(true);
     fireEvent.click(themeBtn);
     expect(document.documentElement.classList.contains('dark')).toBe(false);
@@ -382,17 +428,16 @@ describe('RoboData Studio Single-Screen Workbench', () => {
     );
 
     render(<App />);
-    fireEvent.click(await screen.findByRole('button', { name: /打开本地目录 \/ HuggingFace/ }));
-    fireEvent.click(await screen.findByRole('button', { name: /本地目录/ }));
-    const pathInput = await screen.findByPlaceholderText(/aloha_hdf5/);
+    const pathInput = await screen.findByPlaceholderText(/选择文件夹/);
     fireEvent.change(pathInput, { target: { value: '/tmp/custom_ros2.mcap' } });
-    fireEvent.click(screen.getByRole('button', { name: /零拷贝秒开本地数据/ }));
+    fireEvent.click(screen.getByRole('button', { name: /开始自动体检/ }));
 
     // 3-second MappingModal appears automatically
     expect(await screen.findByText(/ROS 2 MCAP Topic 映射确认/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /确认映射并秒开/ }));
 
-    // Lazy frame <img> stream renders cleanly with JPEG 懒流 badge
+    // Enter Simple Video Review -> Lazy frame <img> stream renders cleanly with JPEG 懒流 badge
+    fireEvent.click(await screen.findByRole('button', { name: /看视频人工抽查/ }));
     await waitFor(() => {
       expect(screen.getByText('JPEG 懒流')).toBeInTheDocument();
     });

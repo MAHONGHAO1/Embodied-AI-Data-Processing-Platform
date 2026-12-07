@@ -14,7 +14,7 @@
 
 ![RoboData Studio v1.1.0 端到端实录动图](docs/assets/studio-demo-v1.gif)
 
-> **RoboData Studio v1.1.0** —— 面向 LeRobot & OpenPI 一线生产链路打造：9 个公开 HF 集 `<500 ms` 零拷贝秒开、切集 `<50 ms` 零白屏、**多批次安全合并（`robodata merge`，专治 LeRobot `#5576 / #3177` 合并时间戳漂移崩溃）**、**单条/批量改指令与 `C` 键长轨迹切分子任务（独立子轨迹 / 长程按帧 `task_index` 双模式）**，以及**导出自动重算完整 `meta/stats.json`（含 `q01/q99` + 零方差防 NaN 预警）与 `min_frames` 最短帧保护**。
+> **RoboData Studio v1.3.0** —— 面向 LeRobot & OpenPI 一线生产链路打造：默认清爽浅色 **4 步极简流水线**（导入对齐 → 体检洗片 → 任务指令与子任务切段 → 终检导出，兼容 16:9 宽屏与 9:16 竖屏），右上角一键切换**专业模式**（完整 uPlot 多轨波形与快捷键）。**Windows / macOS Apple Silicon / Ubuntu（含无头 SSH）三端全绿**：支持可视化目录浏览、PyAV 视频兜底解码、**17 项质检实时看板与分数柱状图**、**多批次安全合并（`robodata merge`，专治 LeRobot `#5576 / #3177`）**、**可打印 HTML 体检报告**，以及**重算完整 `meta/stats.json`（含 `q01/q99`）的零崩溃 LeRobot v3.0 导出**。
 
 ---
 

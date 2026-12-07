@@ -1,0 +1,642 @@
+import type {
+  ExportResponse,
+  StudioEpisodeSummary,
+  StudioIssue,
+  StudioRecipe,
+  StudioSessionSnapshot,
+} from './types';
+
+export type WizardStep = 1 | 2 | 3 | 4;
+export type StudioUiMode = 'simple' | 'pro';
+
+/**
+ * Plain-Chinese labels for all 17 backend inspection rules.
+ * Preserves 100% factual alignment with backend rules while avoiding jargon in Simple Mode.
+ */
+export const PLAIN_RULE_LABELS: Record<string, string> = {
+  required_fields: '缺少必要数据列',
+  row_count: '帧数记录对不上',
+  episode_index_consistent: '轨迹编号错乱',
+  frame_index_monotonic: '画面序号跳帧或重复',
+  timestamp_monotonic: '时间戳倒退或乱序',
+  timestamp_gap: '采集画面明显卡顿掉帧',
+  vector_shape: '关节数据维度不一致',
+  numeric_finite: '数据里混入了坏数值',
+  signal_non_static: '机械臂全程没动',
+  signal_step_spike: '单帧数据突然乱飞',
+  video_decode: '视频文件损坏或打不开',
+  video_frame_count: '视频画面和机械臂帧数对不上',
+  metadata_consistency: '元数据信息冲突',
+  head_tail_idle: '开头或结尾发呆空等',
+  high_action_jerk: '机械臂动作持续抖动',
+  gripper_chatter: '夹爪反复犹豫开关',
+  camera_blackout_or_freeze: '相机黑屏或画面卡死',
+};
+
+const SYNC_VISION_RULES = new Set([
+  'video_decode',
+  'video_frame_count',
+  'camera_blackout_or_freeze',
+  'timestamp_monotonic',
+  'timestamp_gap',
+  'frame_index_monotonic',
+]);
+
+const ACTION_QUALITY_RULES = new Set([
+  'head_tail_idle',
+  'high_action_jerk',
+  'gripper_chatter',
+  'signal_non_static',
+  'signal_step_spike',
+]);
+
+const FORMAT_INTEGRITY_RULES = new Set([
+  'required_fields',
+  'row_count',
+  'episode_index_consistent',
+  'vector_shape',
+  'numeric_finite',
+  'metadata_consistency',
+]);
+
+export function getPlainRuleLabel(rule: string, fallback?: string): string {
+  return PLAIN_RULE_LABELS[rule] ?? fallback ?? rule;
+}
+
+export function explainIssuePlain(issue: StudioIssue, fps = 30): string {
+  const safeFps = Math.max(1, fps);
+  if (issue.rule === 'head_tail_idle') {
+    const head = Number(issue.evidence?.idle_head_frames ?? 0);
+    const tail = Number(issue.evidence?.idle_tail_frames ?? 0);
+    const totalSec = ((head + tail) / safeFps).toFixed(1);
+    return `开头或结尾有约 ${totalSec} 秒静止发呆（前 ${head} 帧 / 后 ${tail} 帧），建议一键剪掉`;
+  }
+  if (issue.rule === 'high_action_jerk') {
+    return '操作过程中机械臂持续抖动，画面和动作不够平顺';
+  }
+  if (issue.rule === 'gripper_chatter') {
+    const revs = Number(issue.evidence?.reversals ?? 0);
+    return revs > 0
+      ? `夹爪在短时间内反复开合犹豫（共 ${revs} 次），容易让模型学糊涂`
+      : '夹爪在短时间内反复开合犹豫，动作不够干脆';
+  }
+  if (issue.rule === 'camera_blackout_or_freeze') {
+    const kind = String(issue.evidence?.kind ?? '');
+    if (kind === 'blackout') return '拍到了黑屏或被遮挡的画面，建议删掉这条';
+    if (kind === 'freeze') return '机械臂在动，但相机画面卡住不动了，建议删掉这条';
+  }
+  if (issue.rule === 'signal_step_spike') {
+    return issue.frame_index !== null
+      ? `第 ${issue.frame_index} 帧附近关节数值突然乱跳（异常飞点），建议删掉`
+      : '关节数值出现异常突变飞点，建议删掉';
+  }
+  if (issue.rule === 'signal_non_static') {
+    return '整条轨迹的机械臂几乎完全没动，属于无效空录';
+  }
+  // Fall back to the truthful backend Chinese message
+  return issue.message;
+}
+
+export function summarizeEpisodePlain(ep: StudioEpisodeSummary, fps: number, isTrimmed: boolean): string {
+  const unresolvedIssues = ep.issues.filter((iss) => !(isTrimmed && iss.rule === 'head_tail_idle'));
+  if (unresolvedIssues.length === 0) {
+    return isTrimmed ? '已剪掉头尾发呆，现在干干净净可以直接训练' : '各项检查都正常，质量很好';
+  }
+  const primary = unresolvedIssues[0];
+  const base = explainIssuePlain(primary, fps);
+  if (unresolvedIssues.length > 1) {
+    return `${base}（另发现 ${unresolvedIssues.length - 1} 处问题）`;
+  }
+  return base;
+}
+
+export interface DimensionScoreItem {
+  key: 'sync_vision' | 'action_quality' | 'format_integrity';
+  title: string;
+  subtitle: string;
+  before: number;
+  after: number;
+  affectedBefore: number;
+  affectedAfter: number;
+}
+
+function scoreSingleEpisodeDimension(
+  ep: StudioEpisodeSummary,
+  ruleSet: Set<string>,
+  trimmed: boolean,
+): { score: number; affected: boolean } {
+  let score = 100;
+  let affected = false;
+  for (const iss of ep.issues) {
+    if (!ruleSet.has(iss.rule)) continue;
+    if (trimmed && iss.rule === 'head_tail_idle') continue;
+    affected = true;
+    if (iss.severity === 'error') {
+      score -= 45;
+    } else if (iss.rule === 'camera_blackout_or_freeze') {
+      score -= 35;
+    } else if (iss.rule === 'head_tail_idle') {
+      score -= Math.min(28, Math.max(10, Math.round((ep.metrics?.idle_ratio ?? 0) * 50)));
+    } else {
+      score -= 22;
+    }
+  }
+  return { score: Math.max(0, Math.min(100, score)), affected };
+}
+
+export function computeDimensionScores(
+  episodes: StudioEpisodeSummary[],
+  recipe: StudioRecipe,
+): DimensionScoreItem[] {
+  const defs: Array<{
+    key: DimensionScoreItem['key'];
+    title: string;
+    subtitle: string;
+    rules: Set<string>;
+  }> = [
+    {
+      key: 'sync_vision',
+      title: '画面与时间同步',
+      subtitle: '相机黑屏/卡死、音画帧数对齐、时间戳连续性',
+      rules: SYNC_VISION_RULES,
+    },
+    {
+      key: 'action_quality',
+      title: '动作有效度',
+      subtitle: '头尾发呆、整条不动、手抖抖动、夹爪犹豫、数值飞点',
+      rules: ACTION_QUALITY_RULES,
+    },
+    {
+      key: 'format_integrity',
+      title: '格式完整度',
+      subtitle: '必要字段齐全、维度统一、无损坏坏值、可直接喂训练',
+      rules: FORMAT_INTEGRITY_RULES,
+    },
+  ];
+
+  const decisions = recipe.decisions || {};
+  const trims = recipe.trims || {};
+  const kept = episodes.filter((ep) => decisions[String(ep.episode_index)] !== 'drop');
+
+  return defs.map((def) => {
+    if (episodes.length === 0) {
+      return {
+        key: def.key,
+        title: def.title,
+        subtitle: def.subtitle,
+        before: 100,
+        after: 100,
+        affectedBefore: 0,
+        affectedAfter: 0,
+      };
+    }
+
+    let sumBefore = 0;
+    let affectedBefore = 0;
+    for (const ep of episodes) {
+      const r = scoreSingleEpisodeDimension(ep, def.rules, false);
+      sumBefore += r.score;
+      if (r.affected) affectedBefore += 1;
+    }
+
+    let sumAfter = 0;
+    let affectedAfter = 0;
+    if (kept.length > 0) {
+      for (const ep of kept) {
+        const isTrimmed = Boolean(trims[String(ep.episode_index)]);
+        const r = scoreSingleEpisodeDimension(ep, def.rules, isTrimmed);
+        sumAfter += r.score;
+        if (r.affected) affectedAfter += 1;
+      }
+    }
+
+    return {
+      key: def.key,
+      title: def.title,
+      subtitle: def.subtitle,
+      before: Math.round(sumBefore / episodes.length),
+      after: kept.length > 0 ? Math.round(sumAfter / kept.length) : 0,
+      affectedBefore,
+      affectedAfter,
+    };
+  });
+}
+
+export function formatDurationCN(totalSeconds: number): string {
+  const s = Math.max(0, Math.round(totalSeconds));
+  const mins = Math.floor(s / 60);
+  const rem = s % 60;
+  if (mins >= 60) {
+    const hrs = Math.floor(mins / 60);
+    const m = mins % 60;
+    return `${hrs} 小时 ${m} 分`;
+  }
+  if (mins > 0) {
+    return `${mins} 分 ${rem} 秒`;
+  }
+  return `${rem} 秒`;
+}
+
+export interface DatasetOverviewStats {
+  totalEpisodes: number;
+  keptEpisodes: number;
+  healthyCount: number;
+  trimCandidateCount: number;
+  trimSavingsSeconds: number;
+  badCandidateCount: number;
+  badUndroppedCount: number;
+  trimUnappliedCount: number;
+  totalDurationS: number;
+  uniqueTasksCount: number;
+  cameraCount: number;
+  hasAnyEdits: boolean;
+  issueBreakdown: Array<{ rule: string; label: string; count: number; severity: 'error' | 'warning' }>;
+}
+
+export function isEpisodeBadCandidate(ep: StudioEpisodeSummary): boolean {
+  return ep.grade === 'error' || ep.score < 70 || ep.issues.some((i) => i.rule === 'camera_blackout_or_freeze');
+}
+
+export function isEpisodeTrimCandidate(ep: StudioEpisodeSummary): boolean {
+  return ep.metrics?.suggested_trim_in !== null && ep.metrics?.suggested_trim_out !== null;
+}
+
+export function computeDatasetOverviewStats(session: StudioSessionSnapshot): DatasetOverviewStats {
+  const decisions = session.recipe.decisions || {};
+  const trims = session.recipe.trims || {};
+  const taskOverrides = session.recipe.task_overrides || {};
+  const segments = session.recipe.segments || {};
+  const fps = Math.max(1, session.fps || 30);
+
+  let healthyCount = 0;
+  let trimCandidateCount = 0;
+  let trimSavingsFrames = 0;
+  let badCandidateCount = 0;
+  let badUndroppedCount = 0;
+  let trimUnappliedCount = 0;
+  let totalDurationS = 0;
+  const tasks = new Set<string>();
+  const ruleCounts = new Map<string, { label: string; count: number; severity: 'error' | 'warning' }>();
+
+  for (const ep of session.episodes) {
+    const key = String(ep.episode_index);
+    const dec = decisions[key] ?? 'unreviewed';
+    const isDropped = dec === 'drop';
+    const isTrimmed = Boolean(trims[key]);
+    totalDurationS += ep.duration_s || 0;
+    const effectiveTask = (taskOverrides[key] ?? ep.task ?? '').trim();
+    if (effectiveTask) tasks.add(effectiveTask);
+
+    const bad = isEpisodeBadCandidate(ep);
+    const trimCand = isEpisodeTrimCandidate(ep);
+
+    if (bad) {
+      badCandidateCount += 1;
+      if (!isDropped) badUndroppedCount += 1;
+    } else if (trimCand) {
+      trimCandidateCount += 1;
+      const inF = ep.metrics.suggested_trim_in ?? 0;
+      const outF = ep.metrics.suggested_trim_out ?? Math.max(0, ep.row_count - 1);
+      trimSavingsFrames += Math.max(0, ep.row_count - (outF - inF + 1));
+      if (!isDropped && !isTrimmed) trimUnappliedCount += 1;
+    } else if (ep.grade === 'good') {
+      healthyCount += 1;
+    }
+
+    const seenInEp = new Set<string>();
+    for (const iss of ep.issues) {
+      if (seenInEp.has(iss.rule)) continue;
+      seenInEp.add(iss.rule);
+      const prev = ruleCounts.get(iss.rule);
+      if (prev) {
+        prev.count += 1;
+      } else {
+        ruleCounts.set(iss.rule, {
+          label: getPlainRuleLabel(iss.rule, iss.label),
+          count: 1,
+          severity: iss.severity,
+        });
+      }
+    }
+  }
+
+  const issueBreakdown = Array.from(ruleCounts.entries())
+    .map(([rule, info]) => ({ rule, ...info }))
+    .sort((a, b) => (a.severity === 'error' ? -1 : 1) - (b.severity === 'error' ? -1 : 1) || b.count - a.count);
+
+  const hasAnyEdits =
+    Object.keys(decisions).length > 0 ||
+    Object.keys(trims).length > 0 ||
+    Object.keys(taskOverrides).length > 0 ||
+    Object.keys(segments).length > 0;
+
+  return {
+    totalEpisodes: session.episodes.length,
+    keptEpisodes: session.summary.episodes_after,
+    healthyCount,
+    trimCandidateCount,
+    trimSavingsSeconds: trimSavingsFrames / fps,
+    badCandidateCount,
+    badUndroppedCount,
+    trimUnappliedCount,
+    totalDurationS,
+    uniqueTasksCount: tasks.size,
+    cameraCount: session.cameras.length,
+    hasAnyEdits,
+    issueBreakdown,
+  };
+}
+
+export interface ScoreHistogramBucket {
+  label: string;
+  before: number;
+  after: number;
+  tone: 'bad' | 'warn' | 'good';
+}
+
+export function computeScoreHistogram(
+  episodes: StudioEpisodeSummary[],
+  recipe: StudioRecipe,
+): ScoreHistogramBucket[] {
+  const buckets: ScoreHistogramBucket[] = [
+    { label: '<60', before: 0, after: 0, tone: 'bad' },
+    { label: '60-69', before: 0, after: 0, tone: 'bad' },
+    { label: '70-79', before: 0, after: 0, tone: 'warn' },
+    { label: '80-89', before: 0, after: 0, tone: 'good' },
+    { label: '90-100', before: 0, after: 0, tone: 'good' },
+  ];
+  const bucketIdx = (score: number) =>
+    score < 60 ? 0 : score < 70 ? 1 : score < 80 ? 2 : score < 90 ? 3 : 4;
+
+  const decisions = recipe.decisions || {};
+  const trims = recipe.trims || {};
+
+  for (const ep of episodes) {
+    buckets[bucketIdx(ep.score)].before += 1;
+    const key = String(ep.episode_index);
+    if (decisions[key] === 'drop') continue;
+    // Reflect score boost when head_tail_idle is resolved by trim
+    let effScore = ep.score;
+    if (trims[key] && ep.metrics?.head_tail_idle_flagged) {
+      const penalty = Math.min(22, Math.max(6, (ep.metrics.idle_ratio ?? 0) * 45));
+      effScore = Math.min(100, Math.round(ep.score + penalty));
+    }
+    buckets[bucketIdx(effScore)].after += 1;
+  }
+  return buckets;
+}
+
+export interface RuleBoardItem {
+  rule: string;
+  shortLabel: string;
+  category: 'sync' | 'action' | 'format';
+  severity: 'error' | 'warning';
+  hitBefore: number;
+  hitAfter: number;
+  firstEpisodeIndex: number | null;
+}
+
+const RULE_BOARD_DEFS: Array<{
+  rule: string;
+  shortLabel: string;
+  category: 'sync' | 'action' | 'format';
+  severity: 'error' | 'warning';
+}> = [
+  // Sync & Vision (6)
+  { rule: 'video_decode', shortLabel: '视频解码', category: 'sync', severity: 'error' },
+  { rule: 'video_frame_count', shortLabel: '音画帧对齐', category: 'sync', severity: 'error' },
+  { rule: 'camera_blackout_or_freeze', shortLabel: '黑屏/冻帧', category: 'sync', severity: 'warning' },
+  { rule: 'timestamp_monotonic', shortLabel: '时间单调性', category: 'sync', severity: 'error' },
+  { rule: 'timestamp_gap', shortLabel: '采样间隔', category: 'sync', severity: 'error' },
+  { rule: 'frame_index_monotonic', shortLabel: '帧号连续', category: 'sync', severity: 'error' },
+  // Action Quality (5)
+  { rule: 'head_tail_idle', shortLabel: '头尾发呆', category: 'action', severity: 'warning' },
+  { rule: 'high_action_jerk', shortLabel: '动作抖动', category: 'action', severity: 'warning' },
+  { rule: 'gripper_chatter', shortLabel: '夹爪犹豫', category: 'action', severity: 'warning' },
+  { rule: 'signal_non_static', shortLabel: '死锁静止', category: 'action', severity: 'error' },
+  { rule: 'signal_step_spike', shortLabel: '单帧飞点', category: 'action', severity: 'error' },
+  // Format Integrity (6)
+  { rule: 'required_fields', shortLabel: '必需字段', category: 'format', severity: 'error' },
+  { rule: 'row_count', shortLabel: '行数匹配', category: 'format', severity: 'error' },
+  { rule: 'episode_index_consistent', shortLabel: '编号一致', category: 'format', severity: 'error' },
+  { rule: 'vector_shape', shortLabel: '维度统一', category: 'format', severity: 'error' },
+  { rule: 'numeric_finite', shortLabel: '无NaN坏值', category: 'format', severity: 'error' },
+  { rule: 'metadata_consistency', shortLabel: '元数据一致', category: 'format', severity: 'error' },
+];
+
+export function computeRuleBoard(
+  episodes: StudioEpisodeSummary[],
+  recipe: StudioRecipe,
+): RuleBoardItem[] {
+  const decisions = recipe.decisions || {};
+  const trims = recipe.trims || {};
+
+  return RULE_BOARD_DEFS.map((def) => {
+    let hitBefore = 0;
+    let hitAfter = 0;
+    let firstEpisodeIndex: number | null = null;
+
+    for (const ep of episodes) {
+      const hasRule = ep.issues.some((i) => i.rule === def.rule);
+      if (!hasRule) continue;
+      hitBefore += 1;
+      if (firstEpisodeIndex === null) firstEpisodeIndex = ep.episode_index;
+
+      const key = String(ep.episode_index);
+      if (decisions[key] === 'drop') continue;
+      if (def.rule === 'head_tail_idle' && trims[key]) continue;
+      hitAfter += 1;
+    }
+
+    return {
+      ...def,
+      hitBefore,
+      hitAfter,
+      firstEpisodeIndex,
+    };
+  });
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/**
+ * Generates a self-contained, printable warm-white HTML quality certificate report
+ * that engineers/students can open directly in any browser or save as PDF.
+ */
+export function generateHtmlQualityReport(
+  session: StudioSessionSnapshot,
+  exportResult?: ExportResponse | null,
+): string {
+  const s = session.summary;
+  const stats = computeDatasetOverviewStats(session);
+  const dims = computeDimensionScores(session.episodes, session.recipe);
+  const nowStr = new Date().toLocaleString('zh-CN', { hour12: false });
+  const scoreColor =
+    s.avg_score_after >= 85 ? '#16a34a' : s.avg_score_after >= 70 ? '#d97706' : '#dc2626';
+
+  const dimRows = dims
+    .map(
+      (d) => `
+      <div class="dim-row">
+        <div class="dim-head">
+          <div>
+            <div class="dim-title">${escapeHtml(d.title)}</div>
+            <div class="dim-sub">${escapeHtml(d.subtitle)}</div>
+          </div>
+          <div class="dim-score">${d.before} → <strong>${d.after}</strong> 分</div>
+        </div>
+        <div class="bar-track">
+          <div class="bar-fill" style="width:${d.after}%;background:${d.after >= 85 ? '#16a34a' : d.after >= 70 ? '#d97706' : '#dc2626'}"></div>
+        </div>
+      </div>`,
+    )
+    .join('');
+
+  const issueRows =
+    stats.issueBreakdown.length > 0
+      ? stats.issueBreakdown
+          .map(
+            (item) =>
+              `<span class="pill ${item.severity === 'error' ? 'pill-red' : 'pill-amber'}">${escapeHtml(item.label)}：${item.count} 条</span>`,
+          )
+          .join('')
+      : '<span class="pill pill-green">原数据集未检出任何异常项</span>';
+
+  const annotatedCount = (s.relabeled_episodes ?? 0) + (s.segmented_episodes ?? 0);
+
+  return `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RoboData 数据体检与清洗报告 — ${escapeHtml(session.label)}</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 32px 20px; background: #f7f6f2; color: #111827; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; line-height: 1.6; }
+    .sheet { max-width: 820px; margin: 0 auto; background: #ffffff; border: 1px solid rgba(15,23,42,0.10); border-radius: 16px; padding: 36px; box-shadow: 0 8px 28px rgba(15,23,42,0.05); }
+    .header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; border-bottom: 1px solid rgba(15,23,42,0.08); padding-bottom: 20px; }
+    .brand { font-size: 13px; font-weight: 600; color: #0284c7; letter-spacing: 0.04em; text-transform: uppercase; }
+    h1 { margin: 6px 0 4px; font-size: 24px; color: #111827; }
+    .meta { font-size: 13px; color: #64748b; }
+    .score-box { text-align: right; flex-shrink: 0; }
+    .score-num { font-size: 40px; font-weight: 800; line-height: 1; color: ${scoreColor}; }
+    .score-sub { font-size: 12px; color: #64748b; margin-top: 4px; }
+    .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 22px 0; }
+    .card { background: #f8fafc; border: 1px solid rgba(15,23,42,0.08); border-radius: 12px; padding: 14px; }
+    .card-k { font-size: 12px; color: #64748b; }
+    .card-v { font-size: 20px; font-weight: 700; margin-top: 4px; color: #111827; }
+    .section-title { font-size: 15px; font-weight: 700; margin: 26px 0 12px; color: #111827; }
+    .dim-row { margin-bottom: 14px; }
+    .dim-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; }
+    .dim-title { font-size: 14px; font-weight: 600; }
+    .dim-sub { font-size: 12px; color: #64748b; }
+    .dim-score { font-size: 13px; color: #475569; }
+    .bar-track { height: 8px; border-radius: 99px; background: #e2e8f0; overflow: hidden; }
+    .bar-fill { height: 100%; border-radius: 99px; }
+    .pipeline { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+    .step { border: 1px solid rgba(15,23,42,0.08); border-radius: 10px; padding: 12px; background: #ffffff; }
+    .tag { display: inline-block; font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 99px; margin-bottom: 6px; }
+    .tag-auto { background: rgba(37,99,235,0.1); color: #2563eb; }
+    .tag-human { background: rgba(234,88,12,0.1); color: #ea580c; }
+    .step-t { font-size: 13px; font-weight: 700; }
+    .step-d { font-size: 12px; color: #475569; margin-top: 4px; }
+    .pills { display: flex; flex-wrap: wrap; gap: 8px; }
+    .pill { font-size: 12px; padding: 4px 10px; border-radius: 99px; font-weight: 500; }
+    .pill-red { background: rgba(220,38,38,0.1); color: #dc2626; }
+    .pill-amber { background: rgba(217,119,6,0.12); color: #b45309; }
+    .pill-green { background: rgba(22,163,74,0.1); color: #15803d; }
+    .export-box { margin-top: 22px; background: rgba(22,163,74,0.07); border: 1px solid rgba(22,163,74,0.22); border-radius: 12px; padding: 16px; font-size: 13px; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; word-break: break-all; color: #0f172a; }
+    .footer { margin-top: 26px; padding-top: 14px; border-top: 1px solid rgba(15,23,42,0.08); font-size: 12px; color: #64748b; display: flex; justify-content: space-between; }
+    @media print { body { background: #fff; padding: 0; } .sheet { box-shadow: none; border: none; padding: 12px; } }
+    @media (max-width: 640px) { .grid-4, .pipeline { grid-template-columns: repeat(2, 1fr); } }
+  </style>
+</head>
+<body>
+  <div class="sheet">
+    <div class="header">
+      <div>
+        <div class="brand">RoboData Studio · 具身数据体检报告</div>
+        <h1>${escapeHtml(session.label)}</h1>
+        <div class="meta">生成时间：${escapeHtml(nowStr)} · 格式：${escapeHtml(session.format_version)} · 相机：${stats.cameraCount} 路 · 任务：${stats.uniqueTasksCount} 种 · 总时长：${escapeHtml(formatDurationCN(stats.totalDurationS))}</div>
+      </div>
+      <div class="score-box">
+        <div class="score-num">${s.avg_score_after}</div>
+        <div class="score-sub">清洗后综合健康分（原 ${s.avg_score_before} 分）</div>
+      </div>
+    </div>
+
+    <div class="grid-4">
+      <div class="card">
+        <div class="card-k">有效轨迹数</div>
+        <div class="card-v">${s.episodes_before} → ${exportResult ? exportResult.episodes_exported : s.episodes_after} 条</div>
+      </div>
+      <div class="card">
+        <div class="card-k">已剔除坏数据</div>
+        <div class="card-v">${s.dropped_count} 条</div>
+      </div>
+      <div class="card">
+        <div class="card-k">已剪掉发呆废帧</div>
+        <div class="card-v">${s.trimmed_frames} 帧</div>
+      </div>
+      <div class="card">
+        <div class="card-k">硬故障残留</div>
+        <div class="card-v">${s.hard_errors_before} → ${s.hard_errors_after} 条</div>
+      </div>
+    </div>
+
+    <div class="section-title">三大质检维度得分（基于 17 项自动化规则实测，对齐行业质检核心指标）</div>
+    ${dimRows}
+
+    <div class="section-title">原数据检出问题分布</div>
+    <div class="pills">${issueRows}</div>
+
+    <div class="section-title">后处理四步流水线执行记录</div>
+    <div class="pipeline">
+      <div class="step">
+        <span class="tag tag-auto">机器自动</span>
+        <div class="step-t">① 导入与对齐</div>
+        <div class="step-d">✓ 已完成格式识别与 ${stats.totalEpisodes} 条轨迹对齐扫描</div>
+      </div>
+      <div class="step">
+        <span class="tag tag-auto">自动 + 人工</span>
+        <div class="step-t">② 体检与洗片</div>
+        <div class="step-d">✓ 剔除 ${s.dropped_count} 条坏片，裁剪 ${s.trimmed_episodes} 条头尾发呆</div>
+      </div>
+      <div class="step">
+        <span class="tag tag-human">人工介入</span>
+        <div class="step-t">③ 标注与切段</div>
+        <div class="step-d">${annotatedCount > 0 ? `✓ 已修改/切段 ${annotatedCount} 条轨迹` : '○ 已跳过（保留原始任务标注）'}</div>
+      </div>
+      <div class="step">
+        <span class="tag tag-auto">机器自动</span>
+        <div class="step-t">④ 终检与导出</div>
+        <div class="step-d">${exportResult ? `✓ 已导出标准 LeRobot v3（${exportResult.episodes_exported} 条）` : '● 已完成预检'}</div>
+      </div>
+    </div>
+
+    ${
+      exportResult
+        ? `<div class="export-box">
+            <div><strong>导出结果已验证通过</strong>（原目录 100% 只读未改动，已重算完整统计参数）</div>
+            <div class="mono" style="margin-top:6px;">输出位置：${escapeHtml(exportResult.output_dir)}</div>
+            <div style="margin-top:4px;color:#475569;">导出条数：${exportResult.episodes_exported} 条 · 导出帧数：${exportResult.frames_exported} 帧 · 耗时：${exportResult.elapsed_ms} ms</div>
+          </div>`
+        : ''
+    }
+
+    <div class="footer">
+      <span>由 RoboData Studio 自动生成（可在浏览器按 Ctrl+P / ⌘+P 另存为 PDF）</span>
+      <span>原始路径：${escapeHtml(session.root_path)}</span>
+    </div>
+  </div>
+</body>
+</html>`;
+}

@@ -14,7 +14,7 @@
 
 ![RoboData Studio v1.1.0 live workflow demo](docs/assets/studio-demo-v1.gif)
 
-> **RoboData Studio v1.1.0** — Built for real LeRobot & OpenPI production pipelines (`Tailwind CSS + shadcn/ui + TanStack Query/Virtual + uPlot`): `<500 ms` zero-copy Stage-1 open across 9 real HF datasets, `<50 ms` episode switching, **safe multi-dataset merge (`robodata merge`, curing LeRobot `#5576` / `#3177` `FrameTimestampError`)**, **inline/batch task relabeling & `C`-key subtask segmentation (`split_episodes` or `dense_task_index`)**, and **zero-crash LeRobot v3.0 export with auto-recomputed `meta/stats.json` (`q01/q99`), zero-variance `NaN` warnings & `min_frames` protection**.
+> **RoboData Studio v1.3.0** — Clean **4-step guided pipeline** (`Import & Align → Inspect & Clean → Task Relabel & Subtask Split → Verify & Export`) in a crisp Indigo-Slate light UI (16:9 desktop + 9:16 mobile responsive) with **1-click Pro Mode** for full uPlot waveforms & keyboard NLE shortcuts. Cross-platform verified on **Windows, macOS Apple Silicon (ARM64), and Ubuntu (desktop + headless SSH)** with `<500 ms` zero-copy Stage-1 open, **17 live quality checks & score histogram**, **safe multi-dataset merge (`robodata merge`, curing LeRobot `#5576` / `#3177` `FrameTimestampError`)**, **PyAV video fallback**, **directory browser**, **printable HTML quality report**, and **zero-crash LeRobot v3.0 export with recomputed `meta/stats.json` (`q01/q99`)**.
 
 ---
 
