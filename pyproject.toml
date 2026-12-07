@@ -84,6 +84,13 @@ artifacts = ["robodata/_frontend_dist/**", "robodata/_demo_so101_real/**"]
 [tool.hatch.build.targets.wheel]
 packages = ["robodata", "robodata_business"]
 
+[tool.hatch.build.targets.sdist]
+exclude = [
+  "docs/assets/**",
+  "frontend/test-results/**",
+  "frontend/playwright-report/**",
+]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
