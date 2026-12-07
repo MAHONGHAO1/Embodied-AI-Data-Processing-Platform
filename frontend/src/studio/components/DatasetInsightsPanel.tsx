@@ -1,0 +1,317 @@
+import { useState } from 'react';
+import {
+  Activity,
+  AlertTriangle,
+  CheckCircle2,
+  CopyCheck,
+  Layers,
+  Loader2,
+  Trash2,
+} from 'lucide-react';
+import { Button } from '../../components/ui/button';
+import { cn } from '../../lib/utils';
+import type { DatasetInsights } from '../types';
+
+interface DatasetInsightsPanelProps {
+  insights: DatasetInsights | null;
+  loading: boolean;
+  busy: boolean;
+  onJumpEpisode: (episodeIndex: number) => void;
+  onDropDuplicates: (episodeIndices: number[]) => Promise<void>;
+}
+
+function formatNum(val: number): string {
+  if (!Number.isFinite(val)) return '0';
+  const abs = Math.abs(val);
+  if (abs >= 100) return val.toFixed(0);
+  if (abs >= 10) return val.toFixed(1);
+  return val.toFixed(2);
+}
+
+export function DatasetInsightsPanel({
+  insights,
+  loading,
+  busy,
+  onJumpEpisode,
+  onDropDuplicates,
+}: DatasetInsightsPanelProps) {
+  const [showAllChannels, setShowAllChannels] = useState(false);
+
+  if (!insights && !loading) {
+    return null;
+  }
+
+  const channels = insights?.channel_coverage.channels ?? [];
+  const visibleChannels = showAllChannels ? channels : channels.slice(0, 6);
+  const dup = insights?.duplicate_clusters;
+  const tasks = insights?.task_balance.tasks ?? [];
+  const dur = insights?.duration_stats;
+
+  return (
+    <section
+      aria-label="数据集分布洞察"
+      className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-4 shadow-2xs space-y-3.5"
+    >
+      {/* Header Row */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <Activity className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+          <h2 className="text-sm font-bold text-[var(--fg-primary)]">数据集分布洞察</h2>
+          {insights && (
+            <span className="rounded-md bg-[var(--bg-muted)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--fg-muted)]">
+              当前有效 {insights.active_episodes} 条 · {insights.elapsed_ms.toFixed(0)}ms
+            </span>
+          )}
+        </div>
+
+        {loading && !insights ? (
+          <div className="inline-flex items-center gap-1.5 text-xs text-[var(--fg-muted)]">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            <span>分析分布中…</span>
+          </div>
+        ) : insights ? (
+          <div className="flex items-center gap-2">
+            <span
+              className={cn(
+                'inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-mono text-xs font-semibold',
+                insights.status === 'good'
+                  ? 'bg-[var(--ok-soft)] text-[var(--ok)]'
+                  : 'bg-[var(--warn-soft)] text-[var(--warn)]',
+              )}
+            >
+              {insights.status === 'good' ? (
+                <CheckCircle2 className="h-3.5 w-3.5" />
+              ) : (
+                <AlertTriangle className="h-3.5 w-3.5" />
+              )}
+              <span>分布健康度 {insights.diversity_score}</span>
+            </span>
+          </div>
+        ) : null}
+      </div>
+
+      {/* Actionable Alerts Strip (Only shown when real dataset-level anomalies exist) */}
+      {insights && insights.alerts.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {insights.alerts.map((alert) => (
+            <span
+              key={alert.kind}
+              title={alert.detail}
+              className="inline-flex items-center gap-1.5 rounded-md border border-amber-300/70 bg-[var(--warn-soft)] px-2.5 py-1 text-xs font-medium text-[var(--warn)]"
+            >
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+              <span>{alert.title}</span>
+            </span>
+          ))}
+        </div>
+      )}
+
+      {/* 3-Column Bento Grid: Task & Duration | Channel Coverage | Duplicate Detection */}
+      {insights && (
+        <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
+          {/* 1. Task Balance & Duration Distribution (4 cols) */}
+          <div className="lg:col-span-4 flex flex-col justify-between rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 p-3 space-y-2.5">
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--fg-primary)]">
+                  <Layers className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+                  <span>任务均衡（{insights.task_balance.unique_tasks} 种）</span>
+                </span>
+                {insights.task_balance.imbalance_flagged && (
+                  <span className="rounded bg-[var(--warn-soft)] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--warn)]">
+                    偏科 {insights.task_balance.imbalance_ratio}×
+                  </span>
+                )}
+              </div>
+
+              {tasks.length === 0 ? (
+                <div className="py-3 text-center text-xs text-[var(--fg-muted)]">暂无有效轨迹</div>
+              ) : (
+                <div className="space-y-1.5">
+                  {tasks.slice(0, 5).map((item) => (
+                    <div key={item.task} className="space-y-0.5" title={`${item.task}：${item.episodes} 条 / ${item.frames} 帧`}>
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="truncate text-[var(--fg-secondary)]">{item.task}</span>
+                        <span className="shrink-0 font-mono text-[var(--fg-primary)]">
+                          {item.episodes}条 ({item.pct}%)
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200/80 dark:bg-slate-800">
+                        <div
+                          className="h-full rounded-full bg-indigo-600 dark:bg-indigo-400 transition-all"
+                          style={{ width: `${Math.max(4, Math.min(100, item.pct))}%` }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                  {tasks.length > 5 && (
+                    <div className="text-[11px] text-[var(--fg-muted)]">另有 {tasks.length - 5} 项任务</div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {dur && (
+              <div className="grid grid-cols-3 gap-1.5 border-t border-[var(--border-subtle)] pt-2 text-center">
+                <div className="rounded bg-[var(--bg-panel)] px-1.5 py-1">
+                  <div className="text-[10px] text-[var(--fg-muted)]">最短</div>
+                  <div className="font-mono text-xs font-semibold text-[var(--fg-primary)]">{dur.min_s}s</div>
+                </div>
+                <div className="rounded bg-[var(--bg-panel)] px-1.5 py-1">
+                  <div className="text-[10px] text-[var(--fg-muted)]">中位时长</div>
+                  <div className="font-mono text-xs font-semibold text-[var(--fg-primary)]">{dur.p50_s}s</div>
+                </div>
+                <div className="rounded bg-[var(--bg-panel)] px-1.5 py-1">
+                  <div className="text-[10px] text-[var(--fg-muted)]">最长</div>
+                  <div className="font-mono text-xs font-semibold text-[var(--fg-primary)]">{dur.max_s}s</div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* 2. Per-Channel Action / Joint Coverage Sparkbars (4 cols) */}
+          <div className="lg:col-span-4 flex flex-col justify-between rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-[var(--fg-primary)]">
+                动作覆盖分布（{insights.channel_coverage.source_field} · {channels.length} 维）
+              </span>
+              {channels.length > 6 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllChannels((v) => !v)}
+                  className="text-[11px] font-medium text-indigo-600 hover:underline dark:text-indigo-400 cursor-pointer"
+                >
+                  {showAllChannels ? '收起' : `展开全部 ${channels.length} 维`}
+                </button>
+              )}
+            </div>
+
+            {channels.length === 0 ? (
+              <div className="py-6 text-center text-xs text-[var(--fg-muted)]">无可分析的数值通道</div>
+            ) : (
+              <div className="grid grid-cols-2 gap-1.5">
+                {visibleChannels.map((ch) => (
+                  <div
+                    key={ch.index}
+                    title={`${ch.name}：min=${ch.min}, q01=${ch.q01}, q50=${ch.q50}, q99=${ch.q99}, max=${ch.max}, std=${ch.std}`}
+                    className={cn(
+                      'rounded-md border px-2 py-1.5 space-y-1',
+                      ch.is_constant
+                        ? 'border-rose-200 bg-rose-50/50 dark:border-rose-500/30 dark:bg-rose-500/10'
+                        : ch.outlier_squeezed
+                          ? 'border-amber-200 bg-amber-50/50 dark:border-amber-500/30 dark:bg-amber-500/10'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-panel)]',
+                    )}
+                  >
+                    <div className="flex items-center justify-between gap-1 text-[10px]">
+                      <span className="truncate font-mono font-semibold text-[var(--fg-primary)]">{ch.name}</span>
+                      {ch.is_constant ? (
+                        <span className="shrink-0 font-semibold text-[var(--danger)]">零方差</span>
+                      ) : ch.outlier_squeezed ? (
+                        <span className="shrink-0 font-semibold text-[var(--warn)]">长尾</span>
+                      ) : (
+                        <span className="shrink-0 font-mono text-[var(--fg-muted)]">
+                          {formatNum(ch.q01)}~{formatNum(ch.q99)}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex h-6 items-end gap-[2px]">
+                      {ch.bins.map((h, i) => (
+                        <div
+                          key={i}
+                          style={{ height: `${Math.max(h > 0 ? 12 : 4, h)}%` }}
+                          className={cn(
+                            'flex-1 rounded-t-[1px]',
+                            ch.is_constant
+                              ? 'bg-rose-500/80'
+                              : ch.outlier_squeezed
+                                ? 'bg-amber-500/85'
+                                : h > 0
+                                  ? 'bg-indigo-600/80 dark:bg-indigo-400/80'
+                                  : 'bg-slate-200/70 dark:bg-slate-800',
+                          )}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* 3. Near-Duplicate / Repeated Trajectory Detection (4 cols) */}
+          <div className="lg:col-span-4 flex flex-col justify-between rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 p-3 space-y-2.5">
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--fg-primary)]">
+                  <CopyCheck className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+                  <span>相似/重复轨迹</span>
+                </span>
+                <span className="font-mono text-[11px] text-[var(--fg-muted)]">
+                  已比对 {dup?.checked_episodes ?? 0} 条
+                </span>
+              </div>
+
+              {!dup || dup.clusters.length === 0 ? (
+                <div className="flex flex-col items-center justify-center rounded-md border border-dashed border-emerald-300/70 bg-[var(--ok-soft)]/50 px-3 py-5 text-center">
+                  <CheckCircle2 className="mb-1 h-4 w-4 text-[var(--ok)]" />
+                  <div className="text-xs font-semibold text-[var(--ok)]">未发现重复或高度雷同轨迹</div>
+                  <div className="mt-0.5 text-[11px] text-[var(--fg-muted)]">轨迹动作曲线相互独立</div>
+                </div>
+              ) : (
+                <div className="space-y-1.5 max-h-36 overflow-y-auto pr-0.5">
+                  {dup.clusters.slice(0, 6).map((cluster) => (
+                    <div
+                      key={cluster.cluster_id}
+                      className="rounded-md border border-amber-200/80 bg-[var(--bg-panel)] px-2.5 py-1.5 space-y-1 dark:border-amber-500/30"
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="font-semibold text-[var(--warn)]">
+                          {cluster.kind === 'exact_duplicate' ? '完全重复' : '高度相似'} · 相似度 {cluster.similarity_pct}%
+                        </span>
+                        <span className="font-mono text-[10px] text-[var(--fg-muted)]">
+                          {cluster.episodes.length} 条
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap gap-1">
+                        {cluster.episodes.map((epIdx, idxPos) => (
+                          <button
+                            key={epIdx}
+                            type="button"
+                            onClick={() => onJumpEpisode(epIdx)}
+                            title={idxPos === 0 ? `点击查看 #${epIdx}（首条保留基准）` : `点击查看 #${epIdx}（疑似重复）`}
+                            className={cn(
+                              'rounded border px-1.5 py-0.5 font-mono text-[11px] transition-colors cursor-pointer hover:border-indigo-400',
+                              idxPos === 0
+                                ? 'border-indigo-200 bg-indigo-50/70 text-indigo-800 dark:border-indigo-500/30 dark:bg-indigo-500/15 dark:text-indigo-200'
+                                : 'border-amber-200 bg-amber-50/70 text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-200',
+                            )}
+                          >
+                            #{epIdx}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {dup && dup.redundant_episode_indices.length > 0 && (
+              <Button
+                variant="warning"
+                size="sm"
+                disabled={busy}
+                onClick={() => void onDropDuplicates(dup.redundant_episode_indices)}
+                className="w-full h-8 text-xs font-semibold"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>保留每组首条，剔除 {dup.redundant_episode_indices.length} 条重复</span>
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}

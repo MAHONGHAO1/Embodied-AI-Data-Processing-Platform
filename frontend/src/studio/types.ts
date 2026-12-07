@@ -303,3 +303,79 @@ export interface MergeRunResponse {
   video_link_modes: string[];
   cross_device_copy?: boolean;
 }
+
+export interface DatasetInsightAlert {
+  kind: 'duplicate_trajectories' | 'task_imbalance' | 'constant_channels' | 'outlier_squeezed' | string;
+  severity: 'warning' | 'error';
+  title: string;
+  detail: string;
+  episodes: number[];
+}
+
+export interface TaskBalanceItem {
+  task: string;
+  episodes: number;
+  frames: number;
+  pct: number;
+}
+
+export interface ChannelCoverageItem {
+  index: number;
+  name: string;
+  min: number;
+  q01: number;
+  q50: number;
+  q99: number;
+  max: number;
+  std: number;
+  tail_outlier_ratio: number;
+  is_constant: boolean;
+  outlier_squeezed: boolean;
+  bins: number[];
+}
+
+export interface DuplicateCluster {
+  cluster_id: number;
+  kind: 'exact_duplicate' | 'near_duplicate';
+  episodes: number[];
+  similarity_pct: number;
+  mean_rms_dist: number;
+}
+
+export interface DatasetInsights {
+  active_episodes: number;
+  total_episodes: number;
+  diversity_score: number;
+  status: 'good' | 'warn';
+  elapsed_ms: number;
+  alerts: DatasetInsightAlert[];
+  task_balance: {
+    unique_tasks: number;
+    imbalance_ratio: number;
+    imbalance_flagged: boolean;
+    tasks: TaskBalanceItem[];
+  };
+  duration_stats: {
+    min_s: number;
+    p50_s: number;
+    p95_s: number;
+    max_s: number;
+    cv: number;
+  };
+  channel_coverage: {
+    source_field: string;
+    total_samples: number;
+    constant_channels: number;
+    squeezed_channels: number;
+    channels: ChannelCoverageItem[];
+  };
+  duplicate_clusters: {
+    checked_episodes: number;
+    capped: boolean;
+    exact_cluster_count: number;
+    near_cluster_count: number;
+    duplicate_episode_count: number;
+    redundant_episode_indices: number[];
+    clusters: DuplicateCluster[];
+  };
+}

@@ -22,11 +22,12 @@ import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { cn } from '../../lib/utils';
 import { generateHtmlQualityReport } from '../quality';
-import type { ExportResponse, StudioSessionSnapshot } from '../types';
+import type { DatasetInsights, ExportResponse, StudioSessionSnapshot } from '../types';
 import { DirectoryBrowserModal } from './DirectoryBrowserModal';
 
 interface StepExportPageProps {
   session: StudioSessionSnapshot;
+  insights?: DatasetInsights | null;
   defaultExportRoot: string;
   exportResult: ExportResponse | null;
   onExport: (payload: {
@@ -44,6 +45,7 @@ interface StepExportPageProps {
 
 export function StepExportPage({
   session,
+  insights,
   defaultExportRoot,
   exportResult,
   onExport,
@@ -113,7 +115,7 @@ export function StepExportPage({
   };
 
   const handleDownloadHtmlReport = () => {
-    const html = generateHtmlQualityReport(session, exportResult);
+    const html = generateHtmlQualityReport(session, exportResult, insights);
     const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');

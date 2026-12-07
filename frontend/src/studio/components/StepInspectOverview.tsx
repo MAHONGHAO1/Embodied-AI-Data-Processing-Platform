@@ -27,15 +27,19 @@ import {
   isEpisodeBadCandidate,
   isEpisodeTrimCandidate,
 } from '../quality';
-import type { StudioSessionSnapshot } from '../types';
+import type { DatasetInsights, StudioSessionSnapshot } from '../types';
+import { DatasetInsightsPanel } from './DatasetInsightsPanel';
 
 export type ReviewPresetFilter = 'issues' | 'all' | 'bad' | 'trim' | 'good';
 
 interface StepInspectOverviewProps {
   session: StudioSessionSnapshot;
+  insights: DatasetInsights | null;
+  insightsLoading: boolean;
   busy: boolean;
   canUndo: boolean;
   onAutoClean: (options: { dropBad: boolean; trimIdle: boolean }) => Promise<void>;
+  onDropDuplicates: (episodeIndices: number[]) => Promise<void>;
   onResetAll: () => void;
   onUndo: () => void;
   onOpenVideoReview: (preset: ReviewPresetFilter, jumpEpisode?: number) => void;
@@ -44,9 +48,12 @@ interface StepInspectOverviewProps {
 
 export function StepInspectOverview({
   session,
+  insights,
+  insightsLoading,
   busy,
   canUndo,
   onAutoClean,
+  onDropDuplicates,
   onResetAll,
   onUndo,
   onOpenVideoReview,
@@ -610,6 +617,15 @@ export function StepInspectOverview({
             </div>
           </section>
         </div>
+
+        {/* Layer-4 Dataset Distribution Insights (Task Balance, Channel Coverage, Near-Duplicates) */}
+        <DatasetInsightsPanel
+          insights={insights}
+          loading={insightsLoading}
+          busy={busy}
+          onJumpEpisode={(epIdx) => onOpenVideoReview('all', epIdx)}
+          onDropDuplicates={onDropDuplicates}
+        />
       </div>
     </main>
   );

@@ -1,5 +1,6 @@
 import type {
   BeforeAfterSummary,
+  DatasetInsights,
   DecisionState,
   ExportResponse,
   FieldMapping,
@@ -82,6 +83,9 @@ export const studioApi = {
 
   session: (sessionId: string) =>
     requestJson<StudioSessionSnapshot>(`/api/studio/sessions/${encodeURIComponent(sessionId)}`),
+
+  insights: (sessionId: string) =>
+    requestJson<DatasetInsights>(`/api/studio/sessions/${encodeURIComponent(sessionId)}/insights`),
 
   episode: (sessionId: string, episodeIndex: number) =>
     requestJson<StudioEpisodeDetail>(

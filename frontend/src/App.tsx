@@ -27,6 +27,7 @@ import {
   type WizardStep,
 } from './studio/quality';
 import type {
+  DatasetInsights,
   DecisionState,
   ExportResponse,
   FieldMapping,
@@ -113,6 +114,30 @@ function StudioWorkbench() {
     const t = window.setTimeout(() => setToast(''), 3200);
     return () => window.clearTimeout(t);
   }, [toast]);
+
+  const { data: datasetInsights = null, isFetching: insightsLoading } = useQuery<DatasetInsights | null>({
+    queryKey: [
+      'studio-insights',
+      session?.session_id ?? null,
+      session?.recipe.updated_at ?? null,
+      session?.summary.episodes_after ?? 0,
+      session?.summary.trimmed_frames ?? 0,
+      session?.summary.relabeled_episodes ?? 0,
+    ],
+    queryFn: async () => {
+      if (!session) return null;
+      try {
+        const res = await studioApi.insights(session.session_id);
+        return res && res.task_balance && res.channel_coverage && res.duplicate_clusters ? res : null;
+      } catch {
+        return null;
+      }
+    },
+    enabled: Boolean(session),
+    retry: false,
+    staleTime: 10_000,
+    placeholderData: (prev) => prev,
+  });
 
   const handleOpenDataset = useCallback(
     async (payload: {
@@ -585,6 +610,34 @@ function StudioWorkbench() {
     [session, applyCurationPatch, showToast],
   );
 
+  const handleDropDuplicates = useCallback(
+    async (episodeIndices: number[]) => {
+      if (!session || episodeIndices.length === 0) return;
+      const existingDecisions = session.recipe.decisions || {};
+      const decisionsPatch: Record<string, DecisionState> = {};
+      for (const idx of episodeIndices) {
+        const key = String(idx);
+        if (existingDecisions[key] !== 'drop') {
+          decisionsPatch[key] = 'drop';
+        }
+      }
+      const added = Object.keys(decisionsPatch).length;
+      if (added === 0) {
+        showToast('重复轨迹已全部剔除');
+        return;
+      }
+      setBusyBatch(true);
+      try {
+        applyCurationPatch({ decisions: decisionsPatch }, true);
+        await patchQueueRef.current.catch(() => {});
+        showToast(`已保留每组首条并剔除 ${added} 条重复轨迹（支持撤销）`);
+      } finally {
+        setBusyBatch(false);
+      }
+    },
+    [session, applyCurationPatch, showToast],
+  );
+
   const handleBatchAction = useCallback(
     async (
       action: 'drop_below_score' | 'drop_hard_errors' | 'adopt_all_trims' | 'reset_all',
@@ -796,9 +849,12 @@ function StudioWorkbench() {
             reviewSubView === 'overview' ? (
               <StepInspectOverview
                 session={session}
+                insights={datasetInsights}
+                insightsLoading={insightsLoading}
                 busy={busyBatch}
                 canUndo={undoStack.length > 0}
                 onAutoClean={handleAutoClean}
+                onDropDuplicates={handleDropDuplicates}
                 onResetAll={() => void handleBatchAction('reset_all')}
                 onUndo={handleUndo}
                 onOpenVideoReview={handleOpenVideoReview}
@@ -881,6 +937,7 @@ function StudioWorkbench() {
           ) : (
             <StepExportPage
               session={session}
+              insights={datasetInsights}
               defaultExportRoot={defaultExportRoot}
               exportResult={lastExportResult}
               onExport={async (payload) => {

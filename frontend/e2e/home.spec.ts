@@ -138,6 +138,56 @@ test('Studio opens built-in demo, runs keyboard drop & auto-trim, and shows Befo
     }),
   );
   await page.route('**/api/studio/open', (route) => route.fulfill({ json: mockSession }));
+  await page.route('**/api/studio/sessions/e2e-demo-1/insights', (route) =>
+    route.fulfill({
+      json: {
+        active_episodes: 2,
+        total_episodes: 2,
+        diversity_score: 100,
+        status: 'good',
+        elapsed_ms: 3.1,
+        alerts: [],
+        task_balance: {
+          unique_tasks: 1,
+          imbalance_ratio: 1.0,
+          imbalance_flagged: false,
+          tasks: [{ task: 'Pick cube', episodes: 2, frames: 230, pct: 100 }],
+        },
+        duration_stats: { min_s: 4.5, p50_s: 5.75, p95_s: 6.88, max_s: 7.0, cv: 0.21 },
+        channel_coverage: {
+          source_field: 'action',
+          total_samples: 230,
+          constant_channels: 0,
+          squeezed_channels: 0,
+          channels: [
+            {
+              index: 0,
+              name: 'shoulder_pan',
+              min: -1,
+              q01: -0.95,
+              q50: 0,
+              q99: 0.95,
+              max: 1,
+              std: 0.5,
+              tail_outlier_ratio: 0.05,
+              is_constant: false,
+              outlier_squeezed: false,
+              bins: [30, 50, 70, 90, 100, 90, 80, 70, 60, 50, 40, 30],
+            },
+          ],
+        },
+        duplicate_clusters: {
+          checked_episodes: 2,
+          capped: false,
+          exact_cluster_count: 0,
+          near_cluster_count: 0,
+          duplicate_episode_count: 0,
+          redundant_episode_indices: [],
+          clusters: [],
+        },
+      },
+    }),
+  );
   await page.route('**/api/studio/sessions/e2e-demo-1/episodes/*', async (route) => {
     const epIdx = Number(route.request().url().split('/').pop());
     const ep = mockSession.episodes.find((e) => e.episode_index === epIdx) ?? mockSession.episodes[0];
@@ -325,6 +375,56 @@ test('Studio v1.1 supports C-key subtask split, inline task relabel, dual-mode e
     }),
   );
   await page.route('**/api/studio/open', (route) => route.fulfill({ json: mockSession }));
+  await page.route('**/api/studio/sessions/e2e-demo-1/insights', (route) =>
+    route.fulfill({
+      json: {
+        active_episodes: 2,
+        total_episodes: 2,
+        diversity_score: 100,
+        status: 'good',
+        elapsed_ms: 3.1,
+        alerts: [],
+        task_balance: {
+          unique_tasks: 1,
+          imbalance_ratio: 1.0,
+          imbalance_flagged: false,
+          tasks: [{ task: 'Pick cube', episodes: 2, frames: 230, pct: 100 }],
+        },
+        duration_stats: { min_s: 4.5, p50_s: 5.75, p95_s: 6.88, max_s: 7.0, cv: 0.21 },
+        channel_coverage: {
+          source_field: 'action',
+          total_samples: 230,
+          constant_channels: 0,
+          squeezed_channels: 0,
+          channels: [
+            {
+              index: 0,
+              name: 'shoulder_pan',
+              min: -1,
+              q01: -0.95,
+              q50: 0,
+              q99: 0.95,
+              max: 1,
+              std: 0.5,
+              tail_outlier_ratio: 0.05,
+              is_constant: false,
+              outlier_squeezed: false,
+              bins: [30, 50, 70, 90, 100, 90, 80, 70, 60, 50, 40, 30],
+            },
+          ],
+        },
+        duplicate_clusters: {
+          checked_episodes: 2,
+          capped: false,
+          exact_cluster_count: 0,
+          near_cluster_count: 0,
+          duplicate_episode_count: 0,
+          redundant_episode_indices: [],
+          clusters: [],
+        },
+      },
+    }),
+  );
   await page.route('**/api/studio/sessions/e2e-demo-1/episodes/*', async (route) => {
     const epIdx = Number(route.request().url().split('/').pop());
     const ep = mockSession.episodes.find((e) => e.episode_index === epIdx) ?? mockSession.episodes[0];
@@ -466,6 +566,56 @@ test('Studio v1.3 defaults to light 4-step guided pipeline with 17-rule board, s
   );
   await page.route('**/api/studio/recent', (route) => route.fulfill({ json: { items: [] } }));
   await page.route('**/api/studio/open', (route) => route.fulfill({ json: mockSession }));
+  await page.route('**/api/studio/sessions/e2e-demo-1/insights', (route) =>
+    route.fulfill({
+      json: {
+        active_episodes: 2,
+        total_episodes: 2,
+        diversity_score: 100,
+        status: 'good',
+        elapsed_ms: 3.1,
+        alerts: [],
+        task_balance: {
+          unique_tasks: 1,
+          imbalance_ratio: 1.0,
+          imbalance_flagged: false,
+          tasks: [{ task: 'Pick cube', episodes: 2, frames: 230, pct: 100 }],
+        },
+        duration_stats: { min_s: 4.5, p50_s: 5.75, p95_s: 6.88, max_s: 7.0, cv: 0.21 },
+        channel_coverage: {
+          source_field: 'action',
+          total_samples: 230,
+          constant_channels: 0,
+          squeezed_channels: 0,
+          channels: [
+            {
+              index: 0,
+              name: 'shoulder_pan',
+              min: -1,
+              q01: -0.95,
+              q50: 0,
+              q99: 0.95,
+              max: 1,
+              std: 0.5,
+              tail_outlier_ratio: 0.05,
+              is_constant: false,
+              outlier_squeezed: false,
+              bins: [30, 50, 70, 90, 100, 90, 80, 70, 60, 50, 40, 30],
+            },
+          ],
+        },
+        duplicate_clusters: {
+          checked_episodes: 2,
+          capped: false,
+          exact_cluster_count: 0,
+          near_cluster_count: 0,
+          duplicate_episode_count: 0,
+          redundant_episode_indices: [],
+          clusters: [],
+        },
+      },
+    }),
+  );
   await page.route('**/api/studio/sessions/e2e-demo-1/episodes/*', async (route) => {
     const epIdx = Number(route.request().url().split('/').pop());
     const ep = mockSession.episodes.find((e) => e.episode_index === epIdx) ?? mockSession.episodes[0];
@@ -504,10 +654,12 @@ test('Studio v1.3 defaults to light 4-step guided pipeline with 17-rule board, s
   await expect(page.locator('html')).not.toHaveClass(/dark/);
   await page.getByRole('button', { name: /一键体验演示数据/ }).click();
 
-  // Step 2: Health Overview with 3 dimensions + 17-rule board + histogram
+  // Step 2: Health Overview with 3 dimensions + 17-rule board + histogram + Layer-4 insights
   await expect(page.getByText('三项核心质检评分')).toBeVisible();
   await expect(page.getByText('17 项质检规则实时状态')).toBeVisible();
   await expect(page.getByText('质量分分布')).toBeVisible();
+  await expect(page.getByText('数据集分布洞察')).toBeVisible();
+  await expect(page.getByText('未发现重复或高度雷同轨迹')).toBeVisible();
 
   await page.getByRole('button', { name: /一键自动修好/ }).click();
   await expect(page.getByRole('button', { name: /已自动修好/ })).toBeVisible();

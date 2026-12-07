@@ -214,6 +214,87 @@ describe('RoboData Studio Single-Screen Workbench', () => {
         if (epMatch) {
           return jsonResponse(makeEpisodeDetail(mockSession, Number(epMatch[1])));
         }
+        if (url.endsWith('/insights')) {
+          return jsonResponse({
+            active_episodes: 3,
+            total_episodes: 3,
+            diversity_score: 76,
+            status: 'warn',
+            elapsed_ms: 4.2,
+            alerts: [
+              {
+                kind: 'duplicate_trajectories',
+                severity: 'warning',
+                title: '发现 1 组高度相似/重复轨迹（可去重 1 条）',
+                detail: '多条轨迹动作曲线几乎一致',
+                episodes: [7],
+              },
+            ],
+            task_balance: {
+              unique_tasks: 2,
+              imbalance_ratio: 2.0,
+              imbalance_flagged: false,
+              tasks: [
+                { task: 'Pick cube', episodes: 2, frames: 230, pct: 66.7 },
+                { task: 'Place cup', episodes: 1, frames: 90, pct: 33.3 },
+              ],
+            },
+            duration_stats: { min_s: 4.5, p50_s: 4.5, p95_s: 6.75, max_s: 7.0, cv: 0.22 },
+            channel_coverage: {
+              source_field: 'action',
+              total_samples: 320,
+              constant_channels: 1,
+              squeezed_channels: 0,
+              channels: [
+                {
+                  index: 0,
+                  name: 'shoulder_pan',
+                  min: -1.0,
+                  q01: -0.95,
+                  q50: 0.0,
+                  q99: 0.95,
+                  max: 1.0,
+                  std: 0.55,
+                  tail_outlier_ratio: 0.05,
+                  is_constant: false,
+                  outlier_squeezed: false,
+                  bins: [20, 40, 60, 80, 100, 90, 80, 60, 50, 40, 30, 20],
+                },
+                {
+                  index: 1,
+                  name: 'unused_ch',
+                  min: 0.0,
+                  q01: 0.0,
+                  q50: 0.0,
+                  q99: 0.0,
+                  max: 0.0,
+                  std: 0.0,
+                  tail_outlier_ratio: 0.0,
+                  is_constant: true,
+                  outlier_squeezed: false,
+                  bins: [0, 0, 0, 0, 0, 0, 100, 0, 0, 0, 0, 0],
+                },
+              ],
+            },
+            duplicate_clusters: {
+              checked_episodes: 3,
+              capped: false,
+              exact_cluster_count: 1,
+              near_cluster_count: 0,
+              duplicate_episode_count: 1,
+              redundant_episode_indices: [7],
+              clusters: [
+                {
+                  cluster_id: 1,
+                  kind: 'exact_duplicate',
+                  episodes: [3, 7],
+                  similarity_pct: 99.8,
+                  mean_rms_dist: 0.001,
+                },
+              ],
+            },
+          });
+        }
         if (url.endsWith('/curation')) {
           const patch = JSON.parse(String(init?.body ?? '{}'));
           if (patch.decisions) {
@@ -265,12 +346,16 @@ describe('RoboData Studio Single-Screen Workbench', () => {
     const demoBtn = await screen.findByRole('button', { name: /一键体验演示数据/ });
     fireEvent.click(demoBtn);
 
-    // 2. Step 2 Health Overview shows score ring + 3 aligned quality dimensions + dataset color strip
+    // 2. Step 2 Health Overview shows score ring + 3 aligned quality dimensions + dataset color strip + Layer-4 insights
     expect(await screen.findByText('三项核心质检评分')).toBeInTheDocument();
     expect(screen.getByText('画面与时间同步')).toBeInTheDocument();
     expect(screen.getByText('动作有效度')).toBeInTheDocument();
     expect(screen.getByText('格式完整度')).toBeInTheDocument();
     expect(screen.getByText(/全集健康色块图/)).toBeInTheDocument();
+    expect(await screen.findByText('数据集分布洞察')).toBeInTheDocument();
+    expect(screen.getByText(/分布健康度 76/)).toBeInTheDocument();
+    expect(screen.getByText('零方差')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /保留每组首条，剔除 1 条重复/ })).toBeInTheDocument();
 
     // 3. Click One-Click Auto Clean -> invokes PATCH /curation
     fireEvent.click(screen.getByRole('button', { name: /一键自动修好/ }));

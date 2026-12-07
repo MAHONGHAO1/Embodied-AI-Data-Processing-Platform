@@ -1,4 +1,5 @@
 import type {
+  DatasetInsights,
   ExportResponse,
   StudioEpisodeSummary,
   StudioIssue,
@@ -473,6 +474,7 @@ function escapeHtml(text: string): string {
 export function generateHtmlQualityReport(
   session: StudioSessionSnapshot,
   exportResult?: ExportResponse | null,
+  insights?: DatasetInsights | null,
 ): string {
   const s = session.summary;
   const stats = computeDatasetOverviewStats(session);
@@ -597,6 +599,30 @@ export function generateHtmlQualityReport(
 
     <div class="section-title">原数据检出问题分布</div>
     <div class="pills">${issueRows}</div>
+
+    ${
+      insights
+        ? `<div class="section-title">数据集分布洞察（第 4 层：任务均衡、动作覆盖与重复轨迹检测）</div>
+    <div class="grid-4">
+      <div class="card">
+        <div class="card-k">分布健康度</div>
+        <div class="card-v">${insights.diversity_score} 分</div>
+      </div>
+      <div class="card">
+        <div class="card-k">任务均衡</div>
+        <div class="card-v">${insights.task_balance.unique_tasks} 种（比值 ${insights.task_balance.imbalance_ratio}×）</div>
+      </div>
+      <div class="card">
+        <div class="card-k">异常通道</div>
+        <div class="card-v">零方差 ${insights.channel_coverage.constant_channels} · 长尾 ${insights.channel_coverage.squeezed_channels}</div>
+      </div>
+      <div class="card">
+        <div class="card-k">疑似重复轨迹</div>
+        <div class="card-v">${insights.duplicate_clusters.duplicate_episode_count} 条</div>
+      </div>
+    </div>`
+        : ''
+    }
 
     <div class="section-title">后处理四步流水线执行记录</div>
     <div class="pipeline">

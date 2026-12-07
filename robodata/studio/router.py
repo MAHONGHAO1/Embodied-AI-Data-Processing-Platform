@@ -204,6 +204,15 @@ def get_session_snapshot(session_id: str):
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
+@router.get("/sessions/{session_id}/insights")
+async def get_session_insights(session_id: str):
+    try:
+        session = get_studio_manager().get_session(session_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return await asyncio.to_thread(session.insights)
+
+
 @router.get("/sessions/{session_id}/events")
 async def stream_session_events(session_id: str):
     try:

@@ -56,6 +56,7 @@ from .formats import (
     save_mapping,
 )
 from .fs import normalize_user_path, record_recent_dataset
+from .insights import compute_dataset_insights
 from .metrics import (
     analyze_episode_table,
     compute_quality_score,
@@ -241,6 +242,7 @@ class StudioSession:
     _lock: threading.RLock = field(default_factory=threading.RLock, repr=False)
     _subscribers: list[tuple[asyncio.AbstractEventLoop, asyncio.Queue]] = field(default_factory=list, repr=False)
     _cancelled: bool = False
+    _insights_cache: tuple[str, dict[str, Any]] | None = field(default=None, repr=False)
 
     def subscribe(self) -> tuple[asyncio.AbstractEventLoop, asyncio.Queue]:
         loop = asyncio.get_running_loop()
@@ -305,6 +307,32 @@ class StudioSession:
                 "recipe": self.recipe,
                 "summary": summary,
             }
+
+    def insights(self) -> dict[str, Any]:
+        with self._lock:
+            cache_key = json.dumps(
+                {
+                    "updated_at": self.recipe.get("updated_at"),
+                    "n_ep": len(self.episodes),
+                    "dec": self.recipe.get("decisions") or {},
+                    "trims": self.recipe.get("trims") or {},
+                    "tasks": self.recipe.get("task_overrides") or {},
+                },
+                sort_keys=True,
+                ensure_ascii=False,
+            )
+            if self._insights_cache and self._insights_cache[0] == cache_key:
+                return self._insights_cache[1]
+            ep_list = list(self.episodes.values())
+            result = compute_dataset_insights(
+                episodes=ep_list,
+                episodes_cache=self.episodes_cache,
+                recipe=self.recipe,
+                feature_names=self.feature_names,
+                fps=self.fps,
+            )
+            self._insights_cache = (cache_key, result)
+            return result
 
     def episode_detail(self, episode_index: int) -> dict[str, Any]:
         with self._lock:
