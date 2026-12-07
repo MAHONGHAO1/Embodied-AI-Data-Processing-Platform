@@ -1,0 +1,2 @@
+Real SO-101 robot demonstration sample derived from HuggingFace lerobot/svla_so101_pickplace (Apache-2.0 License).
+Episodes 0,1,2,3,4,5,6,8 (1,858 frames, 2 cameras at 480x360 H.264, 30 FPS).

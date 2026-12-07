@@ -481,7 +481,11 @@ class StudioManager:
         """Open LeRobot v2/v3, HF Hub, HDF5, or ROS 2 MCAP with zero copying (Stage 1) + Stage 2 SSE."""
         if kind == "demo":
             root = ensure_studio_demo(self._demo_cache_root)
-            label = "SO-100 内置坏片演示集 (12 条)"
+            label = (
+                "SO-101 开源真机演示集 (8 条)"
+                if root.name == "_demo_so101_real"
+                else "SO-100 内置坏片演示集 (12 条)"
+            )
             repo_or_path = str(root)
             local_fmt = "lerobot"
         elif kind == "hf_repo":

@@ -345,7 +345,7 @@ export function StepVideoReview({
                       <span>{playing ? '暂停' : '播放'}</span>
                     </Button>
                     <div className="flex items-center gap-0.5 rounded-lg bg-[var(--bg-muted)] p-0.5 text-xs">
-                      {[1, 2].map((spd) => (
+                      {[0.5, 1, 2, 4, 5].map((spd) => (
                         <button
                           key={spd}
                           type="button"
@@ -354,7 +354,7 @@ export function StepVideoReview({
                             'rounded-md px-2 py-0.5 font-mono text-[11px] transition-colors cursor-pointer',
                             playbackRate === spd
                               ? 'bg-[var(--bg-panel)] text-[var(--fg-primary)] font-semibold shadow-2xs'
-                              : 'text-[var(--fg-secondary)]',
+                              : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]',
                           )}
                         >
                           {spd}x

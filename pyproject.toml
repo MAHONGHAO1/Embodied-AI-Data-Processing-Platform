@@ -1,6 +1,6 @@
 [project]
 name = "robodata-workbench"
-version = "1.3.0"
+version = "1.3.1"
 description = "Zero-copy embodied AI dataset doctor, visual trimmer, and LeRobot v3.0 refinery (LeRobot, HDF5, ROS 2 MCAP)"
 readme = "README.md"
 license = "MIT"
@@ -79,7 +79,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build]
-artifacts = ["robodata/_frontend_dist/**"]
+artifacts = ["robodata/_frontend_dist/**", "robodata/_demo_so101_real/**"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["robodata", "robodata_business"]

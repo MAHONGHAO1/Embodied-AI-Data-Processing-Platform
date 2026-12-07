@@ -35,6 +35,7 @@ interface StepAnnotatePageProps {
   onFrameChange: (frame: number) => void;
   onSeekFrame: (frame: number) => void;
   onTogglePlay: () => void;
+  onPlaybackRateChange: (rate: number) => void;
   onTaskChange: (nextTask: string) => void;
   onBatchRelabel: (payload: {
     task_text?: string;
@@ -71,6 +72,7 @@ export function StepAnnotatePage({
   onFrameChange,
   onSeekFrame,
   onTogglePlay,
+  onPlaybackRateChange,
   onTaskChange,
   onBatchRelabel,
   onSplitSubtask,
@@ -401,7 +403,7 @@ export function StepAnnotatePage({
                         </Button>
                       </div>
 
-                      {/* Compact Video Preview */}
+                      {/* Full Native Aspect-Ratio Video Preview */}
                       <SimpleVideoPlayer
                         episode={episodeDetail}
                         fps={session.fps}
@@ -410,7 +412,6 @@ export function StepAnnotatePage({
                         playbackRate={playbackRate}
                         trim={currentTrim}
                         onFrameChange={onFrameChange}
-                        compact
                       />
 
                       {/* Smart Color Scrubber */}
@@ -422,13 +423,30 @@ export function StepAnnotatePage({
                         onSeekFrame={onSeekFrame}
                       />
 
-                      {/* Play + Split Controls */}
+                      {/* Play + Speed (0.5x ~ 5x) + Split Controls */}
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <Button variant="secondary" size="sm" onClick={onTogglePlay} className="h-8">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Button variant="default" size="sm" onClick={onTogglePlay} className="h-8 min-w-[76px]">
                             {playing ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
                             <span>{playing ? '暂停' : '播放'}</span>
                           </Button>
+                          <div className="flex items-center gap-0.5 rounded-lg bg-[var(--bg-muted)] p-0.5 text-xs">
+                            {[0.5, 1, 2, 4, 5].map((spd) => (
+                              <button
+                                key={spd}
+                                type="button"
+                                onClick={() => onPlaybackRateChange(spd)}
+                                className={cn(
+                                  'rounded-md px-2 py-0.5 font-mono text-[11px] transition-colors cursor-pointer',
+                                  playbackRate === spd
+                                    ? 'bg-[var(--bg-panel)] text-[var(--fg-primary)] font-semibold shadow-2xs'
+                                    : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]',
+                                )}
+                              >
+                                {spd}x
+                              </button>
+                            ))}
+                          </div>
                           <span className="font-mono text-xs text-[var(--fg-muted)]">
                             {currentFrame} / {Math.max(0, episodeDetail.row_count - 1)}f
                           </span>

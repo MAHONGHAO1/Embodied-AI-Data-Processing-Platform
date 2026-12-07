@@ -678,6 +678,9 @@ function StudioWorkbench() {
         case '4':
           setPlaybackRate(4);
           break;
+        case '5':
+          setPlaybackRate(5);
+          break;
         case '[':
           e.preventDefault();
           handleSetTrimIn();
@@ -857,6 +860,7 @@ function StudioWorkbench() {
                 setCurrentFrame(f);
               }}
               onTogglePlay={() => setPlaying((p) => !p)}
+              onPlaybackRateChange={setPlaybackRate}
               onTaskChange={handleTaskOverrideChange}
               onBatchRelabel={handleBatchRelabel}
               onSplitSubtask={handleSplitSubtaskAtPlayhead}

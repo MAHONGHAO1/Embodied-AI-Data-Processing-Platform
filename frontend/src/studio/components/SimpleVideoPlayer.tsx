@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Maximize2, Minimize2, X } from 'lucide-react';
+import { Loader2, Maximize2, Minimize2, X } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import type { StudioEpisodeDetail } from '../types';
 
@@ -11,12 +11,13 @@ interface SimpleVideoPlayerProps {
   playbackRate: number;
   trim: [number, number] | null;
   onFrameChange: (frame: number) => void;
-  compact?: boolean;
 }
 
 /**
- * Clean, zero-chrome synchronized multi-camera video/frame viewport
- * with automatic PyAV software-fallback and 1:1 truthful error display.
+ * Native aspect-ratio synchronized multi-camera video/frame stage:
+ * - Respects each camera's real aspect ratio (4:3, 16:9, 3:4) with zero black pillarboxes
+ * - Supports 1-click or double-click solo camera zoom & restore
+ * - Smooth per-camera loading indicator + automatic PyAV fallback + truthful backend error display
  */
 export function SimpleVideoPlayer({
   episode,
@@ -26,11 +27,11 @@ export function SimpleVideoPlayer({
   playbackRate,
   trim,
   onFrameChange,
-  compact = false,
 }: SimpleVideoPlayerProps) {
   const [soloCamera, setSoloCamera] = useState<string | null>(null);
   const [fallbackCams, setFallbackCams] = useState<Record<string, boolean>>({});
   const [camErrors, setCamErrors] = useState<Record<string, string>>({});
+  const [loadedCams, setLoadedCams] = useState<Record<string, boolean>>({});
   const videoRefs = useRef<Record<string, HTMLVideoElement | null>>({});
   const lastFrameRef = useRef(currentFrame);
   lastFrameRef.current = currentFrame;
@@ -42,6 +43,7 @@ export function SimpleVideoPlayer({
   useEffect(() => {
     setFallbackCams({});
     setCamErrors({});
+    setLoadedCams({});
   }, [episode.episode_index]);
 
   useEffect(() => {
@@ -96,7 +98,7 @@ export function SimpleVideoPlayer({
       if (!el || cam.missing) continue;
       el.playbackRate = playbackRate;
       const desired = clampCameraTime(cam, relTime);
-      if (!playing || Math.abs(el.currentTime - desired) > Math.max(0.12, 2.5 / Math.max(fps, 1))) {
+      if (!playing || Math.abs(el.currentTime - desired) > Math.max(0.14, (2.5 * playbackRate) / Math.max(fps, 1))) {
         try {
           if (el.readyState >= 1) el.currentTime = desired;
         } catch {
@@ -106,7 +108,7 @@ export function SimpleVideoPlayer({
     }
   }, [currentFrame, episode.episode_index, episode.cameras, fps, playbackRate, playing]);
 
-  // Playback clock
+  // Playback clock supporting 0.5x ~ 5x cleanly
   useEffect(() => {
     let startFrame = lastFrameRef.current;
     if (playing && (startFrame < effectiveIn || startFrame > effectiveOut)) {
@@ -120,7 +122,7 @@ export function SimpleVideoPlayer({
       el.playbackRate = playbackRate;
       if (playing) {
         const desired = clampCameraTime(cam, targetTimeForFrame(startFrame));
-        if (Math.abs(el.currentTime - desired) > 0.15 && el.readyState >= 1) {
+        if (Math.abs(el.currentTime - desired) > 0.18 && el.readyState >= 1) {
           el.currentTime = desired;
         }
         el.play().catch(() => {});
@@ -166,47 +168,68 @@ export function SimpleVideoPlayer({
     ? episode.cameras.filter((c) => c.name === soloCamera)
     : episode.cameras;
 
-  const gridCols = visibleCameras.length <= 1 ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-2';
-
   if (visibleCameras.length === 0) {
     return (
-      <div
-        className={cn(
-          'flex flex-col items-center justify-center gap-1.5 rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-muted)]/40 text-sm text-[var(--fg-muted)]',
-          compact ? 'h-48' : 'min-h-[260px] flex-1',
-        )}
-      >
+      <div className="flex min-h-[240px] flex-1 flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-muted)]/40 text-sm text-[var(--fg-muted)]">
         <span className="font-semibold text-[var(--fg-secondary)]">纯关节数据（不含相机视频）</span>
-        <span className="text-xs">你可以直接用下方彩色时间轴查看有效段，或切到右上角「专业模式」看关节曲线。</span>
       </div>
     );
   }
 
+  const isSingle = visibleCameras.length === 1;
+  const isFourOrMore = visibleCameras.length >= 3;
+
   return (
-    <div className={cn('grid gap-3', gridCols, compact ? 'h-56 sm:h-64' : 'min-h-[260px] flex-1')}>
+    <div
+      className={cn(
+        'grid items-center justify-items-center gap-3',
+        isSingle
+          ? 'grid-cols-1'
+          : 'grid-cols-1 sm:grid-cols-2',
+      )}
+    >
       {visibleCameras.map((cam) => {
         const isFallback = Boolean(fallbackCams[cam.name] && cam.fallback_frame_url);
         const camErr = camErrors[cam.name];
+        const isReady = Boolean(loadedCams[cam.name]) || cam.missing || Boolean(camErr);
+        const aspectRatio =
+          cam.width > 0 && cam.height > 0 ? `${cam.width} / ${cam.height}` : '4 / 3';
+        const toggleSolo = () => {
+          if (episode.cameras.length > 1) {
+            setSoloCamera((prev) => (prev === cam.name ? null : cam.name));
+          }
+        };
+
         return (
           <div
             key={cam.name}
-            className="group relative flex min-h-0 items-center justify-center overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-slate-950"
+            style={{ aspectRatio }}
+            onDoubleClick={toggleSolo}
+            className={cn(
+              'group relative flex w-full items-center justify-center overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-slate-950 shadow-2xs',
+              isSingle
+                ? 'max-h-[58vh] max-w-full'
+                : isFourOrMore
+                  ? 'max-h-[34vh]'
+                  : 'max-h-[52vh]',
+            )}
           >
             {cam.missing ? (
               <div className="flex flex-col items-center gap-1.5 px-4 text-center text-xs text-rose-400">
                 <X className="h-5 w-5" />
-                <span>找不到视频文件：{cam.short_name}</span>
+                <span>视频文件缺失：{cam.short_name}</span>
               </div>
             ) : camErr ? (
               <div className="flex flex-col items-center gap-1.5 px-4 text-center text-xs text-rose-400">
                 <X className="h-5 w-5" />
-                <span className="font-semibold">相机画面无法解码：{cam.short_name}</span>
+                <span className="font-semibold">画面无法解码：{cam.short_name}</span>
                 <span className="max-w-xs text-[11px] text-slate-300">{camErr}</span>
               </div>
             ) : cam.media_kind === 'frames' || isFallback ? (
               <img
                 src={`${isFallback ? cam.fallback_frame_url : cam.url}/${currentFrame}`}
                 alt={cam.short_name}
+                onLoad={() => setLoadedCams((prev) => (prev[cam.name] ? prev : { ...prev, [cam.name]: true }))}
                 onError={() => {
                   const errUrl = `${isFallback ? cam.fallback_frame_url : cam.url}/${currentFrame}`;
                   fetch(errUrl)
@@ -242,6 +265,8 @@ export function SimpleVideoPlayer({
                   el.playbackRate = playbackRate;
                   el.currentTime = clampCameraTime(cam, targetTimeForFrame(lastFrameRef.current));
                 }}
+                onLoadedData={() => setLoadedCams((prev) => ({ ...prev, [cam.name]: true }))}
+                onCanPlay={() => setLoadedCams((prev) => (prev[cam.name] ? prev : { ...prev, [cam.name]: true }))}
                 onError={() => {
                   if (cam.fallback_frame_url) {
                     setFallbackCams((prev) => ({ ...prev, [cam.name]: true }));
@@ -256,38 +281,58 @@ export function SimpleVideoPlayer({
               />
             )}
 
-            {/* Minimal Camera Label Pill */}
-            <div className="pointer-events-none absolute left-2.5 top-2.5 flex items-center gap-1.5 rounded-full bg-black/60 px-2.5 py-0.5 text-[11px] text-white backdrop-blur-xs">
+            {/* Smooth Loading Overlay while buffering first frame */}
+            {!isReady && (
+              <div className="pointer-events-none absolute inset-0 flex items-center justify-center gap-1.5 bg-slate-950/70 text-xs text-slate-300 backdrop-blur-[1px]">
+                <Loader2 className="h-4 w-4 animate-spin text-indigo-400" />
+                <span>加载中…</span>
+              </div>
+            )}
+
+            {/* Camera Label Pill */}
+            <div className="pointer-events-none absolute left-2 top-2 flex items-center gap-1.5 rounded-md bg-black/60 px-2 py-0.5 text-[11px] text-white backdrop-blur-xs">
               <span
                 className={cn(
                   'h-1.5 w-1.5 rounded-full',
                   camErr ? 'bg-rose-400' : isFallback ? 'bg-amber-400' : 'bg-emerald-400',
                 )}
               />
-              <span className="font-medium">{cam.short_name}</span>
+              <span className="font-mono font-medium">{cam.short_name}</span>
+              {cam.width > 0 && cam.height > 0 && (
+                <span className="hidden sm:inline font-mono text-[10px] text-slate-300">
+                  {cam.width}×{cam.height}
+                </span>
+              )}
               {isFallback && (
-                <span className="rounded-full bg-amber-500/30 px-1.5 text-[10px] text-amber-200">
+                <span className="rounded bg-amber-500/30 px-1 text-[10px] text-amber-200">
                   兼容解码 (PyAV)
                 </span>
               )}
               {cam.media_kind === 'frames' && (
-                <span className="rounded-full bg-sky-500/30 px-1.5 text-[10px] text-sky-200">
+                <span className="rounded bg-sky-500/30 px-1 text-[10px] text-sky-200">
                   {cam.codec === 'jpeg' ? 'JPEG 懒流' : 'RAW 懒流'}
                 </span>
               )}
             </div>
 
+            {/* Always-Accessible Solo Zoom Toggle (Click or Double-Click) */}
             {episode.cameras.length > 1 && (
               <button
                 type="button"
-                onClick={() => setSoloCamera((prev) => (prev === cam.name ? null : cam.name))}
-                title={soloCamera === cam.name ? '恢复全部视角' : '放大看这路相机'}
-                className="absolute right-2.5 top-2.5 rounded-full bg-black/60 p-1.5 text-slate-200 opacity-0 transition-opacity hover:bg-black/85 hover:text-white group-hover:opacity-100 cursor-pointer"
+                onClick={toggleSolo}
+                title={soloCamera === cam.name ? '恢复多路视图' : '单路放大查看'}
+                className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-md bg-black/60 px-2 py-1 text-[11px] text-slate-100 backdrop-blur-xs transition-colors hover:bg-black/85 cursor-pointer"
               >
                 {soloCamera === cam.name ? (
-                  <Minimize2 className="h-3.5 w-3.5" />
+                  <>
+                    <Minimize2 className="h-3 w-3" />
+                    <span>多路</span>
+                  </>
                 ) : (
-                  <Maximize2 className="h-3.5 w-3.5" />
+                  <>
+                    <Maximize2 className="h-3 w-3" />
+                    <span>放大</span>
+                  </>
                 )}
               </button>
             )}

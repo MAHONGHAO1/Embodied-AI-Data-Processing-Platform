@@ -183,8 +183,20 @@ def _build_episode_signals(ep_idx: int, n_frames: int) -> tuple[np.ndarray, np.n
     return state.astype(np.float32), action.astype(np.float32), meta_flags
 
 
+def bundled_real_demo_dir() -> Path | None:
+    """Return the bundled Apache-2.0 real SO-101 robot demo directory if present."""
+    candidate = (Path(__file__).resolve().parents[1] / "_demo_so101_real").resolve()
+    if (candidate / "meta" / "info.json").is_file():
+        return candidate
+    return None
+
+
 def ensure_studio_demo(cache_root: Path | None = None) -> Path:
-    """Create (or reuse cached) 12-episode LeRobot v3.0 demo dataset with 2 synced cameras."""
+    """Return bundled real SO-101 robot demo (default) or build isolated synthetic fixture."""
+    if cache_root is None:
+        real_dir = bundled_real_demo_dir()
+        if real_dir is not None:
+            return real_dir
     root = (cache_root or (runtime_home() / "studio_demo_v1")).resolve()
     marker = root / ".demo_ready.json"
     with _DEMO_LOCK:

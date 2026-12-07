@@ -12,9 +12,9 @@
 
 `robodata` 专注解决「真机遥操作采完数据 → 开训 VLA 之前」的脏数据清洗痛点：原地零拷贝秒开 **LeRobot v2/v3**、**HuggingFace 仓库**、**ALOHA/Robomimic/自定义 `.hdf5`** 与 **ROS 2 `.mcap`**（原目录 100% 只读零修改），自动执行 **17 项具身遥操作体检**并把烂片排到最前，用剪映式快捷键极速剔除废片、掐头去尾裁掉发呆死区，一键导出干净的标准 **LeRobot v3.0** 训练集。
 
-![RoboData Studio v1.1.0 端到端实录动图](docs/assets/studio-demo-v1.gif)
+![RoboData Studio v1.3.1 真实 SO-101 机械臂双相机洗片与智能进度条](docs/assets/studio-v13-so101-review.png)
 
-> **RoboData Studio v1.3.0** —— 面向 LeRobot & OpenPI 一线生产链路打造：默认清爽浅色 **4 步极简流水线**（导入对齐 → 体检洗片 → 任务指令与子任务切段 → 终检导出，兼容 16:9 宽屏与 9:16 竖屏），右上角一键切换**专业模式**（完整 uPlot 多轨波形与快捷键）。**Windows / macOS Apple Silicon / Ubuntu（含无头 SSH）三端全绿**：支持可视化目录浏览、PyAV 视频兜底解码、**17 项质检实时看板与分数柱状图**、**多批次安全合并（`robodata merge`，专治 LeRobot `#5576 / #3177`）**、**可打印 HTML 体检报告**，以及**重算完整 `meta/stats.json`（含 `q01/q99`）的零崩溃 LeRobot v3.0 导出**。
+> **RoboData Studio v1.3.1** —— 内置 **2.16 MB 开源真实 SO-101 双相机机械臂演示集**（源自 `lerobot/svla_so101_pickplace`，Apache-2.0，离线秒开）；支持原生相机比例自适应平铺（`4:3 / 16:9 / 3:4` 零黑边、单路一键放大）与全站 **`0.5x–5x`** 播放倍速；默认清爽科技蓝灰 **4 步极简流水线**（导入对齐 → 体检洗片 → 任务指令与子任务切段 → 终检导出，适配 16:9 宽屏与 9:16 竖屏），右上角一键切换**专业模式**（完整 uPlot 多轨波形与快捷键）。**Windows / macOS Apple Silicon / Ubuntu（含无头 SSH）三端全绿**，支持 **17 项质检实时看板与分数柱状图**、可视化目录浏览、PyAV 视频兜底解码、**多批次安全合并（`robodata merge`）**、**可打印 HTML 体检报告**与重算完整 `meta/stats.json` 的标准 LeRobot v3.0 导出。
 
 ---
 
