@@ -185,6 +185,28 @@ Every episode gets a deterministic **0–100 score** combining **13 hard integri
 | **Video Integrity (3 / cam)** | `video_decode`, `video_frame_count`, `video_timestamp_mapping` | Corrupt/missing MP4s, frame-count mismatch vs Parquet rows, PTS drift beyond `max(1e-5, 0.5 / fps)` s |
 | **Teleop Quality & Auto-Trim (4)** | `head_tail_idle`, `high_action_jerk`, `gripper_chatter`, `camera_blackout_or_freeze` | Leading/trailing idle dead-zones (auto-computes `[trim_in, trim_out]`), high-frequency hand tremor/jerk, rapid gripper hesitation, motion-correlated camera blackout or USB freeze |
 
+### Adaptive Calibration & Tunable Guardrails (Works Across Robots & Units)
+
+RoboData does **not** hardcode thresholds to one robot arm or unit system:
+- **Unit- & DoF-invariant soft detectors**: `head_tail_idle` normalizes each active channel by its own robust `p95–p05` span (works identically for radians, degrees, meters, 2-DoF PushT, 6-DoF SO-101, 14-DoF bimanual ALOHA, or dexterous hands); `signal_step_spike` estimates each channel's clean median step baseline after masking impulse candidates; `video_timestamp_mapping` scales PTS tolerance automatically with each dataset's declared `fps` (`max(1e-5, 0.5 / fps)` s).
+- **Explicit CLI & export overrides**: enforce strict per-robot limits whenever needed:
+  ```bash
+  # Enforce a strict absolute joint-jump ceiling (e.g. 0.5 rad/frame) in CI
+  robodata check --data-root ./my_robot_v3 --max-step-delta 0.5 --fail-on-incomplete --format sarif
+
+  # Enforce minimum episode length (chunk_size safety), val split, and video merge mode
+  robodata merge ./day1 ./day2 -o ./merged_v3 --min-frames 32 --val-ratio 0.1 --video-mode safe_sharded
+  ```
+
+### Supported Formats, Verified Robots & Honest Boundaries
+
+| Area | Status | Details |
+| :--- | :--- | :--- |
+| **Data Formats** | ✅ Supported | **LeRobot v2.0 / v2.1 / v3.0** (local & HF Hub), **HDF5 / `.h5`** (ALOHA, Robomimic, or custom schema via 3s dropdown mapper), **ROS 2 `.mcap`** (pure Python, no system ROS 2 install) |
+| **Verified Embodiments** | ✅ Tested | SO-100 / SO-101 (6-DoF), ALOHA (14-DoF bimanual), Franka/Panda (Robomimic), xHand dexterous/tactile rigs, PushT, mixed 4:3 / 16:9 / 3:4 multi-cam setups |
+| **Scale & OS** | ✅ Verified | `1,000 eps / 100k frames` in `1.43s` (`+38.3 MB` RSS); CI green on **Windows, macOS Apple Silicon (ARM64), Ubuntu** (desktop + headless SSH) |
+| **Current Scope Boundaries** | 🗺️ Roadmap | **ROS 1 `.bag` & RLDS/TFRecord** not yet natively read (convert to HDF5/LeRobot first); **single-machine local tool** (no multi-user SaaS assignment server — share `recipe.json` or exported v3.0 packs across teammates); **Studio Web UI is currently Chinese-first** (CLI, reports & docs are bilingual; full Studio UI English toggle planned for `v1.4`). |
+
 ---
 
 ## CI Quality Gate & Headless Automation

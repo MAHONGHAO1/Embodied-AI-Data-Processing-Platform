@@ -185,6 +185,28 @@ flowchart LR
 | **视频完整性（每路 3 条）** | `video_decode`, `video_frame_count`, `video_timestamp_mapping` | 视频损坏/缺失、帧数与 Parquet 行数不符、PTS 漂移超过 `max(1e-5, 0.5 / fps)` 秒 |
 | **遥操质量与自动裁剪（4 条）** | `head_tail_idle`, `high_action_jerk`, `gripper_chatter`, `camera_blackout_or_freeze` | 首尾静止发呆死区（自动计算 `[suggested_trim_in, suggested_trim_out]`）、高频手抖 Jerk、夹爪反复开合犹豫、机械臂运动期间相机黑屏或 USB 冻帧 |
 
+### 跨机型自适应标定与可调参数（无需为每台机器重调阈值）
+
+RoboData **不把阈值写死在某一款机械臂或单一单位制上**：
+- **量纲与自由度自适应**：`head_tail_idle` 按每个活跃通道自身的稳健跨度（`p95–p05`）归一化（弧度 / 角度 / 米制，以及 2DoF、6DoF 单臂、14DoF 双臂或灵巧手通用）；`signal_step_spike` 先屏蔽双边脉冲候选再估计每通道干净中位步长基线；`video_timestamp_mapping` 按数据集声明的 `fps` 自动缩放 PTS 容差（`max(1e-5, 0.5 / fps)` 秒）。
+- **支持按机型显式覆盖硬门禁参数**：
+  ```bash
+  # 为弧度制机械臂强制指定单帧绝对跳变上限（如 0.5 rad/帧）并接入 CI 严格阻断
+  robodata check --data-root ./my_robot_v3 --max-step-delta 0.5 --fail-on-incomplete --format sarif
+
+  # 合并/导出时按训练框架 chunk_size 指定最短轨迹帧数、验证集比例与合并编码策略
+  robodata merge ./day1 ./day2 -o ./merged_v3 --min-frames 32 --val-ratio 0.1 --video-mode safe_sharded
+  ```
+
+### 支持格式、已验证机型与当前能力边界
+
+| 维度 | 状态 | 说明 |
+| :--- | :--- | :--- |
+| **支持格式** | ✅ 已支持 | **LeRobot v2.0 / v2.1 / v3.0**（本地目录 & HF 仓库）、**HDF5 / `.h5`**（ALOHA、Robomimic 及自定义结构 3 秒下拉映射）、**ROS 2 `.mcap`**（纯 Python 解析，免装系统 ROS 2） |
+| **已验证构型** | ✅ 已实测 | SO-100 / SO-101（6DoF 单臂）、ALOHA（14DoF 双臂）、Franka/Panda（Robomimic）、xHand 触觉灵巧手、PushT，以及 `4:3 / 16:9 / 3:4` 混排多相机 |
+| **规模与系统** | ✅ 已验证 | `1,000 条 / 10 万帧` 加载 `1.43s`（`+38.3 MB` RSS）；CI 三端全绿（**Windows / macOS Apple Silicon / Ubuntu 含无头 SSH**） |
+| **当前边界与路线图** | 🗺️ 规划中 | 暂不原生读取 **ROS 1 `.bag` 与 RLDS/TFRecord**（需先转 HDF5/LeRobot）；定位为**单机本地精炼工具**（不含多人云端派单后台，团队可通过 `recipe.json` 或导出的 v3.0 快照协作）；Studio 网页端目前为中文优先（CLI 与文档双语，网页端一键英文切换规划在 `v1.4`）。 |
+
 ---
 
 ## CI 门禁与无界面自动化
