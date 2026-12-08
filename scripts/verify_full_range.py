@@ -8,7 +8,6 @@
 范围不符的证据。原始文件从不修改。
 """
 import json
-import os
 import re
 import sys
 import zipfile

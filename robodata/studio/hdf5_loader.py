@@ -7,7 +7,7 @@ import io
 from pathlib import Path
 import re
 import threading
-from typing import Any
+from typing import Any, Callable
 
 import numpy as np
 from PIL import Image
@@ -357,12 +357,20 @@ def load_hdf5_dataset(
     mapping: dict[str, Any],
     *,
     max_episodes: int | None = None,
+    progress_cb: Callable[[int, int, str], None] | None = None,
 ) -> dict[str, Any]:
     """Load HDF5 datasets (standard multi-frame or per-frame episode directories) with lazy frames."""
     per_frame = _discover_per_frame_hdf5_episodes(root)
     if per_frame is not None:
         layout, groups = per_frame
-        return _load_per_frame_hdf5_dataset(root, layout, groups, mapping, max_episodes=max_episodes)
+        return _load_per_frame_hdf5_dataset(
+            root,
+            layout,
+            groups,
+            mapping,
+            max_episodes=max_episodes,
+            progress_cb=progress_cb,
+        )
 
     h5py = _get_h5py()
     layout, entries = _discover_hdf5_episodes(root)
@@ -470,6 +478,8 @@ def load_hdf5_dataset(
             "frame_providers": providers,
             "camera_meta": cam_meta,
         })
+        if progress_cb:
+            progress_cb(ep_idx + 1, len(entries), file_path.name)
 
     state_dim = episodes_loaded[0]["state"].shape[1] if episodes_loaded else 0
     feature_names = [f"dim_{i}" for i in range(state_dim)]

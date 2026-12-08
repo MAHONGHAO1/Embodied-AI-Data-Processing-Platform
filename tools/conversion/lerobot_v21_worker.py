@@ -11,7 +11,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import shutil
 import sys
@@ -212,7 +211,6 @@ def _read_tables(root: Path) -> dict[int, object]:
 def verify_dataset(output: Path, artifacts: Path, *, source_root: Path | None = None,
                    archive_only: bool = False) -> dict:
     import numpy as np
-    import pandas as pd
     import torch
     from lerobot.datasets.lerobot_dataset import LeRobotDataset
     from torch.utils.data import DataLoader

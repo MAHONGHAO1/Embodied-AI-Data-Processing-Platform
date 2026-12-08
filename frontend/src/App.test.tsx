@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
+import { generateHtmlQualityReport } from './studio/quality';
 import type { StudioEpisodeDetail, StudioSessionSnapshot } from './studio/types';
 
 function makeMockSession(): StudioSessionSnapshot {
@@ -652,5 +653,129 @@ describe('RoboData Studio Single-Screen Workbench', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Switch language' }));
     expect(await screen.findByText('17 项质检规则实时状态')).toBeInTheDocument();
     expect(window.localStorage.getItem('robodata-studio-lang')).toBe('zh');
+  });
+
+  it('auto-detects English on non-zh browsers and generates bilingual HTML quality reports', async () => {
+    window.localStorage.removeItem('robodata-studio-lang');
+    const prevLang = window.navigator.language;
+    Object.defineProperty(window.navigator, 'language', { configurable: true, value: 'en-US' });
+    try {
+      render(<App />);
+      expect(await screen.findByText('Import Dataset')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Switch language' })).toHaveTextContent('中文');
+
+      const session = makeMockSession();
+      const htmlEn = generateHtmlQualityReport(session, null, null, 'en');
+      expect(htmlEn).toContain('RoboData Dataset Quality & Curation Report');
+      expect(htmlEn).toContain('Core Quality Dimensions (17 Automated Teleoperation Checks)');
+      expect(htmlEn).not.toContain('RoboData 数据体检与清洗报告');
+
+      const htmlZh = generateHtmlQualityReport(session, null, null, 'zh');
+      expect(htmlZh).toContain('RoboData 数据体检与清洗报告');
+      expect(htmlZh).toContain('三大质检维度得分');
+    } finally {
+      Object.defineProperty(window.navigator, 'language', { configurable: true, value: prevLang });
+    }
+  });
+
+  it('offers 1-click non-destructive tail-frame mismatch alignment without dropping the episode', async () => {
+    const base = makeMockSession();
+    base.episodes = [
+      {
+        ...base.episodes[0],
+        episode_index: 0,
+        row_count: 30,
+        score: 60,
+        grade: 'error',
+        issues: [
+          {
+            rule: 'video_frame_count',
+            label: '视频与表格帧数不一致',
+            severity: 'error',
+            message: 'cam_wrist: 图像流 26 帧 < 表格 30 行',
+            frame_index: 26,
+            timestamp: 1.3,
+            evidence: { actual_frames: 26, expected_frames: 30 },
+          },
+        ],
+        metrics: {
+          ...base.episodes[0].metrics,
+          spike_frames: [],
+          repairable_spikes: [],
+          repairable_spike_count: 0,
+          min_stream_frames: 26,
+        },
+      },
+    ];
+    base.summary = {
+      ...base.summary,
+      episodes_before: 1,
+      episodes_after: 1,
+      hard_errors_before: 1,
+      hard_errors_after: 1,
+      tail_mismatch_unaligned: 1,
+    };
+
+    let patchedTrims: Record<string, [number, number]> | null = null;
+    const jsonResp = (body: unknown) =>
+      new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith('/api/studio/health')) {
+          return jsonResp({ ok: true, version: '1.5.0', rule_version: '1.0.0', studio: 'v1', initial_open: null, default_export_root: '/tmp/exports' });
+        }
+        if (url.endsWith('/api/studio/recent')) return jsonResp({ items: [] });
+        if (url.endsWith('/api/studio/open-progress')) return jsonResp({ active: false, stage: 'idle', completed: 0, total: 0, detail: '' });
+        if (url.endsWith('/api/studio/open')) return jsonResp({ status: 'ready', ...base });
+        if (url.includes('/episodes/')) return jsonResp(makeEpisodeDetail(base, 0));
+        if (url.endsWith('/insights')) {
+          return jsonResp({
+            active_episodes: 1,
+            total_episodes: 1,
+            diversity_score: 95,
+            status: 'good',
+            elapsed_ms: 1.0,
+            alerts: [],
+            task_balance: { unique_tasks: 1, imbalance_ratio: 1, imbalance_flagged: false, tasks: [] },
+            duration_stats: { min_s: 1.5, p50_s: 1.5, p95_s: 1.5, max_s: 1.5, cv: 0 },
+            channel_coverage: { source_field: 'action', total_samples: 30, constant_channels: 0, squeezed_channels: 0, channels: [] },
+            duplicate_clusters: { checked_episodes: 1, capped: false, exact_cluster_count: 0, near_cluster_count: 0, duplicate_episode_count: 0, redundant_episode_indices: [], clusters: [] },
+          });
+        }
+        if (url.endsWith('/curation') && init?.method === 'PATCH') {
+          const body = JSON.parse(String(init.body || '{}')) as { trims?: Record<string, [number, number]> };
+          patchedTrims = body.trims ?? null;
+          return jsonResp({
+            recipe: { ...base.recipe, trims: { '0': [0, 25] } },
+            summary: {
+              ...base.summary,
+              trimmed_episodes: 1,
+              trimmed_frames: 4,
+              frames_after: 26,
+              avg_score_after: 100,
+              hard_errors_after: 0,
+              tail_mismatch_unaligned: 0,
+            },
+          });
+        }
+        return jsonResp({});
+      }),
+    );
+
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: /一键体验演示数据/ }));
+
+    const alignBtn = await screen.findByRole('button', { name: /一键按最短流安全截齐/ });
+    fireEvent.click(alignBtn);
+
+    await waitFor(() => {
+      expect(patchedTrims).toEqual({ '0': [0, 25] });
+    });
+    expect(screen.queryByRole('button', { name: /一键按最短流安全截齐/ })).not.toBeInTheDocument();
   });
 });

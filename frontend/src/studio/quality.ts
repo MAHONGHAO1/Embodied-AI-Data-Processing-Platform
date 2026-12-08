@@ -99,6 +99,7 @@ function scoreSingleEpisodeDimension(
   ruleSet: Set<string>,
   trimmed: boolean,
   spikesResolved = false,
+  tailResolved = false,
 ): { score: number; affected: boolean } {
   let score = 100;
   let affected = false;
@@ -106,6 +107,7 @@ function scoreSingleEpisodeDimension(
     if (!ruleSet.has(iss.rule)) continue;
     if (trimmed && iss.rule === 'head_tail_idle') continue;
     if (spikesResolved && iss.rule === 'signal_step_spike') continue;
+    if (tailResolved && iss.rule === 'video_frame_count') continue;
     affected = true;
     if (iss.severity === 'error') {
       score -= 45;
@@ -191,7 +193,8 @@ export function computeDimensionScores(
       for (const ep of kept) {
         const isTrimmed = Boolean(trims[String(ep.episode_index)]);
         const spikesFixed = isEpisodeSpikesResolved(ep, recipe);
-        const r = scoreSingleEpisodeDimension(ep, def.rules, isTrimmed, spikesFixed);
+        const tailFixed = isEpisodeTailMismatchResolved(ep, recipe);
+        const r = scoreSingleEpisodeDimension(ep, def.rules, isTrimmed, spikesFixed, tailFixed);
         sumAfter += r.score;
         if (r.affected) affectedAfter += 1;
       }
@@ -207,6 +210,13 @@ export function computeDimensionScores(
       affectedAfter,
     };
   });
+}
+
+export function formatSessionLabel(session: Pick<StudioSessionSnapshot, 'label' | 'source_kind' | 'episodes'>, lang: 'zh' | 'en' = 'zh'): string {
+  if (lang === 'en' && session.source_kind === 'demo') {
+    return `SO-101 Real Robot Demo (${session.episodes.length} eps)`;
+  }
+  return session.label;
 }
 
 export function formatDurationCN(totalSeconds: number, lang: 'zh' | 'en' = 'zh'): string {
@@ -243,6 +253,7 @@ export interface DatasetOverviewStats {
   trimUnappliedCount: number;
   spikeRepairCandidateCount: number;
   spikeRepairUnappliedCount: number;
+  tailMismatchUnalignedCount: number;
   systemicHardError: SystemicHardErrorAlert | null;
   totalDurationS: number;
   uniqueTasksCount: number;
@@ -275,13 +286,48 @@ export function isEpisodeSpikesResolved(ep: StudioEpisodeSummary, recipe?: Studi
   return spikeFrames.every((f) => repairedSet.has(f));
 }
 
-function getEffectiveEpisodeStatus(
+export function getEpisodeMinStreamFrames(ep: StudioEpisodeSummary): number | null {
+  const nFrames = ep.row_count || 0;
+  if (nFrames <= 1) return null;
+  const minSf = ep.metrics?.min_stream_frames;
+  if (typeof minSf === 'number' && minSf >= 1 && minSf < nFrames) {
+    return Math.floor(minSf);
+  }
+  const cands: number[] = [];
+  for (const iss of ep.issues) {
+    if (iss.rule !== 'video_frame_count') continue;
+    const raw = iss.evidence?.image_frames ?? iss.evidence?.video_frames;
+    if (typeof raw === 'number' && raw >= 1 && raw < nFrames) {
+      cands.push(Math.floor(raw));
+    }
+  }
+  return cands.length > 0 ? Math.min(...cands) : null;
+}
+
+export function isEpisodeTailMismatchResolved(ep: StudioEpisodeSummary, recipe?: StudioRecipe): boolean {
+  const trim = recipe?.trims?.[String(ep.episode_index)];
+  if (!trim || trim.length !== 2) return false;
+  const minSf = getEpisodeMinStreamFrames(ep);
+  if (minSf === null) return false;
+  const nFrames = Math.max(1, ep.row_count);
+  const tOut = Math.max(0, Math.min(nFrames - 1, trim[1]));
+  if (tOut >= minSf) return false;
+  for (const iss of ep.issues) {
+    if (iss.rule !== 'video_frame_count') continue;
+    const raw = iss.evidence?.image_frames ?? iss.evidence?.video_frames;
+    if (typeof raw === 'number' && raw > nFrames) return false;
+  }
+  return true;
+}
+
+export function getEffectiveEpisodeStatus(
   ep: StudioEpisodeSummary,
   recipe?: StudioRecipe,
-): { score: number; grade: 'error' | 'warn' | 'good'; spikesResolved: boolean } {
+): { score: number; grade: 'error' | 'warn' | 'good'; spikesResolved: boolean; tailResolved: boolean } {
   const key = String(ep.episode_index);
   const isTrimmed = Boolean(recipe?.trims?.[key]);
   const spikesResolved = isEpisodeSpikesResolved(ep, recipe);
+  const tailResolved = isEpisodeTailMismatchResolved(ep, recipe);
   let score = ep.score;
 
   if (isTrimmed && ep.metrics?.head_tail_idle_flagged) {
@@ -290,9 +336,13 @@ function getEffectiveEpisodeStatus(
   }
   const hardRules = new Set(ep.issues.filter((i) => i.severity === 'error').map((i) => i.rule));
   const remainingHard = new Set(hardRules);
-  if (spikesResolved && hardRules.has('signal_step_spike')) {
-    score = Math.min(100, score + (hardRules.size === 1 ? 35 : 15));
+  if (spikesResolved && remainingHard.has('signal_step_spike')) {
+    score = Math.min(100, score + (remainingHard.size === 1 ? 35 : 15));
     remainingHard.delete('signal_step_spike');
+  }
+  if (tailResolved && remainingHard.has('video_frame_count')) {
+    score = Math.min(100, score + (remainingHard.size === 1 ? 35 : 15));
+    remainingHard.delete('video_frame_count');
   }
   let grade: 'error' | 'warn' | 'good' = 'good';
   if (remainingHard.size > 0) {
@@ -303,7 +353,7 @@ function getEffectiveEpisodeStatus(
     );
     grade = hasWarn || score < 80 ? 'warn' : 'good';
   }
-  return { score, grade, spikesResolved };
+  return { score, grade, spikesResolved, tailResolved };
 }
 
 export function isEpisodeBadCandidate(ep: StudioEpisodeSummary, recipe?: StudioRecipe): boolean {
@@ -335,6 +385,7 @@ export function computeDatasetOverviewStats(session: StudioSessionSnapshot): Dat
   let trimUnappliedCount = 0;
   let spikeRepairCandidateCount = 0;
   let spikeRepairUnappliedCount = 0;
+  let tailMismatchUnalignedCount = 0;
   let totalDurationS = 0;
   const tasks = new Set<string>();
   const ruleCounts = new Map<string, { label: string; count: number; severity: 'error' | 'warning' }>();
@@ -358,6 +409,12 @@ export function computeDatasetOverviewStats(session: StudioSessionSnapshot): Dat
     if (spikeCand) {
       spikeRepairCandidateCount += 1;
       if (!isDropped && !isRepaired) spikeRepairUnappliedCount += 1;
+    }
+
+    const minSf = getEpisodeMinStreamFrames(ep);
+    if (!isDropped && minSf !== null) {
+      const curOut = trims[key] ? trims[key][1] : Math.max(0, ep.row_count - 1);
+      if (curOut >= minSf) tailMismatchUnalignedCount += 1;
     }
 
     if (trimCand) {
@@ -392,7 +449,8 @@ export function computeDatasetOverviewStats(session: StudioSessionSnapshot): Dat
       if (
         iss.severity === 'error' &&
         !isDropped &&
-        !(iss.rule === 'signal_step_spike' && eff.spikesResolved)
+        !(iss.rule === 'signal_step_spike' && eff.spikesResolved) &&
+        !(iss.rule === 'video_frame_count' && eff.tailResolved)
       ) {
         const cur = activeHardRuleCounts.get(iss.rule);
         if (cur) cur.count += 1;
@@ -441,6 +499,7 @@ export function computeDatasetOverviewStats(session: StudioSessionSnapshot): Dat
     trimUnappliedCount,
     spikeRepairCandidateCount,
     spikeRepairUnappliedCount,
+    tailMismatchUnalignedCount,
     systemicHardError,
     totalDurationS,
     uniqueTasksCount: tasks.size,
@@ -487,6 +546,12 @@ export function computeScoreHistogram(
     if (isEpisodeSpikesResolved(ep, recipe)) {
       const hardRules = new Set(ep.issues.filter((i) => i.severity === 'error').map((i) => i.rule));
       if (hardRules.has('signal_step_spike')) {
+        effScore = Math.min(100, effScore + (hardRules.size === 1 ? 35 : 15));
+      }
+    }
+    if (isEpisodeTailMismatchResolved(ep, recipe)) {
+      const hardRules = new Set(ep.issues.filter((i) => i.severity === 'error').map((i) => i.rule));
+      if (hardRules.has('video_frame_count')) {
         effScore = Math.min(100, effScore + (hardRules.size === 1 ? 35 : 15));
       }
     }
@@ -557,6 +622,7 @@ export function computeRuleBoard(
       if (decisions[key] === 'drop') continue;
       if (def.rule === 'head_tail_idle' && trims[key]) continue;
       if (def.rule === 'signal_step_spike' && isEpisodeSpikesResolved(ep, recipe)) continue;
+      if (def.rule === 'video_frame_count' && isEpisodeTailMismatchResolved(ep, recipe)) continue;
       hitAfter += 1;
     }
 
@@ -589,11 +655,14 @@ export function generateHtmlQualityReport(
   session: StudioSessionSnapshot,
   exportResult?: ExportResponse | null,
   insights?: DatasetInsights | null,
+  lang: 'zh' | 'en' = 'zh',
 ): string {
+  const isEn = lang === 'en';
+  const tx = (zh: string, en: string) => (isEn ? en : zh);
   const s = session.summary;
   const stats = computeDatasetOverviewStats(session);
-  const dims = computeDimensionScores(session.episodes, session.recipe);
-  const nowStr = new Date().toLocaleString('zh-CN', { hour12: false });
+  const dims = computeDimensionScores(session.episodes, session.recipe, lang);
+  const nowStr = new Date().toLocaleString(isEn ? 'en-US' : 'zh-CN', { hour12: false });
   const scoreColor =
     s.avg_score_after >= 85 ? '#16a34a' : s.avg_score_after >= 70 ? '#d97706' : '#dc2626';
 
@@ -606,7 +675,7 @@ export function generateHtmlQualityReport(
             <div class="dim-title">${escapeHtml(d.title)}</div>
             <div class="dim-sub">${escapeHtml(d.subtitle)}</div>
           </div>
-          <div class="dim-score">${d.before} → <strong>${d.after}</strong> 分</div>
+          <div class="dim-score">${d.before} → <strong>${d.after}</strong>${tx(' 分', '')}</div>
         </div>
         <div class="bar-track">
           <div class="bar-fill" style="width:${d.after}%;background:${d.after >= 85 ? '#16a34a' : d.after >= 70 ? '#d97706' : '#dc2626'}"></div>
@@ -620,19 +689,19 @@ export function generateHtmlQualityReport(
       ? stats.issueBreakdown
           .map(
             (item) =>
-              `<span class="pill ${item.severity === 'error' ? 'pill-red' : 'pill-amber'}">${escapeHtml(item.label)}：${item.count} 条</span>`,
+              `<span class="pill ${item.severity === 'error' ? 'pill-red' : 'pill-amber'}">${escapeHtml(getPlainRuleLabel(item.rule, item.label, lang))}${tx(`：${item.count} 条`, `: ${item.count} eps`)}</span>`,
           )
           .join('')
-      : '<span class="pill pill-green">原数据集未检出任何异常项</span>';
+      : `<span class="pill pill-green">${tx('原数据集未检出任何异常项', 'No anomalies detected in source dataset')}</span>`;
 
   const annotatedCount = (s.relabeled_episodes ?? 0) + (s.segmented_episodes ?? 0);
 
   return `<!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="${isEn ? 'en' : 'zh-CN'}">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>RoboData 数据体检与清洗报告 — ${escapeHtml(session.label)}</title>
+  <title>${tx('RoboData 数据体检与清洗报告', 'RoboData Dataset Quality & Curation Report')} — ${escapeHtml(session.label)}</title>
   <style>
     * { box-sizing: border-box; }
     body { margin: 0; padding: 32px 20px; background: #f7f6f2; color: #111827; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; line-height: 1.6; }
@@ -679,102 +748,105 @@ export function generateHtmlQualityReport(
   <div class="sheet">
     <div class="header">
       <div>
-        <div class="brand">RoboData Studio · 具身数据体检报告</div>
+        <div class="brand">${tx('RoboData Studio · 具身数据体检报告', 'RoboData Studio · Embodied Dataset Quality Report')}</div>
         <h1>${escapeHtml(session.label)}</h1>
-        <div class="meta">生成时间：${escapeHtml(nowStr)} · 格式：${escapeHtml(session.format_version)} · 相机：${stats.cameraCount} 路 · 任务：${stats.uniqueTasksCount} 种 · 总时长：${escapeHtml(formatDurationCN(stats.totalDurationS))}</div>
+        <div class="meta">${tx(
+          `生成时间：${escapeHtml(nowStr)} · 格式：${escapeHtml(session.format_version)} · 相机：${stats.cameraCount} 路 · 任务：${stats.uniqueTasksCount} 种 · 总时长：${escapeHtml(formatDurationCN(stats.totalDurationS, lang))}`,
+          `Generated: ${escapeHtml(nowStr)} · Format: ${escapeHtml(session.format_version)} · Cameras: ${stats.cameraCount} · Tasks: ${stats.uniqueTasksCount} · Duration: ${escapeHtml(formatDurationCN(stats.totalDurationS, lang))}`,
+        )}</div>
       </div>
       <div class="score-box">
         <div class="score-num">${s.avg_score_after}</div>
-        <div class="score-sub">清洗后综合健康分（原 ${s.avg_score_before} 分）</div>
+        <div class="score-sub">${tx(`清洗后综合健康分（原 ${s.avg_score_before} 分）`, `Curated Health Score (was ${s.avg_score_before})`)}</div>
       </div>
     </div>
 
     <div class="grid-4">
       <div class="card">
-        <div class="card-k">有效轨迹数</div>
-        <div class="card-v">${s.episodes_before} → ${exportResult ? exportResult.episodes_exported : s.episodes_after} 条</div>
+        <div class="card-k">${tx('有效轨迹数', 'Kept Episodes')}</div>
+        <div class="card-v">${s.episodes_before} → ${exportResult ? exportResult.episodes_exported : s.episodes_after}${tx(' 条', '')}</div>
       </div>
       <div class="card">
-        <div class="card-k">已剔除坏数据</div>
-        <div class="card-v">${s.dropped_count} 条</div>
+        <div class="card-k">${tx('已剔除坏数据', 'Dropped Episodes')}</div>
+        <div class="card-v">${s.dropped_count}${tx(' 条', '')}</div>
       </div>
       <div class="card">
-        <div class="card-k">已剪掉发呆废帧</div>
-        <div class="card-v">${s.trimmed_frames} 帧</div>
+        <div class="card-k">${tx('已剪掉发呆废帧', 'Trimmed Idle Frames')}</div>
+        <div class="card-v">${s.trimmed_frames}${tx(' 帧', 'f')}</div>
       </div>
       <div class="card">
-        <div class="card-k">硬故障残留</div>
-        <div class="card-v">${s.hard_errors_before} → ${s.hard_errors_after} 条</div>
+        <div class="card-k">${tx('硬故障残留', 'Remaining Hard Errors')}</div>
+        <div class="card-v">${s.hard_errors_before} → ${s.hard_errors_after}${tx(' 条', '')}</div>
       </div>
     </div>
 
-    <div class="section-title">三大质检维度得分（基于 17 项自动化规则实测，对齐行业质检核心指标）</div>
+    <div class="section-title">${tx('三大质检维度得分（基于 17 项自动化规则实测，对齐行业质检核心指标）', 'Core Quality Dimensions (17 Automated Teleoperation Checks)')}</div>
     ${dimRows}
 
-    <div class="section-title">原数据检出问题分布</div>
+    <div class="section-title">${tx('原数据检出问题分布', 'Detected Source Anomalies')}</div>
     <div class="pills">${issueRows}</div>
 
     ${
       insights
-        ? `<div class="section-title">数据集分布洞察（第 4 层：任务均衡、动作覆盖与重复轨迹检测）</div>
+        ? `<div class="section-title">${tx('数据集分布洞察（第 4 层：任务均衡、动作覆盖与重复轨迹检测）', 'Dataset Distribution Insights (Task Balance, Coverage & Near-Duplicates)')}</div>
     <div class="grid-4">
       <div class="card">
-        <div class="card-k">分布健康度</div>
-        <div class="card-v">${insights.diversity_score} 分</div>
+        <div class="card-k">${tx('分布健康度', 'Diversity Score')}</div>
+        <div class="card-v">${insights.diversity_score}${tx(' 分', '')}</div>
       </div>
       <div class="card">
-        <div class="card-k">任务均衡</div>
-        <div class="card-v">${insights.task_balance.unique_tasks} 种（比值 ${insights.task_balance.imbalance_ratio}×）</div>
+        <div class="card-k">${tx('任务均衡', 'Task Balance')}</div>
+        <div class="card-v">${tx(`${insights.task_balance.unique_tasks} 种（比值 ${insights.task_balance.imbalance_ratio}×）`, `${insights.task_balance.unique_tasks} (${insights.task_balance.imbalance_ratio}×)`)}</div>
       </div>
       <div class="card">
-        <div class="card-k">异常通道</div>
-        <div class="card-v">零方差 ${insights.channel_coverage.constant_channels} · 长尾 ${insights.channel_coverage.squeezed_channels}</div>
+        <div class="card-k">${tx('异常通道', 'Channel Alerts')}</div>
+        <div class="card-v">${tx(`零方差 ${insights.channel_coverage.constant_channels} · 长尾 ${insights.channel_coverage.squeezed_channels}`, `Zero-var ${insights.channel_coverage.constant_channels} · Outlier ${insights.channel_coverage.squeezed_channels}`)}</div>
       </div>
       <div class="card">
-        <div class="card-k">疑似重复轨迹</div>
-        <div class="card-v">${insights.duplicate_clusters.duplicate_episode_count} 条</div>
+        <div class="card-k">${tx('疑似重复轨迹', 'Near-Duplicates')}</div>
+        <div class="card-v">${insights.duplicate_clusters.duplicate_episode_count}${tx(' 条', '')}</div>
       </div>
     </div>`
         : ''
     }
 
-    <div class="section-title">后处理四步流水线执行记录</div>
+    <div class="section-title">${tx('后处理四步流水线执行记录', '4-Step Curation Pipeline Summary')}</div>
     <div class="pipeline">
       <div class="step">
-        <span class="tag tag-auto">机器自动</span>
-        <div class="step-t">① 导入与对齐</div>
-        <div class="step-d">✓ 已完成格式识别与 ${stats.totalEpisodes} 条轨迹对齐扫描</div>
+        <span class="tag tag-auto">${tx('机器自动', 'Auto')}</span>
+        <div class="step-t">${tx('① 导入与对齐', '① Import & Align')}</div>
+        <div class="step-d">${tx(`✓ 已完成格式识别与 ${stats.totalEpisodes} 条轨迹对齐扫描`, `✓ Schema detected across ${stats.totalEpisodes} episodes`)}</div>
       </div>
       <div class="step">
-        <span class="tag tag-auto">自动 + 人工</span>
-        <div class="step-t">② 体检与洗片</div>
-        <div class="step-d">✓ 剔除 ${s.dropped_count} 条坏片，裁剪 ${s.trimmed_episodes} 条头尾发呆</div>
+        <span class="tag tag-auto">${tx('自动 + 人工', 'Auto + Human')}</span>
+        <div class="step-t">${tx('② 体检与洗片', '② Inspect & Clean')}</div>
+        <div class="step-d">${tx(`✓ 剔除 ${s.dropped_count} 条坏片，裁剪 ${s.trimmed_episodes} 条头尾发呆`, `✓ Dropped ${s.dropped_count}, trimmed ${s.trimmed_episodes} episodes`)}</div>
       </div>
       <div class="step">
-        <span class="tag tag-human">人工介入</span>
-        <div class="step-t">③ 标注与切段</div>
-        <div class="step-d">${annotatedCount > 0 ? `✓ 已修改/切段 ${annotatedCount} 条轨迹` : '○ 已跳过（保留原始任务标注）'}</div>
+        <span class="tag tag-human">${tx('人工介入', 'Human')}</span>
+        <div class="step-t">${tx('③ 标注与切段', '③ Relabel & Split')}</div>
+        <div class="step-d">${annotatedCount > 0 ? tx(`✓ 已修改/切段 ${annotatedCount} 条轨迹`, `✓ Relabeled/split ${annotatedCount} episodes`) : tx('○ 已跳过（保留原始任务标注）', '○ Skipped (kept original task labels)')}</div>
       </div>
       <div class="step">
-        <span class="tag tag-auto">机器自动</span>
-        <div class="step-t">④ 终检与导出</div>
-        <div class="step-d">${exportResult ? `✓ 已导出标准 LeRobot v3（${exportResult.episodes_exported} 条）` : '● 已完成预检'}</div>
+        <span class="tag tag-auto">${tx('机器自动', 'Auto')}</span>
+        <div class="step-t">${tx('④ 终检与导出', '④ Verify & Export')}</div>
+        <div class="step-d">${exportResult ? tx(`✓ 已导出标准 LeRobot v3（${exportResult.episodes_exported} 条）`, `✓ Exported LeRobot v3 (${exportResult.episodes_exported} eps)`) : tx('● 已完成预检', '● Preflight passed')}</div>
       </div>
     </div>
 
     ${
       exportResult
         ? `<div class="export-box">
-            <div><strong>导出结果已验证通过</strong>（原目录 100% 只读未改动，已重算完整统计参数）</div>
-            <div class="mono" style="margin-top:6px;">输出位置：${escapeHtml(exportResult.output_dir)}</div>
-            <div style="margin-top:4px;color:#475569;">导出条数：${exportResult.episodes_exported} 条 · 导出帧数：${exportResult.frames_exported} 帧 · 耗时：${exportResult.elapsed_ms} ms</div>
+            <div><strong>${tx('导出结果已验证通过', 'Export Verified')}</strong>${tx('（原目录 100% 只读未改动，已重算完整统计参数）', ' (100% read-only source; meta/stats.json recomputed)')}</div>
+            <div class="mono" style="margin-top:6px;">${tx('输出位置：', 'Output: ')}${escapeHtml(exportResult.output_dir)}</div>
+            <div style="margin-top:4px;color:#475569;">${tx(`导出条数：${exportResult.episodes_exported} 条 · 导出帧数：${exportResult.frames_exported} 帧 · 耗时：${exportResult.elapsed_ms} ms`, `Episodes: ${exportResult.episodes_exported} · Frames: ${exportResult.frames_exported} · Time: ${exportResult.elapsed_ms} ms`)}</div>
           </div>`
         : ''
     }
 
     <div class="footer">
-      <span>由 RoboData Studio 自动生成（可在浏览器按 Ctrl+P / ⌘+P 另存为 PDF）</span>
-      <span>原始路径：${escapeHtml(session.root_path)}</span>
+      <span>${tx('由 RoboData Studio 自动生成（可在浏览器按 Ctrl+P / ⌘+P 另存为 PDF）', 'Generated by RoboData Studio (Press Ctrl+P / ⌘+P to save as PDF)')}</span>
+      <span>${tx('原始路径：', 'Source: ')}${escapeHtml(session.root_path)}</span>
     </div>
   </div>
 </body>

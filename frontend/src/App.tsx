@@ -1,54 +1,37 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { FolderOpen, Loader2, Sparkles, Zap } from 'lucide-react';
 import { Button } from './components/ui/button';
 import { studioApi } from './studio/api';
 import { I18nProvider, useI18n } from './studio/i18n';
-import { useSessionStream } from './studio/useSessionStream';
-import { useStudioShortcuts } from './studio/useStudioShortcuts';
-import { CameraStage } from './studio/components/CameraStage';
-import { EpisodeListRail } from './studio/components/EpisodeListRail';
-import { ExportModal } from './studio/components/ExportModal';
-import { InspectorRail } from './studio/components/InspectorRail';
 import { MappingModal } from './studio/components/MappingModal';
-import { MergeModal } from './studio/components/MergeModal';
-import { OpenDatasetModal } from './studio/components/OpenDatasetModal';
-import { RelabelModal } from './studio/components/RelabelModal';
 import { SimpleTopBar } from './studio/components/SimpleTopBar';
 import { StepAnnotatePage } from './studio/components/StepAnnotatePage';
 import { StepExportPage } from './studio/components/StepExportPage';
 import { StepImportPage } from './studio/components/StepImportPage';
 import { type ReviewPresetFilter, StepInspectOverview } from './studio/components/StepInspectOverview';
 import { StepVideoReview } from './studio/components/StepVideoReview';
-import { SubtaskBar } from './studio/components/SubtaskBar';
-import { TimelinePlot } from './studio/components/TimelinePlot';
 import { TopBar } from './studio/components/TopBar';
 import {
   isEpisodeBadCandidate,
-  isEpisodeSpikeRepairable,
   isEpisodeTrimCandidate,
   type StudioUiMode,
   type WizardStep,
 } from './studio/quality';
-import type {
-  DatasetInsights,
-  DecisionState,
-  ExportResponse,
-  FieldMapping,
-  FormatProbe,
-  SpikeRepairEntry,
-  StudioRecipe,
-  StudioSessionSnapshot,
-  SubtaskSegment,
-} from './studio/types';
+import type { FormatProbe } from './studio/types';
+import { useCurationSession } from './studio/useCurationSession';
+import { useStudioShortcuts } from './studio/useStudioShortcuts';
 
-interface UndoEntry {
-  decisions?: Record<string, DecisionState>;
-  trims?: Record<string, [number, number] | null>;
-  task_overrides?: Record<string, string | null>;
-  segments?: Record<string, SubtaskSegment[] | null>;
-  spike_repairs?: Record<string, SpikeRepairEntry[] | null>;
-}
+// Lazy-load Pro Mode (uPlot waveform canvas) and secondary modals so Guided Mode loads <300 kB JS
+const CameraStage = lazy(() => import('./studio/components/CameraStage').then((m) => ({ default: m.CameraStage })));
+const EpisodeListRail = lazy(() => import('./studio/components/EpisodeListRail').then((m) => ({ default: m.EpisodeListRail })));
+const ExportModal = lazy(() => import('./studio/components/ExportModal').then((m) => ({ default: m.ExportModal })));
+const InspectorRail = lazy(() => import('./studio/components/InspectorRail').then((m) => ({ default: m.InspectorRail })));
+const MergeModal = lazy(() => import('./studio/components/MergeModal').then((m) => ({ default: m.MergeModal })));
+const OpenDatasetModal = lazy(() => import('./studio/components/OpenDatasetModal').then((m) => ({ default: m.OpenDatasetModal })));
+const RelabelModal = lazy(() => import('./studio/components/RelabelModal').then((m) => ({ default: m.RelabelModal })));
+const SubtaskBar = lazy(() => import('./studio/components/SubtaskBar').then((m) => ({ default: m.SubtaskBar })));
+const TimelinePlot = lazy(() => import('./studio/components/TimelinePlot').then((m) => ({ default: m.TimelinePlot })));
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -62,11 +45,11 @@ const queryClient = new QueryClient({
 });
 
 function StudioWorkbench() {
-  const qc = useQueryClient();
   const { lang, t } = useI18n();
   const langRef = useRef(lang);
   langRef.current = lang;
   const tr = useCallback((zh: string, en: string) => (langRef.current === 'en' ? en : zh), []);
+
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
     const saved = window.localStorage.getItem('robodata-studio-theme');
     return saved === 'dark' ? 'dark' : 'light';
@@ -78,12 +61,6 @@ function StudioWorkbench() {
   const [wizardStep, setWizardStep] = useState<WizardStep>(1);
   const [reviewSubView, setReviewSubView] = useState<'overview' | 'video'>('overview');
   const [reviewPreset, setReviewPreset] = useState<ReviewPresetFilter>('issues');
-  const [lastExportResult, setLastExportResult] = useState<ExportResponse | null>(null);
-  const [session, setSession] = useState<StudioSessionSnapshot | null>(null);
-  const [selectedEp, setSelectedEp] = useState<number>(0);
-  const [currentFrame, setCurrentFrame] = useState<number>(0);
-  const [playing, setPlaying] = useState<boolean>(false);
-  const [playbackRate, setPlaybackRate] = useState<number>(1);
   const [inspectorOpen, setInspectorOpen] = useState<boolean>(true);
   const [openModal, setOpenModal] = useState<boolean>(false);
   const [mappingModal, setMappingModal] = useState<boolean>(false);
@@ -92,23 +69,15 @@ function StudioWorkbench() {
   const [exportModal, setExportModal] = useState<boolean>(false);
   const [mergeModal, setMergeModal] = useState<boolean>(false);
   const [relabelModal, setRelabelModal] = useState<boolean>(false);
-  const [opening, setOpening] = useState<boolean>(false);
-  const [openError, setOpenError] = useState<string>('');
-  const [busyBatch, setBusyBatch] = useState<boolean>(false);
   const [defaultExportRoot, setDefaultExportRoot] = useState<string>('~/.cache/robodata/exports');
   const [appVersion, setAppVersion] = useState<string>('1.4.0');
   const [browseEnabled, setBrowseEnabled] = useState<boolean>(true);
   const [osFamily, setOsFamily] = useState<'windows' | 'macos' | 'linux'>('linux');
   const [toast, setToast] = useState<string>('');
-  const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
-  const filteredEpisodesRef = useRef<number[]>([]);
-  const patchQueueRef = useRef<Promise<void>>(Promise.resolve());
   const bootedRef = useRef(false);
 
-  // Sync dark/light class & UI mode preference
   useEffect(() => {
-    const root = document.documentElement;
-    root.classList.toggle('dark', theme === 'dark');
+    document.documentElement.classList.toggle('dark', theme === 'dark');
     window.localStorage.setItem('robodata-studio-theme', theme);
   }, [theme]);
 
@@ -116,90 +85,37 @@ function StudioWorkbench() {
     window.localStorage.setItem('robodata-studio-ui-mode', uiMode);
   }, [uiMode]);
 
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
-  }, []);
+  const showToast = useCallback((msg: string) => setToast(msg), []);
 
   useEffect(() => {
     if (!toast) return;
-    const t = window.setTimeout(() => setToast(''), 3200);
-    return () => window.clearTimeout(t);
+    const timer = window.setTimeout(() => setToast(''), 3200);
+    return () => window.clearTimeout(timer);
   }, [toast]);
 
-  const { data: datasetInsights = null, isFetching: insightsLoading } = useQuery<DatasetInsights | null>({
-    queryKey: [
-      'studio-insights',
-      session?.session_id ?? null,
-      session?.recipe.updated_at ?? null,
-      session?.summary.episodes_after ?? 0,
-      session?.summary.trimmed_frames ?? 0,
-      session?.summary.repaired_spike_count ?? 0,
-      session?.summary.relabeled_episodes ?? 0,
-    ],
-    queryFn: async () => {
-      if (!session) return null;
-      try {
-        const res = await studioApi.insights(session.session_id);
-        return res && res.task_balance && res.channel_coverage && res.duplicate_clusters ? res : null;
-      } catch {
-        return null;
-      }
-    },
-    enabled: Boolean(session),
-    retry: false,
-    staleTime: 10_000,
-    placeholderData: (prev) => prev,
+  const onNeedsMapping = useCallback((path: string, probe: FormatProbe) => {
+    setPendingMappingPath(path);
+    setPendingProbe(probe);
+    setOpenModal(false);
+    setMappingModal(true);
+  }, []);
+
+  const onDatasetOpened = useCallback(() => {
+    setOpenModal(false);
+    setMappingModal(false);
+  }, []);
+
+  const cur = useCurationSession({
+    tr,
+    showToast,
+    setWizardStep,
+    setReviewSubView,
+    onNeedsMapping,
+    onDatasetOpened,
   });
 
-  const handleOpenDataset = useCallback(
-    async (payload: {
-      kind: 'local' | 'hf_repo' | 'demo';
-      path?: string;
-      hf_repo?: string;
-      max_episodes?: number;
-      mapping?: FieldMapping;
-      force_probe?: boolean;
-    }) => {
-      setOpening(true);
-      setOpenError('');
-      try {
-        const res = await studioApi.open(payload);
-        if ('status' in res && res.status === 'needs_mapping') {
-          setPendingMappingPath(res.path || payload.path || '');
-          setPendingProbe(res.probe);
-          setOpenModal(false);
-          setMappingModal(true);
-          return;
-        }
-        const snap = res as StudioSessionSnapshot;
-        filteredEpisodesRef.current = [];
-        setSession(snap);
-        setUndoStack([]);
-        setLastExportResult(null);
-        const firstEp = snap.episodes[0]?.episode_index ?? 0;
-        setSelectedEp(firstEp);
-        setCurrentFrame(0);
-        setPlaying(false);
-        setWizardStep(2);
-        setReviewSubView('overview');
-        setOpenModal(false);
-        setMappingModal(false);
-        showToast(
-          tr(
-            `体检完成（共 ${snap.episodes.length} 条 · 首屏 ${snap.stage1_ms.toFixed(0)}ms）`,
-            `Scan complete (${snap.episodes.length} eps · ${snap.stage1_ms.toFixed(0)}ms)`,
-          ),
-        );
-      } catch (err) {
-        setOpenError(err instanceof Error ? err.message : tr('打开数据集失败', 'Failed to open dataset'));
-      } finally {
-        setOpening(false);
-      }
-    },
-    [showToast, tr],
-  );
+  const { session, episodeDetail } = cur;
 
-  // Check backend health & auto-open CLI target (robodata open <path|demo>)
   useEffect(() => {
     if (bootedRef.current) return;
     bootedRef.current = true;
@@ -212,557 +128,43 @@ function StudioWorkbench() {
         if (h.os_family) setOsFamily(h.os_family);
         if (h.initial_open) {
           if (h.initial_open.kind === 'demo') {
-            void handleOpenDataset({ kind: 'demo' });
+            void cur.handleOpenDataset({ kind: 'demo' });
           } else if (h.initial_open.kind === 'hf_repo') {
-            void handleOpenDataset({ kind: 'hf_repo', hf_repo: h.initial_open.target });
+            void cur.handleOpenDataset({ kind: 'hf_repo', hf_repo: h.initial_open.target });
           } else {
-            void handleOpenDataset({ kind: 'local', path: h.initial_open.target });
+            void cur.handleOpenDataset({ kind: 'local', path: h.initial_open.target });
           }
         }
       })
-      .catch(() => {
-        // user can click open button once backend comes up
-      });
-  }, [handleOpenDataset]);
+      .catch(() => {});
+  }, [cur.handleOpenDataset]);
 
-  // Subscribe to Stage-2 SSE deep scan updates for the active session
-  useSessionStream(session, setSession, qc);
-
-  // RAM-cached episode detail query: keepPreviousData ONLY within the SAME session (0 blank flash, 0 cross-session leak!)
-  const { data: episodeDetail } = useQuery({
-    queryKey: ['studio-ep', session?.session_id, selectedEp],
-    queryFn: () => studioApi.episode(session!.session_id, selectedEp),
-    enabled: Boolean(session && session.episodes.length > 0),
-    placeholderData: (prev, prevQuery) =>
-      prevQuery?.queryKey?.[1] === session?.session_id ? prev : undefined,
-  });
-
-  // Prefetch adjacent episodes automatically for <50ms instant switching
-  const prefetchEpisode = useCallback(
-    (epIdx: number) => {
-      if (!session) return;
-      void qc.prefetchQuery({
-        queryKey: ['studio-ep', session.session_id, epIdx],
-        queryFn: () => studioApi.episode(session.session_id, epIdx),
-      });
-    },
-    [session, qc],
-  );
-
-  useEffect(() => {
-    if (!session) return;
-    const order = filteredEpisodesRef.current.length
-      ? filteredEpisodesRef.current
-      : session.episodes.map((e) => e.episode_index);
-    const pos = order.indexOf(selectedEp);
-    if (pos >= 0) {
-      if (pos + 1 < order.length) prefetchEpisode(order[pos + 1]);
-      if (pos - 1 >= 0) prefetchEpisode(order[pos - 1]);
-    }
-  }, [session, selectedEp, prefetchEpisode]);
-
-  const selectEpisode = useCallback((epIdx: number) => {
-    setSelectedEp(epIdx);
-    setCurrentFrame(0);
-    setPlaying(false);
-  }, []);
-
-  const stepEpisode = useCallback(
-    (delta: 1 | -1) => {
-      if (!session) return;
-      const order = filteredEpisodesRef.current.length
-        ? filteredEpisodesRef.current
-        : session.episodes.map((e) => e.episode_index);
-      const pos = order.indexOf(selectedEp);
-      if (pos === -1) return;
-      const nextPos = Math.max(0, Math.min(order.length - 1, pos + delta));
-      if (nextPos !== pos) {
-        selectEpisode(order[nextPos]);
-      }
-    },
-    [session, selectedEp, selectEpisode],
-  );
-
-  const applyCurationPatch = useCallback(
-    (
-      patch: {
-        decisions?: Record<string, DecisionState>;
-        trims?: Record<string, [number, number] | null>;
-        task_overrides?: Record<string, string | null>;
-        segments?: Record<string, SubtaskSegment[] | null>;
-        spike_repairs?: Record<string, SpikeRepairEntry[] | null>;
-      },
-      recordUndo = true,
-    ) => {
-      if (!session) return;
-      const targetSessionId = session.session_id;
-      if (recordUndo) {
-        const inverse: UndoEntry = {};
-        if (patch.decisions) {
-          inverse.decisions = {};
-          for (const k of Object.keys(patch.decisions)) {
-            inverse.decisions[k] = session.recipe.decisions?.[k] ?? 'unreviewed';
-          }
-        }
-        if (patch.trims) {
-          inverse.trims = {};
-          for (const k of Object.keys(patch.trims)) {
-            inverse.trims[k] = session.recipe.trims?.[k] ?? null;
-          }
-        }
-        if (patch.task_overrides) {
-          inverse.task_overrides = {};
-          for (const k of Object.keys(patch.task_overrides)) {
-            inverse.task_overrides[k] = session.recipe.task_overrides?.[k] ?? null;
-          }
-        }
-        if (patch.segments) {
-          inverse.segments = {};
-          for (const k of Object.keys(patch.segments)) {
-            inverse.segments[k] = session.recipe.segments?.[k] ?? null;
-          }
-        }
-        if (patch.spike_repairs) {
-          inverse.spike_repairs = {};
-          for (const k of Object.keys(patch.spike_repairs)) {
-            inverse.spike_repairs[k] = session.recipe.spike_repairs?.[k] ?? null;
-          }
-        }
-        setUndoStack((prev) => [...prev.slice(-24), inverse]);
-      }
-
-      // Optimistic local update for 0ms UI feel
-      setSession((prev) => {
-        if (!prev || prev.session_id !== targetSessionId) return prev;
-        const nextDecisions = { ...(prev.recipe.decisions || {}) };
-        const nextTrims = { ...(prev.recipe.trims || {}) };
-        const nextTasks = { ...(prev.recipe.task_overrides || {}) };
-        const nextSegs = { ...(prev.recipe.segments || {}) };
-        const nextRepairs = { ...(prev.recipe.spike_repairs || {}) };
-        if (patch.decisions) {
-          for (const [k, v] of Object.entries(patch.decisions)) {
-            if (v === 'unreviewed') delete nextDecisions[k];
-            else nextDecisions[k] = v;
-          }
-        }
-        if (patch.trims) {
-          for (const [k, v] of Object.entries(patch.trims)) {
-            if (v === null) delete nextTrims[k];
-            else nextTrims[k] = v;
-          }
-        }
-        if (patch.task_overrides) {
-          for (const [k, v] of Object.entries(patch.task_overrides)) {
-            if (!v) delete nextTasks[k];
-            else nextTasks[k] = v;
-          }
-        }
-        if (patch.segments) {
-          for (const [k, v] of Object.entries(patch.segments)) {
-            if (!v || v.length === 0) delete nextSegs[k];
-            else nextSegs[k] = v;
-          }
-        }
-        if (patch.spike_repairs) {
-          for (const [k, v] of Object.entries(patch.spike_repairs)) {
-            if (!v || v.length === 0) delete nextRepairs[k];
-            else nextRepairs[k] = v;
-          }
-        }
-        const nextRecipe: StudioRecipe = {
-          ...prev.recipe,
-          decisions: nextDecisions,
-          trims: nextTrims,
-          task_overrides: nextTasks,
-          segments: nextSegs,
-          spike_repairs: nextRepairs,
-        };
-        return { ...prev, recipe: nextRecipe };
-      });
-
-      // Serialize rapid K/X keystrokes so out-of-order HTTP responses never overwrite newer state
-      patchQueueRef.current = patchQueueRef.current
-        .then(async () => {
-          const res = await studioApi.patchCuration(targetSessionId, patch);
-          setSession((prev) =>
-            prev && prev.session_id === targetSessionId
-              ? { ...prev, recipe: res.recipe, summary: res.summary }
-              : prev,
-          );
-          if (patch.spike_repairs) {
-            void qc.invalidateQueries({ queryKey: ['studio-ep', targetSessionId] });
-          }
-        })
-        .catch((err) => {
-          showToast(
-            err instanceof Error
-              ? tr(`保存标记失败：${err.message}`, `Failed to save: ${err.message}`)
-              : tr('保存标记失败', 'Failed to save curation'),
-          );
-        });
-    },
-    [session, showToast, qc, tr],
-  );
-
-  const handleUndo = useCallback(() => {
-    if (undoStack.length === 0) return;
-    const last = undoStack[undoStack.length - 1];
-    setUndoStack((prev) => prev.slice(0, -1));
-    void applyCurationPatch(last, false);
-    showToast(tr('已撤销上一步标记', 'Undid last action'));
-  }, [undoStack, applyCurationPatch, showToast, tr]);
-
-  const handleSetDecision = useCallback(
-    (decision: DecisionState, autoAdvance = false) => {
-      void applyCurationPatch({ decisions: { [String(selectedEp)]: decision } });
-      if (autoAdvance) stepEpisode(1);
-    },
-    [applyCurationPatch, selectedEp, stepEpisode],
-  );
-
-  const currentTrim = session?.recipe.trims?.[String(selectedEp)] ?? null;
-  const currentDecision: DecisionState = session?.recipe.decisions?.[String(selectedEp)] ?? 'unreviewed';
-  const currentTaskOverride = session?.recipe.task_overrides?.[String(selectedEp)] ?? null;
-  const currentTaskText = currentTaskOverride || episodeDetail?.task || 'robot demonstration';
-  const currentSegments: SubtaskSegment[] = session?.recipe.segments?.[String(selectedEp)] ?? [];
-  const maxFrame = Math.max(0, (episodeDetail?.row_count ?? 1) - 1);
-
-  const handleTaskOverrideChange = useCallback(
-    (nextTask: string) => {
-      const cleaned = nextTask.trim();
-      void applyCurationPatch({
-        task_overrides: { [String(selectedEp)]: cleaned || null },
-      });
-      if (cleaned) showToast(tr(`任务指令已更新：${cleaned}`, `Task updated: ${cleaned}`));
-    },
-    [applyCurationPatch, selectedEp, showToast, tr],
-  );
-
-  const handleSplitSubtaskAtPlayhead = useCallback(() => {
-    if (!episodeDetail || maxFrame < 2) return;
-    const baseStart = currentTrim ? currentTrim[0] : 0;
-    const baseEnd = currentTrim ? currentTrim[1] : maxFrame;
-    const activeSegs: SubtaskSegment[] =
-      currentSegments.length > 0
-        ? currentSegments.map((s) => ({ ...s }))
-        : [{ start: baseStart, end: baseEnd, task: currentTaskText }];
-
-    // Pick split frame (if playhead sits at exact boundary, nudge to midpoint of first splittable segment)
-    let splitF = currentFrame;
-    let targetIdx = activeSegs.findIndex((s) => splitF > s.start && splitF <= s.end);
-    if (targetIdx === -1) {
-      targetIdx = activeSegs.findIndex((s) => s.end - s.start >= 2);
-      if (targetIdx === -1) {
-        showToast(tr('当前片段过短，无法继续切分', 'Segment too short to split further'));
-        return;
-      }
-      splitF = Math.floor((activeSegs[targetIdx].start + activeSegs[targetIdx].end) / 2);
-    }
-    const target = activeSegs[targetIdx];
-    const left: SubtaskSegment = { start: target.start, end: splitF - 1, task: target.task };
-    const right: SubtaskSegment = { start: splitF, end: target.end, task: target.task };
-    const nextSegs = [...activeSegs.slice(0, targetIdx), left, right, ...activeSegs.slice(targetIdx + 1)];
-    void applyCurationPatch({ segments: { [String(selectedEp)]: nextSegs } });
-    showToast(tr(`已在第 ${splitF} 帧切出第 ${nextSegs.length} 段子任务`, `Split subtask #${nextSegs.length} at frame ${splitF}`));
-  }, [episodeDetail, maxFrame, currentTrim, currentSegments, currentTaskText, currentFrame, applyCurationPatch, selectedEp, showToast, tr]);
-
-  const handleUpdateSegmentTask = useCallback(
-    (idx: number, task: string) => {
-      const cleaned = task.trim();
-      if (!cleaned) return;
-      const cur = currentSegments[idx];
-      if (!cur || cur.task === cleaned) return;
-      const next = currentSegments.map((s, i) => (i === idx ? { ...s, task: cleaned } : s));
-      void applyCurationPatch({ segments: { [String(selectedEp)]: next } }, true);
-    },
-    [currentSegments, applyCurationPatch, selectedEp],
-  );
-
-  const handleDeleteSegment = useCallback(
-    (idx: number) => {
-      const next = currentSegments.filter((_, i) => i !== idx);
-      void applyCurationPatch({ segments: { [String(selectedEp)]: next.length > 0 ? next : null } });
-    },
-    [currentSegments, applyCurationPatch, selectedEp],
-  );
-
-  const handleClearSegments = useCallback(() => {
-    void applyCurationPatch({ segments: { [String(selectedEp)]: null } });
-    showToast(tr('已清空当前轨迹子任务切段', 'Cleared subtask segments'));
-  }, [applyCurationPatch, selectedEp, showToast, tr]);
-
-  const handleBatchRelabel = useCallback(
-    async (payload: { task_text?: string; find_text?: string; replace_text?: string }) => {
-      if (!session) return;
-      const targetSessionId = session.session_id;
-      await patchQueueRef.current.catch(() => {});
-      const res = await studioApi.batchAction(targetSessionId, {
-        action: 'relabel_tasks',
-        ...payload,
-      });
-      setSession((prev) =>
-        prev && prev.session_id === targetSessionId
-          ? { ...prev, recipe: res.recipe, summary: res.summary }
-          : prev,
-      );
-      setUndoStack([]);
-      showToast(tr(`已批量修改 ${res.affected} 条轨迹的任务指令`, `Updated task labels across ${res.affected} episodes`));
-    },
-    [session, showToast, tr],
-  );
-
-  const handleTrimChange = useCallback(
-    (next: [number, number] | null) => {
-      void applyCurationPatch({ trims: { [String(selectedEp)]: next } });
-    },
-    [applyCurationPatch, selectedEp],
-  );
-
-  const handleSetTrimIn = useCallback(() => {
-    const out = currentTrim ? currentTrim[1] : maxFrame;
-    const nextIn = Math.min(currentFrame, out);
-    handleTrimChange(nextIn === 0 && out === maxFrame ? null : [nextIn, out]);
-    showToast(tr(`入点已设为第 ${nextIn} 帧`, `Trim In set to frame ${nextIn}`));
-  }, [currentTrim, currentFrame, maxFrame, handleTrimChange, showToast, tr]);
-
-  const handleSetTrimOut = useCallback(() => {
-    const inn = currentTrim ? currentTrim[0] : 0;
-    const nextOut = Math.max(currentFrame, inn);
-    handleTrimChange(inn === 0 && nextOut === maxFrame ? null : [inn, nextOut]);
-    showToast(tr(`出点已设为第 ${nextOut} 帧`, `Trim Out set to frame ${nextOut}`));
-  }, [currentTrim, currentFrame, maxFrame, handleTrimChange, showToast, tr]);
-
-  const handleAdoptSuggestedTrim = useCallback(() => {
-    if (!episodeDetail) return;
-    const { suggested_trim_in: sIn, suggested_trim_out: sOut } = episodeDetail.metrics;
-    if (sIn === null || sOut === null) return;
-    handleTrimChange([sIn, sOut]);
-    setCurrentFrame(sIn);
-    showToast(tr(`已采纳建议裁剪 [${sIn}–${sOut}]`, `Applied suggested trim [${sIn}–${sOut}]`));
-  }, [episodeDetail, handleTrimChange, showToast, tr]);
-
-  const handleAutoClean = useCallback(
-    async ({ dropBad, trimIdle, repairSpikes = false }: { dropBad: boolean; trimIdle: boolean; repairSpikes?: boolean }) => {
-      if (!session) return;
-      const decisionsPatch: Record<string, DecisionState> = {};
-      const trimsPatch: Record<string, [number, number] | null> = {};
-      const repairsPatch: Record<string, SpikeRepairEntry[] | null> = {};
-      const existingDecisions = session.recipe.decisions || {};
-      const existingTrims = session.recipe.trims || {};
-      const existingRepairs = session.recipe.spike_repairs || {};
-
-      let droppedAdded = 0;
-      let trimmedAdded = 0;
-      let repairedAdded = 0;
-
-      for (const ep of session.episodes) {
-        const key = String(ep.episode_index);
-        const alreadyDropped = existingDecisions[key] === 'drop';
-        if (alreadyDropped) continue;
-
-        // 1. Evaluate lossless spike repair FIRST so repairable episodes are saved instead of dropped!
-        let nextEpRepairs = existingRepairs[key];
-        let appliedRepairHere = false;
-        if (
-          repairSpikes &&
-          !(nextEpRepairs?.length) &&
-          isEpisodeSpikeRepairable(ep) &&
-          ep.metrics.repairable_spikes?.length
-        ) {
-          nextEpRepairs = ep.metrics.repairable_spikes.map((r) => ({
-            column: r.column,
-            frame: r.frame,
-            dims: [...r.dims],
-          }));
-          appliedRepairHere = true;
-        }
-
-        const projectedRecipe: StudioRecipe = nextEpRepairs?.length
-          ? {
-              ...session.recipe,
-              spike_repairs: { ...existingRepairs, [key]: nextEpRepairs },
-            }
-          : session.recipe;
-
-        const willDrop = dropBad && isEpisodeBadCandidate(ep, projectedRecipe);
-        if (willDrop) {
-          decisionsPatch[key] = 'drop';
-          droppedAdded += 1;
-          continue;
-        }
-
-        if (appliedRepairHere && nextEpRepairs) {
-          repairsPatch[key] = nextEpRepairs;
-          repairedAdded += 1;
-        }
-        if (
-          trimIdle &&
-          !existingTrims[key] &&
-          isEpisodeTrimCandidate(ep) &&
-          ep.metrics.suggested_trim_in !== null &&
-          ep.metrics.suggested_trim_out !== null
-        ) {
-          trimsPatch[key] = [ep.metrics.suggested_trim_in, ep.metrics.suggested_trim_out];
-          trimmedAdded += 1;
-        }
-      }
-
-      if (droppedAdded === 0 && trimmedAdded === 0 && repairedAdded === 0) {
-        showToast(tr('已经全部修好，无需重复清理', 'Already clean — nothing left to fix'));
-        return;
-      }
-
-      setBusyBatch(true);
-      try {
-        const patch: {
-          decisions?: Record<string, DecisionState>;
-          trims?: Record<string, [number, number] | null>;
-          spike_repairs?: Record<string, SpikeRepairEntry[] | null>;
-        } = {};
-        if (droppedAdded > 0) patch.decisions = decisionsPatch;
-        if (trimmedAdded > 0) patch.trims = trimsPatch;
-        if (repairedAdded > 0) patch.spike_repairs = repairsPatch;
-        applyCurationPatch(patch, true);
-        await patchQueueRef.current.catch(() => {});
-        if (langRef.current === 'en') {
-          const partsEn: string[] = [];
-          if (repairedAdded > 0) partsEn.push(`repaired spikes in ${repairedAdded} eps`);
-          if (trimmedAdded > 0) partsEn.push(`trimmed idle ends in ${trimmedAdded} eps`);
-          if (droppedAdded > 0) partsEn.push(`dropped ${droppedAdded} bad eps`);
-          showToast(`Auto-clean done: ${partsEn.join(', ')}`);
-        } else {
-          const parts: string[] = [];
-          if (repairedAdded > 0) parts.push(`插值修复 ${repairedAdded} 条轨迹的单帧飞点`);
-          if (trimmedAdded > 0) parts.push(`剪掉 ${trimmedAdded} 条头尾发呆`);
-          if (droppedAdded > 0) parts.push(`剔除 ${droppedAdded} 条坏数据`);
-          showToast(`一键修好完成：${parts.join('，')}`);
-        }
-      } finally {
-        setBusyBatch(false);
-      }
-    },
-    [session, applyCurationPatch, showToast, tr],
-  );
-
-  const handleDropDuplicates = useCallback(
-    async (episodeIndices: number[]) => {
-      if (!session || episodeIndices.length === 0) return;
-      const existingDecisions = session.recipe.decisions || {};
-      const decisionsPatch: Record<string, DecisionState> = {};
-      for (const idx of episodeIndices) {
-        const key = String(idx);
-        if (existingDecisions[key] !== 'drop') {
-          decisionsPatch[key] = 'drop';
-        }
-      }
-      const added = Object.keys(decisionsPatch).length;
-      if (added === 0) {
-        showToast(tr('重复轨迹已全部剔除', 'Duplicate trajectories already dropped'));
-        return;
-      }
-      setBusyBatch(true);
-      try {
-        applyCurationPatch({ decisions: decisionsPatch }, true);
-        await patchQueueRef.current.catch(() => {});
-        showToast(tr(`已保留每组首条并剔除 ${added} 条重复轨迹（支持撤销）`, `Kept first per group and dropped ${added} duplicate episodes (undoable)`));
-      } finally {
-        setBusyBatch(false);
-      }
-    },
-    [session, applyCurationPatch, showToast, tr],
-  );
-
-  const handleBatchAction = useCallback(
-    async (
-      action: 'drop_below_score' | 'drop_hard_errors' | 'adopt_all_trims' | 'reset_all',
-      score_threshold = 70,
-    ) => {
-      if (!session) return;
-      const targetSessionId = session.session_id;
-      if (action === 'drop_below_score' || action === 'drop_hard_errors') {
-        const existingDec = session.recipe.decisions || {};
-        const candidates = session.episodes.filter((ep) => {
-          if (existingDec[String(ep.episode_index)] === 'drop') return false;
-          return action === 'drop_hard_errors'
-            ? isEpisodeBadCandidate(ep, session.recipe) && ep.grade === 'error'
-            : isEpisodeBadCandidate(ep, session.recipe) && ep.score < score_threshold;
-        });
-        const ratio = session.episodes.length > 0 ? candidates.length / session.episodes.length : 0;
-        if (
-          candidates.length > 0 &&
-          ratio >= 0.2 &&
-          typeof window !== 'undefined' &&
-          typeof window.confirm === 'function' &&
-          !window.confirm(
-            tr(
-              `确认整条剔除 ${candidates.length}/${session.episodes.length} 条轨迹（占比 ${Math.round(ratio * 100)}%）？若异常比例过高建议先检查字段映射。`,
-              `Drop ${candidates.length}/${session.episodes.length} episodes (${Math.round(ratio * 100)}%)? If the ratio is high, check field mapping first.`,
-            ),
-          )
-        ) {
-          return;
-        }
-      }
-      setBusyBatch(true);
-      try {
-        await patchQueueRef.current.catch(() => {});
-        const res = await studioApi.batchAction(targetSessionId, { action, score_threshold });
-        setSession((prev) =>
-          prev && prev.session_id === targetSessionId
-            ? { ...prev, recipe: res.recipe, summary: res.summary }
-            : prev,
-        );
-        if (action === 'reset_all') {
-          void qc.invalidateQueries({ queryKey: ['studio-ep', targetSessionId] });
-        }
-        setUndoStack([]);
-        const msgMap = {
-          drop_below_score: tr(`已批量剔除 ${res.affected} 条低于 ${score_threshold} 分的轨迹`, `Dropped ${res.affected} episodes scoring below ${score_threshold}`),
-          drop_hard_errors: tr(`已批量剔除 ${res.affected} 条硬故障轨迹`, `Dropped ${res.affected} hard-error episodes`),
-          adopt_all_trims: tr(`已对 ${res.affected} 条轨迹一键应用首尾死区裁剪`, `Applied idle trims across ${res.affected} episodes`),
-          reset_all: tr('已重置全部筛选与裁剪标记', 'Reset all curation decisions and trims'),
-        };
-        showToast(msgMap[action]);
-      } catch (err) {
-        showToast(
-          err instanceof Error
-            ? tr(`批量操作失败：${err.message}`, `Batch action failed: ${err.message}`)
-            : tr('批量操作失败', 'Batch action failed'),
-        );
-      } finally {
-        setBusyBatch(false);
-      }
-    },
-    [session, showToast, qc, tr],
-  );
-
-  // Global keyboard-first curation workflow (full shortcuts in Pro Mode; safe Ctrl+Z & Space in Simple video views)
   useStudioShortcuts({
     enabled: Boolean(session && !openModal && !exportModal && !mappingModal && !mergeModal && !relabelModal),
     uiMode,
     wizardStep,
     reviewSubView,
-    onStepEpisode: stepEpisode,
-    onTogglePlay: () => setPlaying((p) => !p),
+    onStepEpisode: cur.stepEpisode,
+    onTogglePlay: () => cur.setPlaying((p) => !p),
     onStepFrame: (delta) => {
-      setPlaying(false);
-      setCurrentFrame((f) => Math.max(0, Math.min(maxFrame, f + delta)));
+      cur.setPlaying(false);
+      cur.setCurrentFrame((f) => Math.max(0, Math.min(cur.maxFrame, f + delta)));
     },
-    onPlaybackRate: setPlaybackRate,
-    onUndo: handleUndo,
-    onSetTrimIn: handleSetTrimIn,
-    onSetTrimOut: handleSetTrimOut,
-    onAdoptSuggestedTrim: handleAdoptSuggestedTrim,
-    onSplitSubtask: handleSplitSubtaskAtPlayhead,
-    onSetDecision: handleSetDecision,
+    onPlaybackRate: cur.setPlaybackRate,
+    onUndo: cur.handleUndo,
+    onSetTrimIn: cur.handleSetTrimIn,
+    onSetTrimOut: cur.handleSetTrimOut,
+    onAdoptSuggestedTrim: cur.handleAdoptSuggestedTrim,
+    onSplitSubtask: cur.handleSplitSubtaskAtPlayhead,
+    onSetDecision: cur.handleSetDecision,
   });
 
   const handleOpenVideoReview = useCallback(
     (preset: ReviewPresetFilter, jumpEpisode?: number) => {
       setReviewPreset(preset);
-      setPlaying(false);
+      cur.setPlaying(false);
       if (jumpEpisode !== undefined) {
-        selectEpisode(jumpEpisode);
+        cur.selectEpisode(jumpEpisode);
       } else if (session) {
         const match =
           preset === 'bad'
@@ -772,12 +174,12 @@ function StudioWorkbench() {
               : preset === 'good'
                 ? session.episodes.find((e) => e.grade === 'good')
                 : session.episodes.find((e) => e.issues.length > 0) ?? session.episodes[0];
-        if (match) selectEpisode(match.episode_index);
+        if (match) cur.selectEpisode(match.episode_index);
       }
       setWizardStep(2);
       setReviewSubView('video');
     },
-    [session, selectEpisode],
+    [session, cur.selectEpisode, cur.setPlaying],
   );
 
   return (
@@ -788,16 +190,16 @@ function StudioWorkbench() {
             session={session}
             appVersion={appVersion}
             step={wizardStep}
-            hasExported={Boolean(lastExportResult)}
+            hasExported={Boolean(cur.lastExportResult)}
             theme={theme}
             onStepChange={(next) => {
-              setPlaying(false);
+              cur.setPlaying(false);
               setWizardStep(next);
               if (next === 2) setReviewSubView('overview');
             }}
-            onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+            onToggleTheme={() => setTheme((th) => (th === 'dark' ? 'light' : 'dark'))}
             onSwitchToPro={() => {
-              setPlaying(false);
+              cur.setPlaying(false);
               setUiMode('pro');
             }}
           />
@@ -805,12 +207,12 @@ function StudioWorkbench() {
           {wizardStep === 1 || !session ? (
             <StepImportPage
               session={session}
-              loading={opening}
-              error={openError}
+              loading={cur.opening}
+              error={cur.openError}
               browseEnabled={browseEnabled}
               osFamily={osFamily}
-              onClearError={() => setOpenError('')}
-              onOpenDataset={(payload) => void handleOpenDataset(payload)}
+              onClearError={() => cur.setOpenError('')}
+              onOpenDataset={(payload) => void cur.handleOpenDataset(payload)}
               onOpenMergeClick={() => setMergeModal(true)}
               onContinueCurrent={() => {
                 setWizardStep(2);
@@ -822,22 +224,25 @@ function StudioWorkbench() {
               <StepInspectOverview
                 key={session.session_id}
                 session={session}
-                insights={datasetInsights}
-                insightsLoading={insightsLoading}
-                busy={busyBatch}
-                canUndo={undoStack.length > 0}
-                onAutoClean={handleAutoClean}
-                onDropDuplicates={handleDropDuplicates}
-                onResetAll={() => void handleBatchAction('reset_all')}
-                onUndo={handleUndo}
+                insights={cur.datasetInsights}
+                insightsLoading={cur.insightsLoading}
+                busy={cur.busyBatch}
+                canUndo={cur.canUndo}
+                onAutoClean={cur.handleAutoClean}
+                onDropDuplicates={cur.handleDropDuplicates}
+                onAlignTailMismatches={async () => {
+                  await cur.handleAlignTailMismatches();
+                }}
+                onResetAll={() => void cur.handleBatchAction('reset_all')}
+                onUndo={cur.handleUndo}
                 onOpenVideoReview={handleOpenVideoReview}
                 onEditMappingClick={
                   session.media_kind === 'frames'
-                    ? () => void handleOpenDataset({ kind: 'local', path: session.root_path, force_probe: true })
+                    ? () => void cur.handleOpenDataset({ kind: 'local', path: session.root_path, force_probe: true })
                     : undefined
                 }
                 onNextStep={() => {
-                  setPlaying(false);
+                  cur.setPlaying(false);
                   setWizardStep(3);
                 }}
               />
@@ -846,36 +251,36 @@ function StudioWorkbench() {
                 key={session.session_id}
                 session={session}
                 episodeDetail={episodeDetail}
-                selectedEp={selectedEp}
+                selectedEp={cur.selectedEp}
                 initialFilter={reviewPreset}
-                currentFrame={currentFrame}
-                playing={playing}
-                playbackRate={playbackRate}
-                canUndo={undoStack.length > 0}
-                onSelectEpisode={selectEpisode}
-                onPrefetchEpisode={prefetchEpisode}
-                onFrameChange={setCurrentFrame}
+                currentFrame={cur.currentFrame}
+                playing={cur.playing}
+                playbackRate={cur.playbackRate}
+                canUndo={cur.canUndo}
+                onSelectEpisode={cur.selectEpisode}
+                onPrefetchEpisode={cur.prefetchEpisode}
+                onFrameChange={cur.setCurrentFrame}
                 onSeekFrame={(f) => {
-                  setPlaying(false);
-                  setCurrentFrame(f);
+                  cur.setPlaying(false);
+                  cur.setCurrentFrame(f);
                 }}
-                onTogglePlay={() => setPlaying((p) => !p)}
-                onPlaybackRateChange={setPlaybackRate}
-                onSetDecision={(d, autoAdv) => handleSetDecision(d, autoAdv)}
-                onAdoptSuggestedTrim={handleAdoptSuggestedTrim}
-                onClearTrim={() => handleTrimChange(null)}
-                onSetTrimIn={handleSetTrimIn}
-                onSetTrimOut={handleSetTrimOut}
-                onUndo={handleUndo}
+                onTogglePlay={() => cur.setPlaying((p) => !p)}
+                onPlaybackRateChange={cur.setPlaybackRate}
+                onSetDecision={(d, autoAdv) => cur.handleSetDecision(d, autoAdv)}
+                onAdoptSuggestedTrim={cur.handleAdoptSuggestedTrim}
+                onClearTrim={() => cur.handleTrimChange(null)}
+                onSetTrimIn={cur.handleSetTrimIn}
+                onSetTrimOut={cur.handleSetTrimOut}
+                onUndo={cur.handleUndo}
                 onBackToOverview={() => {
-                  setPlaying(false);
+                  cur.setPlaying(false);
                   setReviewSubView('overview');
                 }}
                 onNextStep={() => {
-                  setPlaying(false);
+                  cur.setPlaying(false);
                   setWizardStep(3);
                 }}
-                filteredEpisodesRef={filteredEpisodesRef}
+                filteredEpisodesRef={cur.filteredEpisodesRef}
               />
             )
           ) : wizardStep === 3 ? (
@@ -883,34 +288,34 @@ function StudioWorkbench() {
               key={session.session_id}
               session={session}
               episodeDetail={episodeDetail}
-              selectedEp={selectedEp}
-              currentFrame={currentFrame}
-              playing={playing}
-              playbackRate={playbackRate}
-              canUndo={undoStack.length > 0}
-              onSelectEpisode={selectEpisode}
-              onPrefetchEpisode={prefetchEpisode}
-              onFrameChange={setCurrentFrame}
+              selectedEp={cur.selectedEp}
+              currentFrame={cur.currentFrame}
+              playing={cur.playing}
+              playbackRate={cur.playbackRate}
+              canUndo={cur.canUndo}
+              onSelectEpisode={cur.selectEpisode}
+              onPrefetchEpisode={cur.prefetchEpisode}
+              onFrameChange={cur.setCurrentFrame}
               onSeekFrame={(f) => {
-                setPlaying(false);
-                setCurrentFrame(f);
+                cur.setPlaying(false);
+                cur.setCurrentFrame(f);
               }}
-              onTogglePlay={() => setPlaying((p) => !p)}
-              onPlaybackRateChange={setPlaybackRate}
-              onTaskChange={handleTaskOverrideChange}
-              onBatchRelabel={handleBatchRelabel}
-              onSplitSubtask={handleSplitSubtaskAtPlayhead}
-              onUpdateSegmentTask={handleUpdateSegmentTask}
-              onDeleteSegment={handleDeleteSegment}
-              onClearSegments={handleClearSegments}
-              onUndo={handleUndo}
+              onTogglePlay={() => cur.setPlaying((p) => !p)}
+              onPlaybackRateChange={cur.setPlaybackRate}
+              onTaskChange={cur.handleTaskOverrideChange}
+              onBatchRelabel={cur.handleBatchRelabel}
+              onSplitSubtask={cur.handleSplitSubtaskAtPlayhead}
+              onUpdateSegmentTask={cur.handleUpdateSegmentTask}
+              onDeleteSegment={cur.handleDeleteSegment}
+              onClearSegments={cur.handleClearSegments}
+              onUndo={cur.handleUndo}
               onBack={() => {
-                setPlaying(false);
+                cur.setPlaying(false);
                 setWizardStep(2);
                 setReviewSubView('overview');
               }}
               onNextStep={() => {
-                setPlaying(false);
+                cur.setPlaying(false);
                 setWizardStep(4);
               }}
             />
@@ -918,17 +323,18 @@ function StudioWorkbench() {
             <StepExportPage
               key={session.session_id}
               session={session}
-              insights={datasetInsights}
+              insights={cur.datasetInsights}
               defaultExportRoot={defaultExportRoot}
-              exportResult={lastExportResult}
+              exportResult={cur.lastExportResult}
               onExport={async (payload) => {
                 const res = await studioApi.exportDataset(session.session_id, payload);
-                setLastExportResult(res);
+                cur.setLastExportResult(res);
                 showToast(tr(`导出成功！已生成 ${res.episodes_exported} 条干净数据`, `Export complete: ${res.episodes_exported} clean episodes`));
                 return res;
               }}
-              onResetAll={() => void handleBatchAction('reset_all')}
-              onOpenExportedDataset={(outDir) => void handleOpenDataset({ kind: 'local', path: outDir })}
+              onAlignTailMismatches={cur.handleAlignTailMismatches}
+              onResetAll={() => void cur.handleBatchAction('reset_all')}
+              onOpenExportedDataset={(outDir) => void cur.handleOpenDataset({ kind: 'local', path: outDir })}
               onBack={() => setWizardStep(3)}
             />
           )}
@@ -939,9 +345,9 @@ function StudioWorkbench() {
             session={session}
             appVersion={appVersion}
             theme={theme}
-            onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+            onToggleTheme={() => setTheme((th) => (th === 'dark' ? 'light' : 'dark'))}
             onSwitchToSimple={() => {
-              setPlaying(false);
+              cur.setPlaying(false);
               setUiMode('simple');
               if (session && wizardStep === 1) {
                 setWizardStep(2);
@@ -952,160 +358,166 @@ function StudioWorkbench() {
             onOpenMergeClick={() => setMergeModal(true)}
             onEditMappingClick={
               session?.media_kind === 'frames'
-                ? () => void handleOpenDataset({ kind: 'local', path: session.root_path, force_probe: true })
+                ? () => void cur.handleOpenDataset({ kind: 'local', path: session.root_path, force_probe: true })
                 : undefined
             }
             onOpenExportClick={() => setExportModal(true)}
             inspectorOpen={inspectorOpen}
             onToggleInspector={() => setInspectorOpen((v) => !v)}
-            canUndo={undoStack.length > 0}
-            onUndo={handleUndo}
+            canUndo={cur.canUndo}
+            onUndo={cur.handleUndo}
           />
 
           {!session ? (
-        /* Zero-friction Studio Welcome Canvas */
-        <main className="flex flex-1 flex-col items-center justify-center p-6">
-          <div className="w-full max-w-xl rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-panel)] p-8 text-center shadow-xl">
-            <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-xl border border-sky-500/35 bg-sky-500/15 text-sky-400">
-              <Zap className="h-6 w-6" />
-            </div>
-            <h1 className="text-xl font-bold tracking-tight text-[var(--fg-primary)]">
-              {t('RoboData Studio · 具身数据极速洗片工作台', 'RoboData Studio · Embodied Dataset Curation Workbench')}
-            </h1>
-            <p className="mt-2 text-xs leading-relaxed text-[var(--fg-secondary)]">
-              {t(
-                '零拷贝原地秒开 LeRobot v2/v3、HuggingFace、ALOHA/Robomimic HDF5 与 ROS 2 .mcap · 自动计算 17 项具身遥操作体检评分并把烂片置顶 · 键盘流掐头去尾裁剪并统一导出标准 LeRobot v3.0 训练集。',
-                'Open LeRobot v2/v3, HuggingFace, ALOHA/Robomimic HDF5, and ROS 2 .mcap in-place with zero copies · Run 17 teleoperation quality checks · Trim, repair spikes, and export training-ready LeRobot v3.0.',
-              )}
-            </p>
+            <main className="flex flex-1 flex-col items-center justify-center p-6">
+              <div className="w-full max-w-xl rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-panel)] p-8 text-center shadow-xl">
+                <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-xl border border-sky-500/35 bg-sky-500/15 text-sky-400">
+                  <Zap className="h-6 w-6" />
+                </div>
+                <h1 className="text-xl font-bold tracking-tight text-[var(--fg-primary)]">
+                  {t('RoboData Studio · 具身数据极速洗片工作台', 'RoboData Studio · Embodied Dataset Curation Workbench')}
+                </h1>
+                <p className="mt-2 text-xs leading-relaxed text-[var(--fg-secondary)]">
+                  {t(
+                    '零拷贝原地秒开 LeRobot v2/v3、HuggingFace、ALOHA/Robomimic HDF5 与 ROS 2 .mcap · 自动计算 17 项具身遥操作体检评分并把烂片置顶 · 键盘流掐头去尾裁剪并统一导出标准 LeRobot v3.0 训练集。',
+                    'Open LeRobot v2/v3, HuggingFace, ALOHA/Robomimic HDF5, and ROS 2 .mcap in-place with zero copies · Run 17 teleoperation quality checks · Trim, repair spikes, and export training-ready LeRobot v3.0.',
+                  )}
+                </p>
 
-            <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
-              <Button
-                variant="default"
-                size="md"
-                disabled={opening}
-                onClick={() => void handleOpenDataset({ kind: 'demo' })}
-                className="px-5"
-              >
-                {opening ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
-                <span>{t('一键体验内置坏片 Demo', 'Try Built-in SO-101 Demo')}</span>
-              </Button>
-              <Button variant="outline" size="md" onClick={() => setOpenModal(true)}>
-                <FolderOpen className="h-4 w-4" />
-                <span>{t('打开本地目录 / HuggingFace', 'Open Local / HuggingFace')}</span>
-              </Button>
-            </div>
+                <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+                  <Button
+                    variant="default"
+                    size="md"
+                    disabled={cur.opening}
+                    onClick={() => void cur.handleOpenDataset({ kind: 'demo' })}
+                    className="px-5"
+                  >
+                    {cur.opening ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+                    <span>{t('一键体验内置坏片 Demo', 'Try Built-in SO-101 Demo')}</span>
+                  </Button>
+                  <Button variant="outline" size="md" onClick={() => setOpenModal(true)}>
+                    <FolderOpen className="h-4 w-4" />
+                    <span>{t('打开本地目录 / HuggingFace', 'Open Local / HuggingFace')}</span>
+                  </Button>
+                </div>
 
-            {openError && (
-              <div className="mt-4 rounded-md border border-[var(--danger)]/35 bg-[var(--danger-soft)] px-3 py-2 text-xs text-[var(--danger)]">
-                {openError}
-              </div>
-            )}
+                {cur.openError && (
+                  <div className="mt-4 rounded-md border border-[var(--danger)]/35 bg-[var(--danger-soft)] px-3 py-2 text-xs text-[var(--danger)]">
+                    {cur.openError}
+                  </div>
+                )}
 
-            <div className="mt-6 grid grid-cols-3 gap-2 border-t border-[var(--border-subtle)] pt-5 text-left text-[11px]">
-              <div className="rounded-lg bg-[var(--bg-elevated)] p-2.5">
-                <div className="font-mono font-semibold text-sky-400">&lt; 800 ms</div>
-                <div className="mt-0.5 text-[var(--fg-muted)]">原地只读秒开，零文件复制</div>
+                <div className="mt-6 grid grid-cols-3 gap-2 border-t border-[var(--border-subtle)] pt-5 text-left text-[11px]">
+                  <div className="rounded-lg bg-[var(--bg-elevated)] p-2.5">
+                    <div className="font-mono font-semibold text-sky-400">&lt; 800 ms</div>
+                    <div className="mt-0.5 text-[var(--fg-muted)]">{t('原地只读秒开，零文件复制', 'Zero-copy in-place read-only open')}</div>
+                  </div>
+                  <div className="rounded-lg bg-[var(--bg-elevated)] p-2.5">
+                    <div className="font-mono font-semibold text-amber-400">{t('17 项体检', '17 Checks')}</div>
+                    <div className="mt-0.5 text-[var(--fg-muted)]">{t('首尾死区、Jerk、黑屏、夹爪抽搐', 'Idle ends, jerk, blackout, chatter')}</div>
+                  </div>
+                  <div className="rounded-lg bg-[var(--bg-elevated)] p-2.5">
+                    <div className="font-mono font-semibold text-emerald-400">{t('0.2s 导出', '0.2s Export')}</div>
+                    <div className="mt-0.5 text-[var(--fg-muted)]">{t('硬链接逻辑导出或物理重切 v3.0', 'Hardlink or H.264 re-cut LeRobot v3.0')}</div>
+                  </div>
+                </div>
               </div>
-              <div className="rounded-lg bg-[var(--bg-elevated)] p-2.5">
-                <div className="font-mono font-semibold text-amber-400">17 项体检</div>
-                <div className="mt-0.5 text-[var(--fg-muted)]">首尾死区、Jerk、黑屏、夹爪抽搐</div>
-              </div>
-              <div className="rounded-lg bg-[var(--bg-elevated)] p-2.5">
-                <div className="font-mono font-semibold text-emerald-400">0.2s 导出</div>
-                <div className="mt-0.5 text-[var(--fg-muted)]">硬链接逻辑导出或物理重切 v3.0</div>
-              </div>
-            </div>
-          </div>
-        </main>
-      ) : (
-        /* Single-Screen NLE Workbench */
-        <div className="flex min-h-0 flex-1 overflow-hidden">
-          <EpisodeListRail
-            key={session.session_id}
-            episodes={session.episodes}
-            recipe={session.recipe}
-            selectedIndex={selectedEp}
-            onSelect={selectEpisode}
-            onPrefetch={prefetchEpisode}
-            onBatchAction={handleBatchAction}
-            onOpenRelabelClick={() => setRelabelModal(true)}
-            busyBatch={busyBatch}
-            filteredEpisodesRef={filteredEpisodesRef}
-          />
-
-          <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
-            {episodeDetail ? (
-              <>
-                <CameraStage
-                  episode={episodeDetail}
-                  fps={session.fps}
-                  currentFrame={currentFrame}
-                  playing={playing}
-                  playbackRate={playbackRate}
-                  trim={currentTrim}
-                  decision={currentDecision}
-                  taskText={currentTaskText}
-                  taskOverridden={Boolean(currentTaskOverride)}
-                  segmentCount={currentSegments.length}
-                  onTaskChange={handleTaskOverrideChange}
-                  onSplitSubtask={handleSplitSubtaskAtPlayhead}
-                  onFrameChange={setCurrentFrame}
-                  onTogglePlay={() => setPlaying((p) => !p)}
-                  onPlaybackRateChange={setPlaybackRate}
-                  onSetDecision={(d) => handleSetDecision(d, false)}
-                  onSetTrimIn={handleSetTrimIn}
-                  onSetTrimOut={handleSetTrimOut}
-                  onAdoptSuggestedTrim={handleAdoptSuggestedTrim}
+            </main>
+          ) : (
+            <Suspense
+              fallback={
+                <div className="flex flex-1 items-center justify-center gap-2 text-xs text-[var(--fg-muted)]">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span>{t('正在加载专业工作台…', 'Loading Pro Workbench…')}</span>
+                </div>
+              }
+            >
+              <div className="flex min-h-0 flex-1 overflow-hidden">
+                <EpisodeListRail
+                  key={session.session_id}
+                  episodes={session.episodes}
+                  recipe={session.recipe}
+                  selectedIndex={cur.selectedEp}
+                  onSelect={cur.selectEpisode}
+                  onPrefetch={cur.prefetchEpisode}
+                  onBatchAction={cur.handleBatchAction}
+                  onOpenRelabelClick={() => setRelabelModal(true)}
+                  busyBatch={cur.busyBatch}
+                  filteredEpisodesRef={cur.filteredEpisodesRef}
                 />
-                <TimelinePlot
-                  episode={episodeDetail}
-                  theme={theme}
-                  currentFrame={currentFrame}
-                  trim={currentTrim}
-                  onSeekFrame={(f) => {
-                    setPlaying(false);
-                    setCurrentFrame(f);
-                  }}
-                  onTrimChange={handleTrimChange}
-                />
-                <SubtaskBar
-                  segments={currentSegments}
-                  currentFrame={currentFrame}
-                  onSeekFrame={(f) => {
-                    setPlaying(false);
-                    setCurrentFrame(f);
-                  }}
-                  onSplitAtPlayhead={handleSplitSubtaskAtPlayhead}
-                  onUpdateSegmentTask={handleUpdateSegmentTask}
-                  onDeleteSegment={handleDeleteSegment}
-                  onClearSegments={handleClearSegments}
-                />
-              </>
-            ) : (
-              <div className="flex flex-1 items-center justify-center gap-2 text-xs text-[var(--fg-muted)]">
-                <Loader2 className="h-4 w-4 animate-spin" />
-                <span>{t('正在加载轨迹波形…', 'Loading trajectory waveforms…')}</span>
-              </div>
-            )}
-          </main>
 
-          {inspectorOpen && episodeDetail && (
-            <InspectorRail
-              episode={episodeDetail}
-              onJumpToFrame={(frame) => {
-                setPlaying(false);
-                setCurrentFrame(frame);
-              }}
-              onAdoptSuggestedTrim={handleAdoptSuggestedTrim}
-            />
+                <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+                  {episodeDetail ? (
+                    <>
+                      <CameraStage
+                        episode={episodeDetail}
+                        fps={session.fps}
+                        currentFrame={cur.currentFrame}
+                        playing={cur.playing}
+                        playbackRate={cur.playbackRate}
+                        trim={cur.currentTrim}
+                        decision={cur.currentDecision}
+                        taskText={cur.currentTaskText}
+                        taskOverridden={Boolean(cur.currentTaskOverride)}
+                        segmentCount={cur.currentSegments.length}
+                        onTaskChange={cur.handleTaskOverrideChange}
+                        onSplitSubtask={cur.handleSplitSubtaskAtPlayhead}
+                        onFrameChange={cur.setCurrentFrame}
+                        onTogglePlay={() => cur.setPlaying((p) => !p)}
+                        onPlaybackRateChange={cur.setPlaybackRate}
+                        onSetDecision={(d) => cur.handleSetDecision(d, false)}
+                        onSetTrimIn={cur.handleSetTrimIn}
+                        onSetTrimOut={cur.handleSetTrimOut}
+                        onAdoptSuggestedTrim={cur.handleAdoptSuggestedTrim}
+                      />
+                      <TimelinePlot
+                        episode={episodeDetail}
+                        theme={theme}
+                        currentFrame={cur.currentFrame}
+                        trim={cur.currentTrim}
+                        onSeekFrame={(f) => {
+                          cur.setPlaying(false);
+                          cur.setCurrentFrame(f);
+                        }}
+                        onTrimChange={cur.handleTrimChange}
+                      />
+                      <SubtaskBar
+                        segments={cur.currentSegments}
+                        currentFrame={cur.currentFrame}
+                        onSeekFrame={(f) => {
+                          cur.setPlaying(false);
+                          cur.setCurrentFrame(f);
+                        }}
+                        onSplitAtPlayhead={cur.handleSplitSubtaskAtPlayhead}
+                        onUpdateSegmentTask={cur.handleUpdateSegmentTask}
+                        onDeleteSegment={cur.handleDeleteSegment}
+                        onClearSegments={cur.handleClearSegments}
+                      />
+                    </>
+                  ) : (
+                    <div className="flex flex-1 items-center justify-center gap-2 text-xs text-[var(--fg-muted)]">
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      <span>{t('正在加载轨迹波形…', 'Loading trajectory waveforms…')}</span>
+                    </div>
+                  )}
+                </main>
+
+                {inspectorOpen && episodeDetail && (
+                  <InspectorRail
+                    episode={episodeDetail}
+                    onJumpToFrame={(frame) => {
+                      cur.setPlaying(false);
+                      cur.setCurrentFrame(frame);
+                    }}
+                    onAdoptSuggestedTrim={cur.handleAdoptSuggestedTrim}
+                  />
+                )}
+              </div>
+            </Suspense>
           )}
-        </div>
-      )}
         </>
       )}
 
-      {/* Subtle Floating Toast (bottom-center in Simple Mode so sub-header buttons stay 100% unobstructed) */}
       {toast && (
         <div
           className={
@@ -1118,61 +530,67 @@ function StudioWorkbench() {
         </div>
       )}
 
-      <OpenDatasetModal
-        open={openModal}
-        onOpenChange={setOpenModal}
-        loading={opening}
-        error={openError}
-        onClearError={() => setOpenError('')}
-        browseEnabled={browseEnabled}
-        osFamily={osFamily}
-        onOpenDataset={(payload) => void handleOpenDataset(payload)}
-      />
-
       <MappingModal
         open={mappingModal}
         onOpenChange={setMappingModal}
         path={pendingMappingPath}
         probe={pendingProbe}
-        loading={opening}
-        error={openError}
+        loading={cur.opening}
+        error={cur.openError}
         onConfirm={(mapping) =>
-          void handleOpenDataset({ kind: 'local', path: pendingMappingPath, mapping })
+          void cur.handleOpenDataset({ kind: 'local', path: pendingMappingPath, mapping })
         }
       />
 
-      {session && (
-        <ExportModal
-          key={`export-${session.session_id}`}
-          open={exportModal}
-          onOpenChange={setExportModal}
-          session={session}
-          defaultExportRoot={defaultExportRoot}
-          onExport={(payload) => studioApi.exportDataset(session.session_id, payload)}
-        />
-      )}
+      <Suspense fallback={null}>
+        {openModal && (
+          <OpenDatasetModal
+            open={openModal}
+            onOpenChange={setOpenModal}
+            loading={cur.opening}
+            error={cur.openError}
+            onClearError={() => cur.setOpenError('')}
+            browseEnabled={browseEnabled}
+            osFamily={osFamily}
+            onOpenDataset={(payload) => void cur.handleOpenDataset(payload)}
+          />
+        )}
 
-      {session && (
-        <RelabelModal
-          key={`relabel-${session.session_id}`}
-          open={relabelModal}
-          onOpenChange={setRelabelModal}
-          keptCount={session.summary.episodes_after}
-          onApply={handleBatchRelabel}
-        />
-      )}
+        {session && exportModal && (
+          <ExportModal
+            key={`export-${session.session_id}`}
+            open={exportModal}
+            onOpenChange={setExportModal}
+            session={session}
+            defaultExportRoot={defaultExportRoot}
+            onExport={(payload) => studioApi.exportDataset(session.session_id, payload)}
+          />
+        )}
 
-      <MergeModal
-        open={mergeModal}
-        onOpenChange={setMergeModal}
-        initialSourcePath={
-          session && (session.source_kind === 'local' || session.source_kind === 'demo')
-            ? session.root_path
-            : undefined
-        }
-        defaultExportRoot={defaultExportRoot}
-        onOpenMergedDataset={(path) => void handleOpenDataset({ kind: 'local', path })}
-      />
+        {session && relabelModal && (
+          <RelabelModal
+            key={`relabel-${session.session_id}`}
+            open={relabelModal}
+            onOpenChange={setRelabelModal}
+            keptCount={session.summary.episodes_after}
+            onApply={cur.handleBatchRelabel}
+          />
+        )}
+
+        {mergeModal && (
+          <MergeModal
+            open={mergeModal}
+            onOpenChange={setMergeModal}
+            initialSourcePath={
+              session && (session.source_kind === 'local' || session.source_kind === 'demo')
+                ? session.root_path
+                : undefined
+            }
+            defaultExportRoot={defaultExportRoot}
+            onOpenMergedDataset={(path) => void cur.handleOpenDataset({ kind: 'local', path })}
+          />
+        )}
+      </Suspense>
     </div>
   );
 }

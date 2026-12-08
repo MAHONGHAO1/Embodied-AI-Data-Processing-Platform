@@ -42,6 +42,7 @@ export interface StudioMetrics {
   spike_targets?: SpikeRepairEntry[];
   repairable_spikes?: SpikeRepairEntry[];
   repairable_spike_count?: number;
+  min_stream_frames?: number;
   camera_blackout_frames: number[];
   camera_freeze_runs: Array<{ camera: string; start_frame: number; end_frame: number }>;
 }
@@ -109,6 +110,7 @@ export interface BeforeAfterSummary {
   trimmed_frames: number;
   repaired_spike_episodes?: number;
   repaired_spike_count?: number;
+  tail_mismatch_unaligned?: number;
   relabeled_episodes?: number;
   segmented_episodes?: number;
   subtask_segments_total?: number;
@@ -194,6 +196,14 @@ export type OpenDatasetResponse =
       path: string;
       probe: FormatProbe;
     };
+
+export interface OpenProgressResponse {
+  active: boolean;
+  stage: string;
+  completed: number;
+  total: number;
+  detail: string;
+}
 
 export interface StudioHealthResponse {
   ok: boolean;

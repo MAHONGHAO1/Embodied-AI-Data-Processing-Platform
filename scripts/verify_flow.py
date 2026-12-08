@@ -8,7 +8,7 @@ from robodata import business
 from robodata.config import PROJECT_ROOT
 from robodata.sources import HDF5_PATH,HDF5_SHA256
 from robodata.source import file_sha256
-from robodata.runtime import wait_run,read_events
+from robodata.runtime import wait_run
 from robodata.delivery import verified_delivery
 
 

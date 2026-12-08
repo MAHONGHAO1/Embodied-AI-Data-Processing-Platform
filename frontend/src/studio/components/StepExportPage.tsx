@@ -39,6 +39,7 @@ interface StepExportPageProps {
     skip_short: boolean;
     val_ratio: number;
   }) => Promise<ExportResponse>;
+  onAlignTailMismatches?: () => Promise<number>;
   onResetAll: () => void;
   onOpenExportedDataset: (outputDir: string) => void;
   onBack: () => void;
@@ -50,11 +51,12 @@ export function StepExportPage({
   defaultExportRoot,
   exportResult,
   onExport,
+  onAlignTailMismatches,
   onResetAll,
   onOpenExportedDataset,
   onBack,
 }: StepExportPageProps) {
-  const { t } = useI18n();
+  const { lang, t } = useI18n();
   const isFrameSource = session.media_kind === 'frames';
   const [outputDir, setOutputDir] = useState('');
   const [mode, setMode] = useState<'logical' | 'physical'>(isFrameSource ? 'physical' : 'logical');
@@ -117,7 +119,7 @@ export function StepExportPage({
   };
 
   const handleDownloadHtmlReport = () => {
-    const html = generateHtmlQualityReport(session, exportResult, insights);
+    const html = generateHtmlQualityReport(session, exportResult, insights, lang);
     const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -475,12 +477,49 @@ export function StepExportPage({
                     )}
                   </div>
 
+                  {(s.tail_mismatch_unaligned ?? 0) > 0 && onAlignTailMismatches && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300/80 bg-[var(--warn-soft)] px-3.5 py-2 text-xs text-[var(--warn)]">
+                      <span>
+                        {t(
+                          `仍有 ${s.tail_mismatch_unaligned} 条轨迹存在相机/表格尾部帧数差，建议先一键截齐再导出`,
+                          `${s.tail_mismatch_unaligned} episode(s) have camera/tabular tail frame mismatch`,
+                        )}
+                      </span>
+                      <Button
+                        type="button"
+                        variant="warning"
+                        size="xs"
+                        disabled={exporting}
+                        onClick={() => {
+                          setError('');
+                          void onAlignTailMismatches();
+                        }}
+                      >
+                        {t('一键截齐尾差', '1-Click Align Tail Frames')}
+                      </Button>
+                    </div>
+                  )}
+
                   {error && (
                     <div
                       role="alert"
-                      className="rounded-lg border border-[var(--danger)]/30 bg-[var(--danger-soft)] px-3.5 py-2 text-xs text-[var(--danger)]"
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--danger)]/30 bg-[var(--danger-soft)] px-3.5 py-2 text-xs text-[var(--danger)]"
                     >
-                      {error}
+                      <span>{error}</span>
+                      {onAlignTailMismatches && /帧数|frame/i.test(error) && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="xs"
+                          disabled={exporting}
+                          onClick={async () => {
+                            const fixed = await onAlignTailMismatches();
+                            if (fixed > 0) await handleRunExport();
+                          }}
+                        >
+                          {t('截齐尾差并重试导出', 'Align Tail Frames & Retry')}
+                        </Button>
+                      )}
                     </div>
                   )}
 

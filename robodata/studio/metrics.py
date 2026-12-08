@@ -13,15 +13,50 @@ Stage 2 (background thread pool, streamed via SSE):
 
 from __future__ import annotations
 
-from functools import lru_cache
 import math
-from pathlib import Path
 from typing import Any
 
-import av
 import numpy as np
 
 from ..quality import RULE_LABELS, json_safe
+from .spike_repair import (
+    _detect_signal_spikes,
+    apply_spike_repairs_to_matrices,
+    are_episode_spikes_resolved,
+    detect_all_spike_targets,
+    detect_repairable_spikes,
+    effective_episode_score_and_grade,
+    episode_min_stream_frames,
+    is_episode_tail_mismatch_resolved,
+)
+from .video_probe import (
+    _cached_packet_pts,
+    _cached_video_header,
+    inspect_video_deep_fast,
+    inspect_video_header_fast,
+)
+
+__all__ = [
+    "REQUIRED_TABLE_COLUMNS",
+    "STUDIO_RULE_LABELS",
+    "_cached_packet_pts",
+    "_cached_video_header",
+    "_detect_action_jerk",
+    "_detect_gripper_chatter",
+    "_detect_head_tail_idle",
+    "_detect_signal_spikes",
+    "analyze_episode_table",
+    "apply_spike_repairs_to_matrices",
+    "are_episode_spikes_resolved",
+    "compute_quality_score",
+    "detect_all_spike_targets",
+    "detect_repairable_spikes",
+    "effective_episode_score_and_grade",
+    "episode_min_stream_frames",
+    "inspect_video_deep_fast",
+    "inspect_video_header_fast",
+    "is_episode_tail_mismatch_resolved",
+]
 
 STUDIO_RULE_LABELS: dict[str, str] = {
     **RULE_LABELS,
@@ -105,322 +140,6 @@ def _empty_metrics() -> dict[str, Any]:
         "camera_blackout_frames": [],
         "camera_freeze_runs": [],
     }
-
-
-def _detect_signal_spikes(matrix: np.ndarray, max_step_delta: float = 0.0) -> list[dict[str, Any]]:
-    """Detect single-frame glitches and large step jumps across all channels (works on short episodes too)."""
-    n = matrix.shape[0]
-    if n < 3:
-        return []
-    if not np.isfinite(matrix).all():
-        return []
-
-    diffs = np.abs(np.diff(matrix, axis=0))  # (n-1, D)
-    findings: list[dict[str, Any]] = []
-
-    # 1. Optional hard absolute step threshold
-    if max_step_delta > 0:
-        row_max = diffs.max(axis=1)
-        exceed = np.flatnonzero(row_max > max_step_delta)
-        for idx in exceed[:12]:
-            dim = int(np.argmax(diffs[idx]))
-            findings.append({
-                "row_index": int(idx + 1),
-                "dimension": dim,
-                "delta": round(float(diffs[idx, dim]), 4),
-                "kind": "absolute_step",
-            })
-
-    # 2. Adaptive isolated spike detection: exclude bilateral impulse candidates BEFORE estimating
-    #    the baseline median step so short trajectories (e.g. 8 frames) aren't blinded by p95 inflation!
-    if n >= 5:
-        in_jump = diffs[:-1]   # (n-2, D): step into frame t
-        out_jump = diffs[1:]   # (n-2, D): step out of frame t
-        bridge = np.abs(matrix[2:] - matrix[:-2])  # distance between neighbors t-1 and t+1
-        min_edge = np.minimum(in_jump, out_jump)
-        # Bilateral impulse candidate: both sides are >= 2.5 AND >= 5.0x the bridge across t
-        # (aligned with quality.py's proven 0-false-positive calibration across radian & degree arms!)
-        bilateral = (min_edge >= 2.5) & (min_edge > np.maximum(bridge * 5.0, 1e-4))
-        # Mask out candidate spike edges when computing per-channel baseline step
-        edge_is_candidate = np.zeros_like(diffs, dtype=bool)
-        edge_is_candidate[:-1] |= bilateral
-        edge_is_candidate[1:] |= bilateral
-
-        baseline = np.empty(matrix.shape[1], dtype=np.float64)
-        for d in range(matrix.shape[1]):
-            clean_edges = diffs[~edge_is_candidate[:, d], d]
-            if clean_edges.size > 0:
-                baseline[d] = float(np.median(clean_edges))
-            else:
-                baseline[d] = float(np.median(diffs[:, d]))
-
-        scale = np.maximum(baseline, 1e-3)
-        # Also guard against normal large-span degree motion (require >= 15x baseline AND >= 0.08 * channel span)
-        chan_span = np.ptp(matrix, axis=0)
-        spike_mask = bilateral & (min_edge > np.maximum.reduce([scale * 15.0, np.full_like(scale, 2.5), chan_span * 0.08]))
-        hit_rows = np.flatnonzero(spike_mask.any(axis=1))
-        seen_rows = {f["row_index"] for f in findings}
-        for r in hit_rows[:12]:
-            row_idx = int(r + 1)
-            if row_idx in seen_rows:
-                continue
-            dim = int(np.argmax(min_edge[r] / np.maximum(scale, 1e-6)))
-            findings.append({
-                "row_index": row_idx,
-                "dimension": dim,
-                "delta": round(float(max(in_jump[r, dim], out_jump[r, dim])), 4),
-                "kind": "isolated_spike",
-            })
-            seen_rows.add(row_idx)
-
-    return findings
-
-
-def detect_all_spike_targets(
-    state: np.ndarray | None,
-    action: np.ndarray | None,
-    *,
-    max_step_delta: float = 0.0,
-) -> list[dict[str, Any]]:
-    """Return full (untruncated) list of detected spike (column, frame, dims) targets for exact resolution checks."""
-    targets: list[dict[str, Any]] = []
-    for col_name, mat in (("observation.state", state), ("action", action)):
-        if mat is None or mat.ndim != 2 or mat.shape[0] < 3 or mat.shape[1] == 0:
-            continue
-        if not np.isfinite(mat).all():
-            continue
-        diffs = np.abs(np.diff(mat, axis=0))
-        row_dims: dict[int, set[int]] = {}
-
-        if max_step_delta > 0:
-            exceed_r, exceed_d = np.nonzero(diffs > max_step_delta)
-            for r, d in zip(exceed_r.tolist(), exceed_d.tolist()):
-                row_dims.setdefault(int(r + 1), set()).add(int(d))
-
-        if mat.shape[0] >= 5:
-            in_jump = diffs[:-1]
-            out_jump = diffs[1:]
-            bridge = np.abs(mat[2:] - mat[:-2])
-            min_edge = np.minimum(in_jump, out_jump)
-            bilateral = (min_edge >= 2.5) & (min_edge > np.maximum(bridge * 5.0, 1e-4))
-            edge_is_candidate = np.zeros_like(diffs, dtype=bool)
-            edge_is_candidate[:-1] |= bilateral
-            edge_is_candidate[1:] |= bilateral
-            baseline = np.empty(mat.shape[1], dtype=np.float64)
-            for d in range(mat.shape[1]):
-                clean_edges = diffs[~edge_is_candidate[:, d], d]
-                baseline[d] = float(np.median(clean_edges)) if clean_edges.size > 0 else float(np.median(diffs[:, d]))
-            scale = np.maximum(baseline, 1e-3)
-            chan_span = np.ptp(mat, axis=0)
-            spike_mask = bilateral & (
-                min_edge > np.maximum.reduce([scale * 15.0, np.full_like(scale, 2.5), chan_span * 0.08])
-            )
-            hit_r, hit_d = np.nonzero(spike_mask)
-            for r, d in zip(hit_r.tolist(), hit_d.tolist()):
-                row_dims.setdefault(int(r + 1), set()).add(int(d))
-
-        for frame_idx, dims in sorted(row_dims.items()):
-            targets.append({"column": col_name, "frame": frame_idx, "dims": sorted(dims)})
-    return targets
-
-
-def are_episode_spikes_resolved(
-    ep: dict[str, Any],
-    repairs: list[dict[str, Any]] | None,
-) -> bool:
-    """Strictly verify every detected (column, frame, dim) spike in `ep` is covered by `repairs`."""
-    if not repairs:
-        return False
-    metrics = ep.get("metrics") or {}
-    repaired_keys: set[tuple[str, int, int]] = set()
-    repaired_frames: set[int] = set()
-    for item in repairs:
-        if not isinstance(item, dict):
-            continue
-        col = str(item.get("column") or "")
-        try:
-            frame = int(item.get("frame", -1))
-        except (TypeError, ValueError):
-            continue
-        dims = item.get("dims")
-        if frame < 1 or not isinstance(dims, list):
-            continue
-        repaired_frames.add(frame)
-        for d in dims:
-            if not isinstance(d, bool):
-                try:
-                    repaired_keys.add((col, frame, int(d)))
-                except (TypeError, ValueError):
-                    pass
-
-    spike_targets = metrics.get("spike_targets")
-    if isinstance(spike_targets, list) and spike_targets:
-        required_keys: set[tuple[str, int, int]] = set()
-        for tgt in spike_targets:
-            if not isinstance(tgt, dict):
-                continue
-            col = str(tgt.get("column") or "")
-            frame = int(tgt.get("frame", -1))
-            for d in (tgt.get("dims") or []):
-                required_keys.add((col, frame, int(d)))
-        return bool(required_keys) and required_keys.issubset(repaired_keys)
-
-    # Legacy fallback for older cached summaries without spike_targets
-    ep_spike_frames = {int(f) for f in (metrics.get("spike_frames") or [])}
-    return bool(ep_spike_frames) and ep_spike_frames.issubset(repaired_frames)
-
-
-def effective_episode_score_and_grade(
-    ep: dict[str, Any],
-    recipe: dict[str, Any],
-) -> tuple[int, str]:
-    """Compute effective (score, grade) for an episode after applying active trims & spike_repairs."""
-    key = str(ep.get("episode_index"))
-    ep_score = int(ep.get("score", 100))
-    n_frames = int(ep.get("row_count", 0))
-    trims = recipe.get("trims") or {}
-    spike_repairs_map = recipe.get("spike_repairs") or {}
-
-    trim = trims.get(key)
-    if trim and len(trim) == 2 and n_frames > 0:
-        t_in = max(0, min(n_frames - 1, int(trim[0])))
-        t_out = max(t_in, min(n_frames - 1, int(trim[1])))
-        cut = max(0, n_frames - (t_out - t_in + 1))
-        if cut > 0 and (ep.get("metrics") or {}).get("head_tail_idle_flagged"):
-            ep_score = min(100, ep_score + min(18, int(round((cut / max(1, n_frames)) * 40))))
-
-    spikes_resolved = are_episode_spikes_resolved(ep, spike_repairs_map.get(key))
-    hard_rules = {
-        str(it.get("rule"))
-        for it in (ep.get("issues") or [])
-        if it.get("severity") == "error"
-    }
-    remaining_hard = set(hard_rules)
-    if spikes_resolved and "signal_step_spike" in hard_rules:
-        bonus = 35 if len(hard_rules) == 1 else 15
-        ep_score = min(100, ep_score + bonus)
-        remaining_hard.discard("signal_step_spike")
-
-    if remaining_hard:
-        grade = "error"
-    else:
-        remaining_warn = any(
-            it.get("severity") == "warning"
-            and not (it.get("rule") == "head_tail_idle" and bool(trim))
-            for it in (ep.get("issues") or [])
-        )
-        grade = "warn" if (remaining_warn or ep_score < 80) else "good"
-    return ep_score, grade
-
-
-def detect_repairable_spikes(
-    state: np.ndarray | None,
-    action: np.ndarray | None,
-    *,
-    max_step_delta: float = 0.0,
-) -> list[dict[str, Any]]:
-    """Detect strictly isolated 1-frame impulse spikes safe for linear neighbor interpolation.
-
-    Safety guarantees:
-    - Never touches frame 0 or frame N-1 (no extrapolation).
-    - Never touches consecutive multi-frame anomalies (requires both t-1 and t+1 clean on that dim).
-    - Uses the exact same bilateral impulse calibration as `_detect_signal_spikes`.
-    """
-    repairs: list[dict[str, Any]] = []
-    for col_name, mat in (("observation.state", state), ("action", action)):
-        if mat is None or mat.ndim != 2 or mat.shape[0] < 5 or mat.shape[1] == 0:
-            continue
-        if not np.isfinite(mat).all():
-            continue
-        diffs = np.abs(np.diff(mat, axis=0))
-        in_jump = diffs[:-1]
-        out_jump = diffs[1:]
-        bridge = np.abs(mat[2:] - mat[:-2])
-        min_edge = np.minimum(in_jump, out_jump)
-        bilateral = (min_edge >= 2.5) & (min_edge > np.maximum(bridge * 5.0, 1e-4))
-        edge_is_candidate = np.zeros_like(diffs, dtype=bool)
-        edge_is_candidate[:-1] |= bilateral
-        edge_is_candidate[1:] |= bilateral
-
-        baseline = np.empty(mat.shape[1], dtype=np.float64)
-        for d in range(mat.shape[1]):
-            clean_edges = diffs[~edge_is_candidate[:, d], d]
-            baseline[d] = float(np.median(clean_edges)) if clean_edges.size > 0 else float(np.median(diffs[:, d]))
-        scale = np.maximum(baseline, 1e-3)
-        chan_span = np.ptp(mat, axis=0)
-        spike_mask = bilateral & (
-            min_edge > np.maximum.reduce([scale * 15.0, np.full_like(scale, 2.5), chan_span * 0.08])
-        )
-        if max_step_delta > 0:
-            spike_mask |= bilateral & (min_edge > max_step_delta)
-
-        inner_n = spike_mask.shape[0]
-        for r in range(inner_n):
-            row_hits = np.flatnonzero(spike_mask[r])
-            if row_hits.size == 0:
-                continue
-            safe_dims: list[int] = []
-            for d in row_hits:
-                prev_bad = bool(r > 0 and spike_mask[r - 1, d])
-                next_bad = bool(r + 1 < inner_n and spike_mask[r + 1, d])
-                if not prev_bad and not next_bad:
-                    safe_dims.append(int(d))
-            if safe_dims:
-                max_d = max(float(max(in_jump[r, d], out_jump[r, d])) for d in safe_dims)
-                repairs.append({
-                    "column": col_name,
-                    "frame": int(r + 1),
-                    "dims": safe_dims,
-                    "max_delta": round(max_d, 4),
-                })
-    return repairs
-
-
-def apply_spike_repairs_to_matrices(
-    state: np.ndarray,
-    action: np.ndarray,
-    repairs: list[dict[str, Any]] | None,
-) -> tuple[np.ndarray, np.ndarray, int]:
-    """Return copies of (state, action) with isolated spike frames replaced by neighbor midpoint."""
-    if not repairs:
-        return state, action, 0
-    new_state = np.array(state, copy=True)
-    new_action = np.array(action, copy=True)
-    repaired_frames: set[tuple[str, int]] = set()
-
-    for item in repairs:
-        if not isinstance(item, dict):
-            continue
-        col = str(item.get("column") or "")
-        try:
-            frame = int(item.get("frame", -1))
-        except (TypeError, ValueError):
-            continue
-        dims = item.get("dims")
-        if not isinstance(dims, list) or not dims:
-            continue
-        if col == "observation.state":
-            orig, dst = state, new_state
-        elif col == "action":
-            orig, dst = action, new_action
-        else:
-            continue
-        if orig.ndim != 2 or frame <= 0 or frame >= orig.shape[0] - 1:
-            continue
-        applied_here = False
-        for raw_d in dims:
-            try:
-                d = int(raw_d)
-            except (TypeError, ValueError):
-                continue
-            if 0 <= d < orig.shape[1]:
-                mid = 0.5 * (float(orig[frame - 1, d]) + float(orig[frame + 1, d]))
-                if math.isfinite(mid):
-                    dst[frame, d] = np.float32(mid)
-                    applied_here = True
-        if applied_here:
-            repaired_frames.add((col, frame))
-    return new_state, new_action, len(repaired_frames)
 
 
 def _detect_head_tail_idle(
@@ -953,220 +672,4 @@ def analyze_episode_table(
         "issues": issues,
         "metrics": metrics,
         "has_motion": has_motion,
-    }
-
-
-@lru_cache(maxsize=2048)
-def _cached_video_header(path_str: str, mtime_ns: int, size: int) -> dict[str, Any]:
-    """Read MP4 stream header in < 1 ms without SHA-256 or decoding pixels."""
-    del mtime_ns, size
-    with av.open(path_str) as container:
-        if not container.streams.video:
-            raise ValueError("视频文件不包含视频轨")
-        stream = container.streams.video[0]
-        fps = float(stream.average_rate) if stream.average_rate else None
-        duration_s = float(stream.duration * stream.time_base) if (stream.duration and stream.time_base) else None
-        if duration_s is None and container.duration:
-            duration_s = float(container.duration) / float(av.time_base)
-        return {
-            "width": int(stream.codec_context.width or 0),
-            "height": int(stream.codec_context.height or 0),
-            "codec": stream.codec_context.codec.canonical_name if stream.codec_context.codec else "unknown",
-            "fps": round(fps, 3) if fps else None,
-            "stream_frames": int(stream.frames or 0),
-            "duration_s": round(duration_s, 3) if duration_s else None,
-        }
-
-
-def inspect_video_header_fast(path: Path) -> dict[str, Any]:
-    resolved = Path(path).resolve()
-    stat = resolved.stat()
-    return dict(_cached_video_header(str(resolved), stat.st_mtime_ns, stat.st_size))
-
-
-@lru_cache(maxsize=512)
-def _cached_packet_pts(path_str: str, mtime_ns: int, size: int) -> tuple[float, ...]:
-    """Extract sorted presentation timestamps via demux ONLY (no pixel decoding!)."""
-    del mtime_ns, size
-    pts_list: list[float] = []
-    with av.open(path_str) as container:
-        if not container.streams.video:
-            raise ValueError("视频文件不包含视频轨")
-        stream = container.streams.video[0]
-        tb = float(stream.time_base) if stream.time_base else 0.0
-        for packet in container.demux(stream):
-            if packet.dts is None and packet.pts is None:
-                continue
-            pts_val = packet.pts if packet.pts is not None else packet.dts
-            if pts_val is not None:
-                ts = float(pts_val) * tb
-                if math.isfinite(ts):
-                    pts_list.append(ts)
-    pts_list.sort()
-    return tuple(pts_list)
-
-
-def inspect_video_deep_fast(
-    path: Path,
-    *,
-    camera_name: str,
-    expected_frames: int,
-    fps: float,
-    segment_start: float = 0.0,
-    segment_end: float | None = None,
-    has_robot_motion: bool = True,
-    state_matrix: np.ndarray | None = None,
-    sample_count: int = 8,
-) -> dict[str, Any]:
-    """Stage-2 fast video verification: packet-only PTS count + 8-keyframe blackout/freeze check."""
-    resolved = Path(path).resolve()
-    issues: list[dict[str, Any]] = []
-    blackout_frames: list[int] = []
-    freeze_runs: list[dict[str, Any]] = []
-
-    if not resolved.is_file():
-        issues.append({
-            "rule": "video_decode",
-            "label": STUDIO_RULE_LABELS["video_decode"],
-            "severity": "error",
-            "message": f"相机 {camera_name} 视频文件缺失：{resolved.name}",
-            "frame_index": 0,
-            "timestamp": 0.0,
-            "evidence": {"camera": camera_name, "missing": resolved.name},
-        })
-        return {"issues": issues, "blackout_frames": [], "freeze_runs": [], "frame_count": 0}
-
-    try:
-        stat = resolved.stat()
-        all_pts = _cached_packet_pts(str(resolved), stat.st_mtime_ns, stat.st_size)
-    except Exception as exc:
-        issues.append({
-            "rule": "video_decode",
-            "label": STUDIO_RULE_LABELS["video_decode"],
-            "severity": "error",
-            "message": f"相机 {camera_name} 容器解析失败：{exc}",
-            "frame_index": 0,
-            "timestamp": 0.0,
-            "evidence": {"camera": camera_name},
-        })
-        return {"issues": issues, "blackout_frames": [], "freeze_runs": [], "frame_count": 0}
-
-    if segment_end is not None:
-        seg_pts = [t for t in all_pts if t >= segment_start - 1e-4 and t < segment_end - 1e-4]
-    else:
-        seg_pts = list(all_pts)
-
-    frame_count = len(seg_pts)
-    if frame_count == 0:
-        issues.append({
-            "rule": "video_decode",
-            "label": STUDIO_RULE_LABELS["video_decode"],
-            "severity": "error",
-            "message": f"相机 {camera_name} 在本轨迹时间段内没有可读取帧",
-            "frame_index": 0,
-            "timestamp": 0.0,
-            "evidence": {"camera": camera_name},
-        })
-        return {"issues": issues, "blackout_frames": [], "freeze_runs": [], "frame_count": 0}
-
-    if expected_frames > 0 and abs(frame_count - expected_frames) > max(2, int(expected_frames * 0.03)):
-        issues.append({
-            "rule": "video_frame_count",
-            "label": STUDIO_RULE_LABELS["video_frame_count"],
-            "severity": "error",
-            "message": f"相机 {camera_name} 视频帧数 ({frame_count}) 与表格帧数 ({expected_frames}) 不一致",
-            "frame_index": min(frame_count, expected_frames) - 1,
-            "timestamp": round(float(seg_pts[-1] - segment_start), 4),
-            "evidence": {"camera": camera_name, "video_frames": frame_count, "table_frames": expected_frames},
-        })
-
-    # Sparse 8-frame blackout & freeze sampling using fast seek + tiny 64x36 grayscale decode
-    n_samples = min(sample_count, frame_count)
-    if n_samples >= 2:
-        indices = np.linspace(0, frame_count - 1, n_samples, dtype=int).tolist()
-        sampled: list[tuple[int, float, np.ndarray]] = []
-        try:
-            with av.open(str(resolved)) as container:
-                stream = container.streams.video[0]
-                tb = float(stream.time_base) if stream.time_base else (1.0 / max(fps, 1.0))
-                for idx in indices:
-                    target_ts = seg_pts[idx]
-                    seek_pts = int(max(0.0, target_ts) / tb)
-                    try:
-                        container.seek(seek_pts, stream=stream, backward=True, any_frame=False)
-                    except av.error.FFmpegError:
-                        container.seek(0, stream=stream)
-                    got = None
-                    for frame in container.decode(stream):
-                        f_ts = float(frame.pts * stream.time_base) if (frame.pts is not None and stream.time_base) else target_ts
-                        got = frame
-                        if f_ts >= target_ts - (0.6 / max(fps, 1.0)):
-                            break
-                    if got is not None:
-                        small = got.reformat(width=64, height=36, format="gray").to_ndarray()
-                        sampled.append((idx, target_ts - segment_start, small.astype(np.float32)))
-        except Exception:
-            sampled = []
-
-        # Analyze sampled frames for blackout and freeze
-        for idx, rel_ts, gray in sampled:
-            mean_val = float(gray.mean())
-            std_val = float(gray.std())
-            if mean_val < 6.0 and std_val < 3.0:
-                blackout_frames.append(int(idx))
-
-        if blackout_frames:
-            first_b = blackout_frames[0]
-            issues.append({
-                "rule": "camera_blackout_or_freeze",
-                "label": STUDIO_RULE_LABELS["camera_blackout_or_freeze"],
-                "severity": "warning",
-                "message": f"相机 {camera_name} 检测到黑屏/遮挡画面（抽检命中 {len(blackout_frames)}/{len(sampled)} 帧，首个在第 {first_b} 帧）",
-                "frame_index": first_b,
-                "timestamp": round(float(first_b / max(fps, 1.0)), 4),
-                "evidence": {"camera": camera_name, "kind": "blackout", "frames": blackout_frames},
-            })
-
-        # Check consecutive sampled frames for frozen USB camera ONLY across intervals
-        # where the robot joints actually moved (prevents false positives on idle segments!)
-        if has_robot_motion and len(sampled) >= 4 and not blackout_frames:
-            state_span = None
-            if state_matrix is not None and state_matrix.ndim == 2 and state_matrix.shape[0] >= 2 and np.isfinite(state_matrix).all():
-                state_span = np.maximum(np.ptp(state_matrix, axis=0), 1e-4)
-
-            moving_intervals = 0
-            static_while_moving: list[tuple[int, int]] = []
-            for i in range(1, len(sampled)):
-                f_prev, f_curr = sampled[i - 1][0], sampled[i][0]
-                interval_moved = True
-                if state_span is not None and f_curr < state_matrix.shape[0] and f_prev < state_matrix.shape[0]:
-                    seg = state_matrix[f_prev : f_curr + 1]
-                    rel_move = float((np.ptp(seg, axis=0) / state_span).max()) if seg.shape[0] >= 2 else 0.0
-                    interval_moved = rel_move > 0.04
-                if not interval_moved:
-                    continue
-                moving_intervals += 1
-                mad = float(np.mean(np.abs(sampled[i][2] - sampled[i - 1][2])))
-                if mad < 0.8:
-                    static_while_moving.append((f_prev, f_curr))
-
-            if moving_intervals >= 2 and len(static_while_moving) >= max(2, int(math.ceil(moving_intervals * 0.5))):
-                start_f = static_while_moving[0][0]
-                end_f = static_while_moving[-1][1]
-                freeze_runs.append({"camera": camera_name, "start_frame": start_f, "end_frame": end_f})
-                issues.append({
-                    "rule": "camera_blackout_or_freeze",
-                    "label": STUDIO_RULE_LABELS["camera_blackout_or_freeze"],
-                    "severity": "warning",
-                    "message": f"相机 {camera_name} 疑似画面冻结/卡死（机械臂运动期间第 {start_f}–{end_f} 帧画面几乎完全静止）",
-                    "frame_index": start_f,
-                    "timestamp": round(float(start_f / max(fps, 1.0)), 4),
-                    "evidence": {"camera": camera_name, "kind": "freeze", "start_frame": start_f, "end_frame": end_f},
-                })
-
-    return {
-        "issues": issues,
-        "blackout_frames": blackout_frames,
-        "freeze_runs": freeze_runs,
-        "frame_count": frame_count,
     }

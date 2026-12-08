@@ -16,9 +16,11 @@ import { Button } from '../../components/ui/button';
 import { cn } from '../../lib/utils';
 import { useI18n } from '../i18n';
 import {
+  getEffectiveEpisodeStatus,
   getPlainRuleLabel,
   isEpisodeBadCandidate,
   isEpisodeSpikesResolved,
+  isEpisodeTailMismatchResolved,
   isEpisodeTrimCandidate,
 } from '../quality';
 import type { DecisionState, StudioEpisodeDetail, StudioSessionSnapshot } from '../types';
@@ -128,12 +130,17 @@ export function StepVideoReview({
     if (!episodeDetail) return '';
     if (curDecision === 'drop') return t('已标记剔除', 'Marked Drop');
     const spikesFixed = isEpisodeSpikesResolved(episodeDetail, session.recipe);
+    const tailFixed = isEpisodeTailMismatchResolved(episodeDetail, session.recipe);
     const remaining = episodeDetail.issues.filter(
-      (i) => !(curTrim && i.rule === 'head_tail_idle') && !(spikesFixed && i.rule === 'signal_step_spike'),
+      (i) =>
+        !(curTrim && i.rule === 'head_tail_idle') &&
+        !(spikesFixed && i.rule === 'signal_step_spike') &&
+        !(tailFixed && i.rule === 'video_frame_count'),
     );
     if (remaining.length === 0) {
       if (spikesFixed && curTrim) return t('已修飞点+剪头尾 · 正常', 'Spikes Fixed & Trimmed · Clean');
       if (spikesFixed) return t('已修飞点 · 正常', 'Spikes Fixed · Clean');
+      if (tailFixed) return t('已截齐尾帧 · 正常', 'Tail Aligned · Clean');
       return curTrim ? t('已剪头尾 · 正常', 'Trimmed · Clean') : t('检测正常', 'Clean');
     }
     return getPlainRuleLabel(remaining[0].rule, remaining[0].label, lang);
@@ -183,12 +190,13 @@ export function StepVideoReview({
             const key = String(ep.episode_index);
             const isSel = ep.episode_index === selectedEp;
             const dec = decisions[key] ?? 'unreviewed';
+            const eff = getEffectiveEpisodeStatus(ep, session.recipe);
             const dot =
               dec === 'drop'
                 ? 'bg-slate-400'
-                : ep.grade === 'error'
+                : eff.grade === 'error'
                   ? 'bg-rose-700'
-                  : ep.grade === 'warn'
+                  : eff.grade === 'warn'
                     ? 'bg-amber-600'
                     : 'bg-emerald-600';
             return (
@@ -253,17 +261,16 @@ export function StepVideoReview({
                 const isSelected = ep.episode_index === selectedEp;
                 const dec = decisions[key] ?? 'unreviewed';
                 const isTrimmed = Boolean(trims[key]);
+                const eff = getEffectiveEpisodeStatus(ep, session.recipe);
                 const firstIssue = ep.issues[0];
                 const dotColor =
                   dec === 'drop'
                     ? 'bg-slate-400'
-                    : isTrimmed && ep.issues.every((i) => i.rule === 'head_tail_idle')
-                      ? 'bg-emerald-600'
-                      : ep.grade === 'error'
-                        ? 'bg-rose-700'
-                        : ep.grade === 'warn'
-                          ? 'bg-amber-600'
-                          : 'bg-emerald-600';
+                    : eff.grade === 'error'
+                      ? 'bg-rose-700'
+                      : eff.grade === 'warn'
+                        ? 'bg-amber-600'
+                        : 'bg-emerald-600';
 
                 return (
                   <div
@@ -332,7 +339,12 @@ export function StepVideoReview({
                   <span className="truncate font-medium text-[var(--fg-secondary)]">{primaryTag}</span>
                 </div>
                 <span className="shrink-0 font-mono font-bold text-[var(--fg-primary)]">
-                  {episodeDetail.score} {t('分', 'pts')}
+                  {(() => {
+                    const effScore = getEffectiveEpisodeStatus(episodeDetail, session.recipe).score;
+                    return effScore > episodeDetail.score
+                      ? `${episodeDetail.score} → ${effScore} ${t('分', 'pts')}`
+                      : `${effScore} ${t('分', 'pts')}`;
+                  })()}
                 </span>
               </div>
 

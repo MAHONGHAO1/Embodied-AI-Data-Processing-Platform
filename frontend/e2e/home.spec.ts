@@ -673,3 +673,75 @@ test('Studio v1.3 defaults to light 4-step guided pipeline with 17-rule board, s
   await page.getByRole('button', { name: /无需修改，直接去导出/ }).click();
   await expect(page.getByText('LeRobot v3.0 交付包结构')).toBeVisible();
 });
+
+test.describe('Overseas en-US browser auto-locale', () => {
+  test.use({ locale: 'en-US' });
+
+  test('boots directly in English on en-US browser without manual language toggle', async ({ page }) => {
+    await page.route('**/api/studio/health', (route) =>
+      route.fulfill({
+        json: {
+          ok: true,
+          version: '1.5.0',
+          rule_version: '1.0.0',
+          studio: 'v1',
+          initial_open: null,
+          default_export_root: '/tmp/exports',
+        },
+      }),
+    );
+    await page.route('**/api/studio/recent', (route) => route.fulfill({ json: { items: [] } }));
+    await page.route('**/api/studio/open-progress', (route) =>
+      route.fulfill({ json: { active: false, stage: 'idle', completed: 0, total: 0, detail: '' } }),
+    );
+    await page.route('**/api/studio/open', (route) => route.fulfill({ json: mockSession }));
+    await page.route('**/api/studio/sessions/e2e-demo-1/insights', (route) =>
+      route.fulfill({
+        json: {
+          active_episodes: 2,
+          total_episodes: 2,
+          diversity_score: 100,
+          status: 'good',
+          elapsed_ms: 2.0,
+          alerts: [],
+          task_balance: { unique_tasks: 1, imbalance_ratio: 1, imbalance_flagged: false, tasks: [] },
+          duration_stats: { min_s: 4.5, p50_s: 5.75, p95_s: 6.88, max_s: 7.0, cv: 0.21 },
+          channel_coverage: { source_field: 'action', total_samples: 230, constant_channels: 0, squeezed_channels: 0, channels: [] },
+          duplicate_clusters: { checked_episodes: 2, capped: false, exact_cluster_count: 0, near_cluster_count: 0, duplicate_episode_count: 0, redundant_episode_indices: [], clusters: [] },
+        },
+      }),
+    );
+    await page.route('**/api/studio/sessions/e2e-demo-1/episodes/*', async (route) => {
+      const epIdx = Number(route.request().url().split('/').pop());
+      const ep = mockSession.episodes.find((e) => e.episode_index === epIdx) ?? mockSession.episodes[0];
+      await route.fulfill({
+        json: {
+          ...ep,
+          decision: 'unreviewed',
+          trim: null,
+          channel_names: mockSession.feature_names,
+          timestamps: Array.from({ length: ep.row_count }, (_, i) => i / 20),
+          frame_indices: Array.from({ length: ep.row_count }, (_, i) => i),
+          state_series: [Array.from({ length: ep.row_count }, (_, i) => Math.sin(i / 10))],
+          action_series: [Array.from({ length: ep.row_count }, (_, i) => Math.sin(i / 10))],
+          cameras: [],
+        },
+      });
+    });
+
+    await page.goto('/');
+    await expect(page.getByText('Import Dataset')).toBeVisible();
+    await page.getByRole('button', { name: /Try Built-in SO-101 Demo/i }).click();
+
+    await expect(page.getByText('Core Quality Dimensions')).toBeVisible();
+    await expect(page.getByText('17 Quality Checks Live Board')).toBeVisible();
+    await expect(page.getByText('Dataset Distribution Insights')).toBeVisible();
+
+    await page.getByRole('button', { name: /Inspect Video/i }).click();
+    await expect(page.getByRole('slider', { name: 'Smart timeline scrubber' })).toBeVisible();
+
+    await page.getByRole('button', { name: /Next: Annotate & Split/i }).click();
+    await page.getByRole('button', { name: /Skip & Export/i }).click();
+    await expect(page.getByText('Post-Processing Pipeline Summary')).toBeVisible();
+  });
+});

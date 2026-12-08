@@ -10,7 +10,7 @@ A local, zero-copy dataset inspector, trimmer, and LeRobot v3.0 exporter for rob
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Demo](https://img.shields.io/badge/demo-mahonghao1.github.io%2Frobodata-1677ff.svg)](https://mahonghao1.github.io/robodata/)
 
-![RoboData Studio real SO-101 10-second workflow](docs/assets/studio-demo-v13.gif)
+![RoboData Studio real SO-101 10-second workflow](docs/assets/studio-demo-en.gif)
 
 RoboData sits between raw robot teleoperation capture and policy training. It opens **LeRobot v2/v3**, **HuggingFace Hub**, **HDF5**, and **ROS 2 `.mcap`** datasets strictly read-only, runs **17 quality checks**, provides synced multi-camera review up to `5x` speed, and exports clean **LeRobot v3.0** datasets with recomputed statistics.
 
@@ -22,12 +22,12 @@ RoboData sits between raw robot teleoperation capture and policy training. It op
 
 ## Highlights
 
-- **Zero-copy, read-only multi-format open**: Inspect local LeRobot v2/v3 folders, HuggingFace repos, ALOHA/Robomimic/custom `.hdf5`, and pure-Python ROS 2 `.mcap` (no system ROS 2 required) without modifying source files.
-- **Automated triage & head/tail trimming**: Scores every episode `0–100` across 17 deterministic and teleoperation rules, floats failures to the top, and computes suggested `[trim_in, trim_out]` bounds for idle dead-zones.
-- **Guided 4-step UI + 1-click Pro Mode**: Ships pre-compiled inside the Python wheel (no Node.js). Review native-aspect multi-camera video (`4:3 / 16:9 / 3:4`, `0.5x–5x` speed, 1-click solo zoom) or switch to Pro Mode for 60fps `uPlot` joint/action waveforms and keyboard NLE shortcuts (`↑/↓`, `Space`, `←/→`, `1/2/4/5`, `[`/`]`, `A`, `C`, `K`, `X`, `Ctrl+Z`).
+- **Zero-copy, read-only multi-format open**: Inspect local LeRobot v2/v3 folders, HuggingFace repos, episode or per-frame `.hdf5` directories (hybrid lazy image reader + local Parquet tabular cache with live indexing progress), and pure-Python ROS 2 `.mcap` (no system ROS 2 required) without modifying source files.
+- **Non-destructive triage, spike repair & tail alignment**: Scores every episode `0–100` across 17 deterministic and teleoperation rules plus Layer-4 dataset distribution insights (task balance, dead/saturated channels, near-duplicates). Safely interpolates isolated 1-frame encoder spikes, aligns camera/tabular tail-frame shortfalls in 1 click, and guards mass-drops (`dropBad` off by default, confirmation required at `≥ 20%`).
+- **Bilingual (`EN / 中文`) guided 4-step UI + 1-click Pro Mode**: Auto-detects browser locale (`?lang=en|zh` override) and ships pre-compiled inside the Python wheel (no Node.js). Review native-aspect multi-camera video (`4:3 / 16:9 / 3:4`, `0.5x–5x` speed, 1-click solo zoom) or switch to Pro Mode for 60fps `uPlot` joint/action waveforms and keyboard NLE shortcuts (`↑/↓`, `Space`, `←/→`, `1/2/4/5`, `[`/`]`, `A`, `C`, `K`, `X`, `Ctrl+Z`).
 - **Task relabeling & subtask splitting**: Edit instructions inline or in batch, and press `C` at the playhead to split long episodes into subtasks (exportable as independent episodes or continuous trajectories with dense per-frame `task_index`).
 - **Safe multi-batch merge (`robodata merge`)**: Remaps mismatched camera keys, blocks FPS/DoF mismatches before writing, and defaults to `safe_sharded` hardlinked MP4 shards to prevent `FrameTimestampError` (`lerobot#5576`, `#3177`).
-- **Training-ready export & reporting**: Recomputes full `meta/stats.json` (`min/max/mean/std/q01/q99` + RGB), warns on zero-variance `NaN` channels, enforces `min_frames`, verifies output PTS tolerances, and generates a standalone printable HTML quality report.
+- **Training-ready export & bilingual reporting**: Recomputes full `meta/stats.json` (`min/max/mean/std/q01/q99` + RGB), warns on zero-variance `NaN` channels, enforces `min_frames`, verifies output PTS tolerances, and generates a standalone printable bilingual HTML quality report.
 
 ---
 

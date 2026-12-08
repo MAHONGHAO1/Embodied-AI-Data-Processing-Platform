@@ -17,3 +17,6 @@ frontend/playwright-report/
 frontend/tsconfig.tsbuildinfo
 /dist/
 *.log
+.coverage
+.coverage.*
+coverage.xml

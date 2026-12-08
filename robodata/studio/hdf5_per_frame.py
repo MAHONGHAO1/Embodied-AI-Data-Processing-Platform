@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 import re
 import threading
-from typing import Any
+from typing import Any, Callable
 import uuid
 
 import numpy as np
@@ -446,6 +446,7 @@ def _load_per_frame_hdf5_dataset(
     mapping: dict[str, Any],
     *,
     max_episodes: int | None = None,
+    progress_cb: Callable[[int, int, str], None] | None = None,
 ) -> dict[str, Any]:
     """Hybrid zero-copy loader for per-frame HDF5 directories with local Parquet numeric cache."""
     h5py = _get_h5py()
@@ -641,12 +642,28 @@ def _load_per_frame_hdf5_dataset(
             }
 
         work_items = [(idx, ep_name, files) for idx, (ep_name, files) in enumerate(episode_groups)]
+        total_work = len(work_items)
+        if progress_cb and total_work > 0:
+            progress_cb(0, total_work, episode_groups[0][0])
+        done_lock = threading.Lock()
+        done_count = 0
+
+        def _extract_with_progress(item: tuple[int, str, list[Path]]) -> dict[str, Any]:
+            nonlocal done_count
+            res = _extract_one_episode(item)
+            if progress_cb:
+                with done_lock:
+                    done_count += 1
+                    cur_done = done_count
+                progress_cb(cur_done, total_work, item[1])
+            return res
+
         workers = min(8, max(1, os.cpu_count() or 4), len(work_items))
         if workers > 1 and len(work_items) > 1:
             with ThreadPoolExecutor(max_workers=workers) as pool:
-                episodes_loaded = list(pool.map(_extract_one_episode, work_items))
+                episodes_loaded = list(pool.map(_extract_with_progress, work_items))
         else:
-            episodes_loaded = [_extract_one_episode(item) for item in work_items]
+            episodes_loaded = [_extract_with_progress(item) for item in work_items]
 
         # Persist numeric index cache atomically using zero-.tolist() FixedSizeList arrays when dims are uniform
         tmp_pq: Path | None = None
@@ -680,26 +697,15 @@ def _load_per_frame_hdf5_dataset(
 
             uniform_s = len(s_dims) == 1 and next(iter(s_dims)) > 0
             uniform_a = len(a_dims) == 1 and next(iter(a_dims)) > 0
-            if uniform_s:
-                s_dim = next(iter(s_dims))
-                s_cat = np.ascontiguousarray(np.concatenate(state_parts, axis=0), dtype=np.float32)
-                state_col_pa = pa.FixedSizeListArray.from_arrays(pa.array(s_cat.reshape(-1), type=pa.float32()), s_dim)
-            else:
-                s_dim = 0
-                state_col_pa = pa.array(
-                    [row for part in state_parts for row in part.tolist()],
-                    type=pa.list_(pa.float32()),
-                )
-            if uniform_a:
-                a_dim = next(iter(a_dims))
-                a_cat = np.ascontiguousarray(np.concatenate(action_parts, axis=0), dtype=np.float32)
-                action_col_pa = pa.FixedSizeListArray.from_arrays(pa.array(a_cat.reshape(-1), type=pa.float32()), a_dim)
-            else:
-                a_dim = 0
-                action_col_pa = pa.array(
-                    [row for part in action_parts for row in part.tolist()],
-                    type=pa.list_(pa.float32()),
-                )
+            def _to_arrow_vec_col(parts: list[np.ndarray], dims: set[int], uniform: bool) -> tuple[int, pa.Array]:
+                if uniform:
+                    dim = next(iter(dims))
+                    cat = np.ascontiguousarray(np.concatenate(parts, axis=0), dtype=np.float32)
+                    return dim, pa.FixedSizeListArray.from_arrays(pa.array(cat.reshape(-1), type=pa.float32()), dim)
+                return 0, pa.array([r for p in parts for r in p.tolist()], type=pa.list_(pa.float32()))
+
+            s_dim, state_col_pa = _to_arrow_vec_col(state_parts, s_dims, uniform_s)
+            a_dim, action_col_pa = _to_arrow_vec_col(action_parts, a_dims, uniform_a)
 
             tbl = pa.table({
                 "episode_index": pa.array(all_ep_arr, type=pa.int64()),

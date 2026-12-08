@@ -8,6 +8,7 @@ import type {
   MergeProbeResponse,
   MergeRunResponse,
   OpenDatasetResponse,
+  OpenProgressResponse,
   RecentDatasetEntry,
   SpikeRepairEntry,
   StudioEpisodeDetail,
@@ -57,6 +58,8 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 
 export const studioApi = {
   health: () => requestJson<StudioHealthResponse>('/api/studio/health'),
+
+  openProgress: () => requestJson<OpenProgressResponse>('/api/studio/open-progress'),
 
   browseFs: (path?: string, includeFiles = true) => {
     const params = new URLSearchParams();
@@ -114,6 +117,7 @@ export const studioApi = {
         | 'drop_below_score'
         | 'drop_hard_errors'
         | 'adopt_all_trims'
+        | 'align_tail_mismatches'
         | 'repair_all_spikes'
         | 'relabel_tasks'
         | 'reset_all';

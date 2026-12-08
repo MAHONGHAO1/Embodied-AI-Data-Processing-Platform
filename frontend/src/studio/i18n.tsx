@@ -13,8 +13,18 @@ const STORAGE_KEY = 'robodata-studio-lang';
 
 function readInitialLang(): StudioLang {
   if (typeof window === 'undefined') return 'zh';
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const q = params.get('lang')?.toLowerCase();
+    if (q === 'en' || q === 'zh') return q;
+  } catch {
+    // ignore malformed search string
+  }
   const saved = window.localStorage.getItem(STORAGE_KEY);
-  return saved === 'en' ? 'en' : 'zh';
+  if (saved === 'en' || saved === 'zh') return saved;
+  const navLang = (window.navigator?.language || '').toLowerCase();
+  if (navLang && !navLang.startsWith('zh')) return 'en';
+  return 'zh';
 }
 
 const I18nContext = createContext<I18nContextValue>({

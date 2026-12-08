@@ -78,6 +78,7 @@ class BatchActionRequest(BaseModel):
         "drop_below_score",
         "drop_hard_errors",
         "adopt_all_trims",
+        "align_tail_mismatches",
         "repair_all_spikes",
         "relabel_tasks",
         "reset_all",
@@ -148,6 +149,11 @@ def browse_fs(path: str | None = None, include_files: bool = True, show_hidden: 
         raise HTTPException(status_code=403, detail=explain_error(exc)) from exc
     except (ValueError, OSError) as exc:
         raise HTTPException(status_code=422, detail=explain_error(exc)) from exc
+
+
+@router.get("/open-progress")
+def get_open_progress():
+    return get_studio_manager().get_open_progress()
 
 
 @router.get("/recent")

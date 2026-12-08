@@ -240,7 +240,7 @@ def _load_state(run_id: str) -> dict:
 def create_app() -> FastAPI:
     bind_host = os.getenv("ROBODATA_WEB_HOST", "127.0.0.1").strip() or "127.0.0.1"
     scope = "loopback" if bind_host in {"127.0.0.1", "localhost", "::1"} else "container"
-    app = FastAPI(title="RoboData local workbench", version="1.4.0", docs_url=None, redoc_url=None,
+    app = FastAPI(title="RoboData local workbench", version="1.5.0", docs_url=None, redoc_url=None,
                   redirect_slashes=False)
     allowed_hosts = ["127.0.0.1", "localhost", "testserver"] if scope == "loopback" else ["*"]
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts)
@@ -267,7 +267,7 @@ def create_app() -> FastAPI:
 
     @app.get("/api/health")
     def health():
-        return {"status": "ok", "app": "RoboData Workbench", "version": "1.4.0", "scope": scope}
+        return {"status": "ok", "app": "RoboData Workbench", "version": "1.5.0", "scope": scope}
 
     @app.get("/api/status")
     def status_endpoint():

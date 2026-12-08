@@ -17,7 +17,7 @@ import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { studioApi } from '../api';
 import { useI18n } from '../i18n';
-import type { RecentDatasetEntry, StudioSessionSnapshot } from '../types';
+import type { OpenProgressResponse, RecentDatasetEntry, StudioSessionSnapshot } from '../types';
 import { DirectoryBrowserModal } from './DirectoryBrowserModal';
 
 interface StepImportPageProps {
@@ -56,6 +56,29 @@ export function StepImportPage({
   const [hfRepo, setHfRepo] = useState('lerobot/aloha_static_coffee');
   const [maxEpisodes, setMaxEpisodes] = useState('12');
   const [recent, setRecent] = useState<RecentDatasetEntry[]>([]);
+  const [openProg, setOpenProg] = useState<OpenProgressResponse | null>(null);
+
+  useEffect(() => {
+    if (!loading) {
+      setOpenProg(null);
+      return;
+    }
+    let alive = true;
+    const poll = () => {
+      studioApi
+        .openProgress()
+        .then((p) => {
+          if (alive && p && typeof p.active === 'boolean') setOpenProg(p);
+        })
+        .catch(() => {});
+    };
+    poll();
+    const timer = window.setInterval(poll, 300);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [loading]);
 
   useEffect(() => {
     studioApi
@@ -105,6 +128,44 @@ export function StepImportPage({
               className="rounded-lg border border-[var(--danger)]/30 bg-[var(--danger-soft)] px-4 py-2.5 text-sm text-[var(--danger)]"
             >
               {error}
+            </div>
+          )}
+
+          {/* Live Stage-1 Indexing / Scanning Progress Bar (for large per-frame HDF5 cold opens) */}
+          {loading && openProg && openProg.active && openProg.total > 0 && (
+            <div
+              role="status"
+              className="rounded-xl border border-indigo-200 bg-indigo-50/75 px-4 py-3 text-xs text-indigo-900 dark:border-indigo-500/35 dark:bg-indigo-500/10 dark:text-indigo-200 space-y-1.5"
+            >
+              <div className="flex items-center justify-between gap-2 font-medium">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                  <span className="truncate">
+                    {openProg.stage === 'indexing_hdf5'
+                      ? t(
+                          `正在建立 HDF5 本地加速索引 ${openProg.completed}/${openProg.total}${openProg.detail ? `（${openProg.detail}）` : ''}`,
+                          `Indexing HDF5 episodes ${openProg.completed}/${openProg.total}${openProg.detail ? ` (${openProg.detail})` : ''}`,
+                        )
+                      : openProg.stage === 'downloading_hf'
+                        ? t(`正在拉取 HuggingFace 数据 ${openProg.detail}…`, `Fetching HuggingFace dataset ${openProg.detail}…`)
+                        : t(
+                            `正在扫描轨迹表 ${openProg.completed}/${openProg.total}`,
+                            `Scanning episodes ${openProg.completed}/${openProg.total}`,
+                          )}
+                  </span>
+                </div>
+                <span className="font-mono font-semibold shrink-0">
+                  {Math.min(100, Math.round((openProg.completed / Math.max(1, openProg.total)) * 100))}%
+                </span>
+              </div>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-indigo-200/80 dark:bg-indigo-950">
+                <div
+                  className="h-full rounded-full bg-indigo-700 dark:bg-indigo-400 transition-all duration-200"
+                  style={{
+                    width: `${Math.min(100, Math.max(4, Math.round((openProg.completed / Math.max(1, openProg.total)) * 100)))}%`,
+                  }}
+                />
+              </div>
             </div>
           )}
 

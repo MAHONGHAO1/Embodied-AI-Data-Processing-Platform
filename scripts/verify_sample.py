@@ -2,7 +2,6 @@
 
 Outputs local evidence, not a claim about hardware synchronization or training suitability.
 """
-from pathlib import Path
 import json
 import sys
 import time

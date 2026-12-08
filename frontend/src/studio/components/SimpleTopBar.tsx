@@ -2,7 +2,7 @@ import { Check, Moon, SlidersHorizontal, Sun, Zap } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { cn } from '../../lib/utils';
 import { useI18n } from '../i18n';
-import type { WizardStep } from '../quality';
+import { formatSessionLabel, type WizardStep } from '../quality';
 import type { StudioSessionSnapshot } from '../types';
 
 interface SimpleTopBarProps {
@@ -96,10 +96,10 @@ export function SimpleTopBar({
               type="button"
               onClick={() => onStepChange(1)}
               className="hidden xl:inline-flex max-w-[190px] items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 text-xs text-[var(--fg-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)] cursor-pointer"
-              title={`切换数据集：${session.label}`}
+              title={t(`切换数据集：${session.label}`, `Switch dataset: ${formatSessionLabel(session, lang)}`)}
             >
               <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-600 dark:bg-indigo-400" />
-              <span className="truncate">{session.label}</span>
+              <span className="truncate">{formatSessionLabel(session, lang)}</span>
             </button>
           )}
         </div>

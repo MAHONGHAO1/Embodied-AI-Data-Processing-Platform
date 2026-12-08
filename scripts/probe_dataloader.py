@@ -93,7 +93,6 @@ def main() -> int:
         "boundaries": BOUNDARIES,
     }
     try:
-        import numpy as np
         import torch
         from torch.utils.data import DataLoader
         from lerobot.datasets.lerobot_dataset import LeRobotDataset

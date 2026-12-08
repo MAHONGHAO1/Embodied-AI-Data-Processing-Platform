@@ -41,6 +41,7 @@ interface StepInspectOverviewProps {
   canUndo: boolean;
   onAutoClean: (options: { dropBad: boolean; trimIdle: boolean; repairSpikes?: boolean }) => Promise<void>;
   onDropDuplicates: (episodeIndices: number[]) => Promise<void>;
+  onAlignTailMismatches?: () => Promise<void>;
   onResetAll: () => void;
   onUndo: () => void;
   onOpenVideoReview: (preset: ReviewPresetFilter, jumpEpisode?: number) => void;
@@ -56,6 +57,7 @@ export function StepInspectOverview({
   canUndo,
   onAutoClean,
   onDropDuplicates,
+  onAlignTailMismatches,
   onResetAll,
   onUndo,
   onOpenVideoReview,
@@ -194,6 +196,29 @@ export function StepInspectOverview({
                 {t('检查字段映射', 'Inspect Field Mapping')}
               </Button>
             )}
+          </div>
+        )}
+
+        {/* 1-Click Self-Rescue Banner for Camera/Table Tail Frame Mismatch */}
+        {stats.tailMismatchUnalignedCount > 0 && onAlignTailMismatches && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300/80 bg-amber-50/80 px-3.5 py-2.5 text-xs text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200">
+            <div className="flex items-center gap-2 font-medium">
+              <Scissors className="h-3.5 w-3.5 shrink-0 text-amber-700 dark:text-amber-300" />
+              <span>
+                {t(
+                  `检测到 ${stats.tailMismatchUnalignedCount} 条轨迹相机画面帧数少于关节表（常见于停录截断），原样导出会触发帧数越界报错。`,
+                  `${stats.tailMismatchUnalignedCount} episode(s) have fewer camera frames than tabular rows (typical Ctrl+C stop cutoff). Unaligned export will fail.`,
+                )}
+              </span>
+            </div>
+            <Button
+              variant="warning"
+              size="xs"
+              disabled={busy}
+              onClick={() => void onAlignTailMismatches()}
+            >
+              {t('一键按最短流安全截齐', '1-Click Align Tail Frames')}
+            </Button>
           </div>
         )}
 

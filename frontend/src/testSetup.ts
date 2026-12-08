@@ -6,6 +6,13 @@ afterEach(() => {
   cleanup();
 });
 
+if (typeof window !== 'undefined' && window.navigator) {
+  Object.defineProperty(window.navigator, 'language', {
+    configurable: true,
+    value: 'zh-CN',
+  });
+}
+
 if (typeof window !== 'undefined' && typeof window.matchMedia !== 'function') {
   Object.defineProperty(window, 'matchMedia', {
     writable: true,

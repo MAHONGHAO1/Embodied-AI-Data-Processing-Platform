@@ -15,6 +15,7 @@ import {
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { useI18n } from '../i18n';
+import { formatSessionLabel } from '../quality';
 import type { StudioSessionSnapshot } from '../types';
 
 interface TopBarProps {
@@ -70,7 +71,7 @@ export function TopBar({
 
         <Button variant="secondary" size="sm" onClick={onOpenDatasetClick} className="max-w-[260px]">
           <FolderOpen className="h-3.5 w-3.5 text-sky-400 shrink-0" />
-          <span className="truncate">{session ? session.label : t('打开数据集 / 体验 Demo', 'Open Dataset / Demo')}</span>
+          <span className="truncate">{session ? formatSessionLabel(session, lang) : t('打开数据集 / 体验 Demo', 'Open Dataset / Demo')}</span>
         </Button>
 
         <Button
@@ -94,9 +95,9 @@ export function TopBar({
           <div className="hidden 2xl:flex items-center gap-1.5 text-[11px] text-[var(--fg-muted)] whitespace-nowrap shrink-0">
             <Badge variant="default">{session.format_version}</Badge>
             <Badge variant="default">{session.fps} FPS</Badge>
-            <Badge variant="default">{session.cameras.length} 相机</Badge>
-            <span className="font-mono text-[10px] text-[var(--fg-muted)]" title="Stage 1 首屏表格扫描耗时">
-              首屏 {session.stage1_ms.toFixed(0)}ms
+            <Badge variant="default">{t(`${session.cameras.length} 相机`, `${session.cameras.length} cams`)}</Badge>
+            <span className="font-mono text-[10px] text-[var(--fg-muted)]" title={t('Stage 1 首屏表格扫描耗时', 'Stage 1 table scan latency')}>
+              {t(`首屏 ${session.stage1_ms.toFixed(0)}ms`, `${session.stage1_ms.toFixed(0)}ms`)}
             </span>
           </div>
         )}
@@ -109,14 +110,14 @@ export function TopBar({
             <Badge variant="accent" className="gap-1.5 py-1 px-2">
               <Loader2 className="h-3 w-3 animate-spin" />
               <span>
-                视频深检 {deepScan.completed}/{deepScan.total}
+                {t(`视频深检 ${deepScan.completed}/${deepScan.total}`, `Deep Scan ${deepScan.completed}/${deepScan.total}`)}
               </span>
             </Badge>
           ) : (
-            <Badge variant="good" className="hidden md:inline-flex gap-1 py-1 px-2" title="Stage 2 视频拆包 PTS 与黑屏/冻帧抽检已完成">
+            <Badge variant="good" className="hidden md:inline-flex gap-1 py-1 px-2" title={t('Stage 2 视频拆包 PTS 与黑屏/冻帧抽检已完成', 'Stage 2 PTS & blackout/freeze deep scan complete')}>
               <Sparkles className="h-3 w-3" />
               <span>
-                17 项体检就绪{deepScan.elapsed_ms ? ` · ${(deepScan.elapsed_ms / 1000).toFixed(1)}s` : ''}
+                {t('17 项体检就绪', '17 checks ready')}{deepScan.elapsed_ms ? ` · ${(deepScan.elapsed_ms / 1000).toFixed(1)}s` : ''}
               </span>
             </Badge>
           )
@@ -125,16 +126,16 @@ export function TopBar({
         {summary && (
           <div className="hidden lg:flex items-center gap-2 whitespace-nowrap shrink-0 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 text-[11px]">
             <span className="font-mono text-[var(--fg-primary)]">
-              {summary.episodes_after}/{summary.episodes_before} 条
+              {t(`${summary.episodes_after}/${summary.episodes_before} 条`, `${summary.episodes_after}/${summary.episodes_before} eps`)}
             </span>
             {summary.dropped_count > 0 && (
-              <span className="text-[var(--danger)] font-mono">-{summary.dropped_count} 烂片</span>
+              <span className="text-[var(--danger)] font-mono">{t(`-${summary.dropped_count} 烂片`, `-${summary.dropped_count} drop`)}</span>
             )}
             {summary.trimmed_frames > 0 && (
               <span className="hidden xl:inline text-[var(--warn)] font-mono">-{summary.trimmed_frames}f</span>
             )}
             <span className="text-[var(--ok)] font-mono">
-              均分 {summary.avg_score_before}→{summary.avg_score_after}
+              {t(`均分 ${summary.avg_score_before}→${summary.avg_score_after}`, `Avg ${summary.avg_score_before}→${summary.avg_score_after}`)}
             </span>
           </div>
         )}

@@ -1,5 +1,20 @@
 # 变更记录
 
+## v1.5.0（2026-12-09）· 相机尾帧缺失一键无损截齐、大目录建索引实时进度、双语自动语言与全栈模块化重构
+
+- **一线脏数据无损自救：相机/关节表尾帧缺失一键安全截齐（`align_tail_mismatches`）**：
+  - 针对真实遥操作停录（如 `Ctrl+C` 断流）常见的「相机画面帧数少于关节状态表 1~N 帧」故障，Stage-1 现立即检出 `video_frame_count` 并计算最短相机流帧数 `min_stream_frames`；
+  - 体检总览页（Step 2）与终检导出页（Step 4）提供醒目 **「一键按最短流安全截齐 / 1-Click Align Tail Frames」** 无损自救横幅（支持 `Ctrl+Z` 原子撤销），自动将受影响轨迹安全裁剪至 `[0, min_stream_frames - 1]` 并实时恢复综合评分与 17 项规则看板绿灯，无需整条丢弃宝贵真机轨迹。
+- **大规模逐帧 HDF5 冷启动建索引实时进度条（`GET /api/studio/open-progress`）**：
+  - 首次打开数百集/数万帧逐帧 HDF5 目录构建本地加速索引时，导入页（Step 1）实时轮询展示建索引进度条与百分比，彻底消除大目录首次加载等待焦虑。
+- **国际化体验闭环：首屏自动语言识别、双语可打印 HTML 验收报告与英文工作流 GIF**：
+  - 支持 `?lang=en|zh` 参数覆盖、`localStorage` 持久化以及非中文浏览器（`navigator.language`）首屏自动默认英文界面；
+  - 可打印 HTML 质量验收报告（`generateHtmlQualityReport`）全面支持中英双语输出；英文 `README.md` 配备全英文实机 SO-101 4 步工作流 GIF（`docs/assets/studio-demo-en.gif`）。
+- **全栈模块化拆解、前端 `< 500 kB` 按需分包与 CI 覆盖率硬门禁**：
+  - 后端 Studio 引擎完成 20 模块职责拆解（新增 `spike_repair.py`、`video_probe.py`、`lerobot_stats.py`、`exporter.py`、`session.py`、`deep_scan.py`、`mutations.py` 以及 `hdf5_loader.py` / `hdf5_per_frame.py` / `mcap_loader.py`），全部 `robodata/studio/*.py` 单文件均控制在 `≤ 750` 行以内并保持 100% 向后兼容导出；
+  - 前端提取 `useCurationSession.ts` 并对专业模式（`uPlot` 波形图与导播组件）及弹窗实施 `React.lazy` 按需懒加载与 Vite `manualChunks` 分包，主包体积从 `696 kB` 降至 `217 kB`（零 `> 500 kB` 构建告警）；
+  - GitHub CI 新增 `ruff F401` 死代码静态门禁、`pytest-cov --cov=robodata.studio --cov-fail-under=80`（实测 `83.12%`）覆盖率门禁与 `en-US` 自动英文 Chromium E2E 测试。
+
 ## v1.4.0（2026-12-08）· 逐帧 HDF5 混合直读缓存、孤立单帧飞点插值修复、防误删安全闸与 Layer-4 分布洞察
 
 - **通用逐帧 HDF5 目录原生支持 + 本地 Parquet 数值索引缓存**：
