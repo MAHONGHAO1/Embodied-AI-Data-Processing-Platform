@@ -242,3 +242,149 @@ def test_isolated_spike_detection_safety_and_linear_interpolation_export(tmp_pat
     tbl = pq.read_table(out_dir / "data" / "chunk-000" / "file-000.parquet")
     exported_states = tbl.column("observation.state").to_pylist()
     assert abs(float(exported_states[12][3]) - expected_ep0_f12_d3) < 1e-4
+
+
+def test_per_frame_2d_calibration_matrices_microsecond_ts_and_depth_render(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """P1-2 & P1-3 & P2-4 regression: (3,3)/(4,4) matrices must not break per-frame detection; us timestamps scale cleanly."""
+    monkeypatch.setenv("ROBODATA_HOME", str(tmp_path / "home"))
+    ds_root = tmp_path / "mc_calib"
+    ep_dir = ds_root / "0"
+    ep_dir.mkdir(parents=True)
+    for f in range(20):
+        with h5py.File(ep_dir / f"{f}.hdf5", "w") as hf:
+            hf.create_dataset("puppet/joint_position", data=np.full(16, f * 0.02, dtype=np.float32))
+            hf.create_dataset("master/joint_position", data=np.full(16, f * 0.02 + 0.005, dtype=np.float32))
+            # Unix microsecond timestamps (~1.73e15), 20 FPS -> 50,000 us per frame
+            hf.create_dataset("timestamps", data=np.int64(1_733_600_000_000_000 + f * 50_000))
+            hf.create_dataset("camera_intrinsics", data=np.eye(3, dtype=np.float32))
+            hf.create_dataset("camera_extrinsics", data=np.eye(4, dtype=np.float32))
+            hf.create_dataset("observations/rgb_images/camera_0", data=np.void(_make_jpeg_bytes((f * 10, 120, 80))))
+            hf.create_dataset("observations/depth_images/camera_1", data=np.linspace(500, 4000, 48 * 64, dtype=np.uint16).reshape(48, 64))
+
+    probe = probe_hdf5(ds_root)
+    assert probe["layout"] == "hdf5_per_frame_dir"
+    assert probe["preset"] == "matching_cable_hdf5"
+
+    mgr = StudioManager()
+    sess = mgr.open_dataset(kind="local", path=str(ds_root), start_deep_scan=False)
+    ep = sess.snapshot()["episodes"][0]
+    assert ep["row_count"] == 20
+    assert abs(ep["duration_s"] - 0.95) < 0.02
+    assert "timestamp_interval" not in {i["rule"] for i in ep["issues"]}
+
+    # Explicitly verify 16-bit depth rendering is not clipped to solid white 255
+    loaded_depth = load_hdf5_dataset(
+        ds_root,
+        {**probe["suggested_mapping"], "camera_keys": ["observations/depth_images/camera_1"]},
+    )
+    depth_rgb = loaded_depth["episodes"][0]["frame_providers"]["observation.images.camera_1"].get_rgb(0)
+    assert int(depth_rgb.min()) < 100 and int(depth_rgb.max()) > 200
+
+
+def test_deep_scan_all_corrupt_frames_emits_video_decode_error(tmp_path: Path):
+    """P1-4 regression: if all sampled frames fail to decode, Stage-2 MUST emit video_decode error (never silent PASS)."""
+    from robodata.studio.formats import PerFrameHdf5FrameProvider, inspect_frame_provider_deep
+
+    ep_dir = tmp_path / "bad_frames"
+    ep_dir.mkdir()
+    files = []
+    for f in range(10):
+        p = ep_dir / f"{f}.hdf5"
+        with h5py.File(p, "w") as hf:
+            hf.create_dataset("observations/rgb_images/camera_0", data=np.void(b"\xff\xd8corrupt_not_valid_jpeg"))
+        files.append(p)
+
+    prov = PerFrameHdf5FrameProvider(files, "observations/rgb_images/camera_0", compressed=True, width=64, height=48)
+    res = inspect_frame_provider_deep(prov, camera_name="observation.images.camera_0", expected_frames=10, fps=20.0)
+    assert any(it["rule"] == "video_decode" and it["severity"] == "error" for it in res["issues"])
+
+
+def test_v131_stale_mapping_and_recipe_upgrade_isolation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """P0-4 regression: legacy v1.3.1 saved_mapping (no _layout, fps=30, stale keys) & old recipe must not hijack v1.4.0."""
+    from robodata.studio.curation import save_recipe
+    from robodata.studio.formats import save_mapping
+    import hashlib
+
+    monkeypatch.setenv("ROBODATA_HOME", str(tmp_path / "home"))
+    ds_root = _create_matching_cable_fixture(tmp_path / "mc_upgrade", episodes={"68": 24})
+    ep68 = ds_root / "68"
+
+    # Plant stale v1.3.1 mapping (no _layout, fps=30, includes depth & bogus key) + stale recipe dropping ep 0
+    save_mapping(
+        ep68,
+        {"state_key": "nonexistent/old_key", "action_key": "master/joint_position", "camera_keys": ["observations/depth_images/camera_1"], "fps": 30.0},
+    )
+    legacy_recipe_id = hashlib.sha256(f"hdf5:{ep68.resolve()}".encode("utf-8")).hexdigest()[:16]
+    save_recipe({"session_id": legacy_recipe_id, "source_root": str(ep68), "decisions": {"0": "drop"}, "trims": {}})
+
+    mgr = StudioManager()
+    sess = mgr.open_dataset(kind="local", path=str(ep68), start_deep_scan=False)
+    snap = sess.snapshot()
+    assert snap["fps"] == 20.0
+    assert len(snap["episodes"]) == 1
+    assert snap["recipe"]["decisions"] == {}
+
+
+def test_spike_resolution_exact_keys_detail_insights_and_batch_drop_guard(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """P0-1, P0-3, P0-5, P2-3 regression: exact (col,frame,dim) matching, adjacent rejection, waveform & batch drop guard."""
+    from robodata.studio.curation import normalize_spike_repairs
+    from robodata.studio.metrics import are_episode_spikes_resolved
+
+    monkeypatch.setenv("ROBODATA_HOME", str(tmp_path / "home"))
+
+    # Adjacent frames on same (col, dim) must be rejected by normalize_spike_repairs
+    cleaned = normalize_spike_repairs(
+        [
+            {"column": "observation.state", "frame": 10, "dims": [1]},
+            {"column": "observation.state", "frame": 11, "dims": [1]},
+            {"column": "observation.state", "frame": 20, "dims": [2]},
+        ],
+        n_frames=40,
+    )
+    assert cleaned == [{"column": "observation.state", "frame": 20, "dims": [2]}]
+
+    # Multi-column same-frame spike: repairing only state must NOT resolve action spike
+    fake_ep = {
+        "metrics": {
+            "spike_frames": [12],
+            "spike_targets": [
+                {"column": "observation.state", "frame": 12, "dims": [3]},
+                {"column": "action", "frame": 12, "dims": [3]},
+            ],
+        }
+    }
+    assert are_episode_spikes_resolved(fake_ep, [{"column": "observation.state", "frame": 12, "dims": [3]}]) is False
+    assert are_episode_spikes_resolved(
+        fake_ep,
+        [
+            {"column": "observation.state", "frame": 12, "dims": [3]},
+            {"column": "action", "frame": 12, "dims": [3]},
+        ],
+    ) is True
+
+    # End-to-end: repair spikes -> episode_detail waveform is smoothed & batch drop_hard_errors preserves repaired ep!
+    ds_root = _create_matching_cable_fixture(tmp_path / "mc_full", episodes={"68": 24, "70": 20}, inject_spike_ep="68")
+    mgr = StudioManager()
+    sess = mgr.open_dataset(kind="local", path=str(ds_root), start_deep_scan=False)
+    detail_before = sess.episode_detail(0)
+    assert detail_before["state_series"][3][12] > 10.0
+
+    mgr.batch_action(sess.session_id, action="repair_all_spikes")
+    detail_after = sess.episode_detail(0)
+    expected_mid = 0.5 * (detail_before["state_series"][3][11] + detail_before["state_series"][3][13])
+    assert abs(detail_after["state_series"][3][12] - expected_mid) < 1e-3
+    assert len(detail_after["spike_repairs"]) >= 2
+
+    # Batch drop_hard_errors & drop_below_score must NOT drop the repaired episode!
+    drop_res = mgr.batch_action(sess.session_id, action="drop_hard_errors")
+    assert drop_res["affected"] == 0
+    assert drop_res["summary"]["dropped_count"] == 0
+
+    # Insights must reflect repaired matrix (cache invalidated & no spike distortion)
+    ins = sess.insights()
+    assert ins["active_episodes"] == 2
+

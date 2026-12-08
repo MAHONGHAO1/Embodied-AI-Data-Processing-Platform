@@ -33,11 +33,23 @@ export function MappingModal({
 
   useEffect(() => {
     if (!probe) return;
+    const validNumKeys = new Set(probe.numeric_candidates.map((c) => c.key));
+    const validImgKeys = new Set(probe.image_candidates.map((c) => c.key));
+    const fallbackNum = probe.suggested_mapping.state_key || probe.numeric_candidates[0]?.key || '';
     const base = probe.saved_mapping ?? probe.suggested_mapping;
-    setStateKey(base.state_key || probe.numeric_candidates[0]?.key || '');
-    setActionKey(base.action_key || base.state_key || probe.numeric_candidates[0]?.key || '');
-    setCameraKeys(base.camera_keys ?? probe.image_candidates.map((c) => c.key));
-    setFps(String(base.fps || 20));
+    const safeState = base.state_key && validNumKeys.has(base.state_key) ? base.state_key : fallbackNum;
+    const safeAction =
+      base.action_key && validNumKeys.has(base.action_key)
+        ? base.action_key
+        : probe.suggested_mapping.action_key && validNumKeys.has(probe.suggested_mapping.action_key)
+          ? probe.suggested_mapping.action_key
+          : safeState;
+    const rawCams = base.camera_keys ?? probe.suggested_mapping.camera_keys ?? probe.image_candidates.map((c) => c.key);
+    const safeCams = rawCams.filter((k) => validImgKeys.has(k));
+    setStateKey(safeState);
+    setActionKey(safeAction);
+    setCameraKeys(safeCams.length > 0 ? safeCams : probe.suggested_mapping.camera_keys ?? []);
+    setFps(String(base.fps || probe.suggested_mapping.fps || 20));
   }, [probe]);
 
   if (!probe) return null;

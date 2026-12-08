@@ -17,6 +17,7 @@ import { cn } from '../../lib/utils';
 import {
   getPlainRuleLabel,
   isEpisodeBadCandidate,
+  isEpisodeSpikesResolved,
   isEpisodeTrimCandidate,
 } from '../quality';
 import type { DecisionState, StudioEpisodeDetail, StudioSessionSnapshot } from '../types';
@@ -83,9 +84,9 @@ export function StepVideoReview({
   const issueEpisodes = useMemo(
     () =>
       session.episodes.filter(
-        (ep) => ep.issues.length > 0 || isEpisodeBadCandidate(ep) || isEpisodeTrimCandidate(ep),
+        (ep) => ep.issues.length > 0 || isEpisodeBadCandidate(ep, session.recipe) || isEpisodeTrimCandidate(ep),
       ),
-    [session.episodes],
+    [session.episodes, session.recipe],
   );
 
   const visibleEpisodes = useMemo(() => {
@@ -124,10 +125,17 @@ export function StepVideoReview({
   const primaryTag = useMemo(() => {
     if (!episodeDetail) return '';
     if (curDecision === 'drop') return '已标记剔除';
-    const remaining = episodeDetail.issues.filter((i) => !(curTrim && i.rule === 'head_tail_idle'));
-    if (remaining.length === 0) return curTrim ? '已剪头尾 · 正常' : '检测正常';
+    const spikesFixed = isEpisodeSpikesResolved(episodeDetail, session.recipe);
+    const remaining = episodeDetail.issues.filter(
+      (i) => !(curTrim && i.rule === 'head_tail_idle') && !(spikesFixed && i.rule === 'signal_step_spike'),
+    );
+    if (remaining.length === 0) {
+      if (spikesFixed && curTrim) return '已修飞点+剪头尾 · 正常';
+      if (spikesFixed) return '已修飞点 · 正常';
+      return curTrim ? '已剪头尾 · 正常' : '检测正常';
+    }
     return getPlainRuleLabel(remaining[0].rule, remaining[0].label);
-  }, [episodeDetail, curDecision, curTrim]);
+  }, [episodeDetail, curDecision, curTrim, session.recipe]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">

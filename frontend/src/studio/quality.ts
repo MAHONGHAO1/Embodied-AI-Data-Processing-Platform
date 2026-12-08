@@ -17,9 +17,12 @@ export type StudioUiMode = 'simple' | 'pro';
 export const PLAIN_RULE_LABELS: Record<string, string> = {
   required_fields: '缺少必要数据列',
   row_count: '帧数记录对不上',
+  episode_identity: '轨迹编号错乱',
   episode_index_consistent: '轨迹编号错乱',
+  frame_index: '画面序号跳帧或重复',
   frame_index_monotonic: '画面序号跳帧或重复',
   timestamp_monotonic: '时间戳倒退或乱序',
+  timestamp_interval: '采集画面明显卡顿掉帧',
   timestamp_gap: '采集画面明显卡顿掉帧',
   vector_shape: '关节数据维度不一致',
   numeric_finite: '数据里混入了坏数值',
@@ -39,7 +42,9 @@ const SYNC_VISION_RULES = new Set([
   'video_frame_count',
   'camera_blackout_or_freeze',
   'timestamp_monotonic',
+  'timestamp_interval',
   'timestamp_gap',
+  'frame_index',
   'frame_index_monotonic',
 ]);
 
@@ -54,6 +59,7 @@ const ACTION_QUALITY_RULES = new Set([
 const FORMAT_INTEGRITY_RULES = new Set([
   'required_fields',
   'row_count',
+  'episode_identity',
   'episode_index_consistent',
   'vector_shape',
   'numeric_finite',
@@ -125,12 +131,14 @@ function scoreSingleEpisodeDimension(
   ep: StudioEpisodeSummary,
   ruleSet: Set<string>,
   trimmed: boolean,
+  spikesResolved = false,
 ): { score: number; affected: boolean } {
   let score = 100;
   let affected = false;
   for (const iss of ep.issues) {
     if (!ruleSet.has(iss.rule)) continue;
     if (trimmed && iss.rule === 'head_tail_idle') continue;
+    if (spikesResolved && iss.rule === 'signal_step_spike') continue;
     affected = true;
     if (iss.severity === 'error') {
       score -= 45;
@@ -205,7 +213,8 @@ export function computeDimensionScores(
     if (kept.length > 0) {
       for (const ep of kept) {
         const isTrimmed = Boolean(trims[String(ep.episode_index)]);
-        const r = scoreSingleEpisodeDimension(ep, def.rules, isTrimmed);
+        const spikesFixed = isEpisodeSpikesResolved(ep, recipe);
+        const r = scoreSingleEpisodeDimension(ep, def.rules, isTrimmed, spikesFixed);
         sumAfter += r.score;
         if (r.affected) affectedAfter += 1;
       }
@@ -265,8 +274,64 @@ export interface DatasetOverviewStats {
   issueBreakdown: Array<{ rule: string; label: string; count: number; severity: 'error' | 'warning' }>;
 }
 
-export function isEpisodeBadCandidate(ep: StudioEpisodeSummary): boolean {
-  return ep.grade === 'error' || ep.score < 70 || ep.issues.some((i) => i.rule === 'camera_blackout_or_freeze');
+export function isEpisodeSpikesResolved(ep: StudioEpisodeSummary, recipe?: StudioRecipe): boolean {
+  const reps = recipe?.spike_repairs?.[String(ep.episode_index)];
+  if (!reps || reps.length === 0) return false;
+  const targets = ep.metrics?.spike_targets;
+  if (targets && targets.length > 0) {
+    const repairedKeys = new Set<string>();
+    for (const r of reps) {
+      for (const d of r.dims || []) {
+        repairedKeys.add(`${r.column}:${r.frame}:${d}`);
+      }
+    }
+    for (const t of targets) {
+      for (const d of t.dims || []) {
+        if (!repairedKeys.has(`${t.column}:${t.frame}:${d}`)) return false;
+      }
+    }
+    return true;
+  }
+  const spikeFrames = ep.metrics?.spike_frames || [];
+  if (spikeFrames.length === 0) return false;
+  const repairedSet = new Set(reps.map((r) => r.frame));
+  return spikeFrames.every((f) => repairedSet.has(f));
+}
+
+export function getEffectiveEpisodeStatus(
+  ep: StudioEpisodeSummary,
+  recipe?: StudioRecipe,
+): { score: number; grade: 'error' | 'warn' | 'good'; spikesResolved: boolean } {
+  const key = String(ep.episode_index);
+  const isTrimmed = Boolean(recipe?.trims?.[key]);
+  const spikesResolved = isEpisodeSpikesResolved(ep, recipe);
+  let score = ep.score;
+
+  if (isTrimmed && ep.metrics?.head_tail_idle_flagged) {
+    const penalty = Math.min(22, Math.max(6, (ep.metrics.idle_ratio ?? 0) * 45));
+    score = Math.min(100, Math.round(score + penalty));
+  }
+  const hardRules = new Set(ep.issues.filter((i) => i.severity === 'error').map((i) => i.rule));
+  const remainingHard = new Set(hardRules);
+  if (spikesResolved && hardRules.has('signal_step_spike')) {
+    score = Math.min(100, score + (hardRules.size === 1 ? 35 : 15));
+    remainingHard.delete('signal_step_spike');
+  }
+  let grade: 'error' | 'warn' | 'good' = 'good';
+  if (remainingHard.size > 0) {
+    grade = 'error';
+  } else {
+    const hasWarn = ep.issues.some(
+      (i) => i.severity === 'warning' && !(isTrimmed && i.rule === 'head_tail_idle'),
+    );
+    grade = hasWarn || score < 80 ? 'warn' : 'good';
+  }
+  return { score, grade, spikesResolved };
+}
+
+export function isEpisodeBadCandidate(ep: StudioEpisodeSummary, recipe?: StudioRecipe): boolean {
+  const { score, grade } = getEffectiveEpisodeStatus(ep, recipe);
+  return grade === 'error' || score < 70 || ep.issues.some((i) => i.rule === 'camera_blackout_or_freeze');
 }
 
 export function isEpisodeTrimCandidate(ep: StudioEpisodeSummary): boolean {
@@ -275,15 +340,6 @@ export function isEpisodeTrimCandidate(ep: StudioEpisodeSummary): boolean {
 
 export function isEpisodeSpikeRepairable(ep: StudioEpisodeSummary): boolean {
   return (ep.metrics?.repairable_spikes?.length ?? 0) > 0;
-}
-
-export function isEpisodeSpikesResolved(ep: StudioEpisodeSummary, recipe: StudioRecipe): boolean {
-  const reps = recipe.spike_repairs?.[String(ep.episode_index)];
-  if (!reps || reps.length === 0) return false;
-  const spikeFrames = ep.metrics?.spike_frames || [];
-  if (spikeFrames.length === 0) return false;
-  const repairedSet = new Set(reps.map((r) => r.frame));
-  return spikeFrames.every((f) => repairedSet.has(f));
 }
 
 export function computeDatasetOverviewStats(session: StudioSessionSnapshot): DatasetOverviewStats {
@@ -305,6 +361,7 @@ export function computeDatasetOverviewStats(session: StudioSessionSnapshot): Dat
   let totalDurationS = 0;
   const tasks = new Set<string>();
   const ruleCounts = new Map<string, { label: string; count: number; severity: 'error' | 'warning' }>();
+  const activeHardRuleCounts = new Map<string, { label: string; count: number }>();
 
   for (const ep of session.episodes) {
     const key = String(ep.episode_index);
@@ -316,7 +373,8 @@ export function computeDatasetOverviewStats(session: StudioSessionSnapshot): Dat
     const effectiveTask = (taskOverrides[key] ?? ep.task ?? '').trim();
     if (effectiveTask) tasks.add(effectiveTask);
 
-    const bad = isEpisodeBadCandidate(ep);
+    const eff = getEffectiveEpisodeStatus(ep, session.recipe);
+    const bad = isEpisodeBadCandidate(ep, session.recipe);
     const trimCand = isEpisodeTrimCandidate(ep);
     const spikeCand = isEpisodeSpikeRepairable(ep);
 
@@ -325,16 +383,21 @@ export function computeDatasetOverviewStats(session: StudioSessionSnapshot): Dat
       if (!isDropped && !isRepaired) spikeRepairUnappliedCount += 1;
     }
 
+    if (trimCand) {
+      const inF = ep.metrics.suggested_trim_in ?? 0;
+      const outF = ep.metrics.suggested_trim_out ?? Math.max(0, ep.row_count - 1);
+      if (!bad) {
+        trimCandidateCount += 1;
+        trimSavingsFrames += Math.max(0, ep.row_count - (outF - inF + 1));
+      }
+      // Track unapplied trims independently so episodes with both a repairable spike & idle ends are not skipped
+      if (!isDropped && !isTrimmed) trimUnappliedCount += 1;
+    }
+
     if (bad) {
       badCandidateCount += 1;
       if (!isDropped) badUndroppedCount += 1;
-    } else if (trimCand) {
-      trimCandidateCount += 1;
-      const inF = ep.metrics.suggested_trim_in ?? 0;
-      const outF = ep.metrics.suggested_trim_out ?? Math.max(0, ep.row_count - 1);
-      trimSavingsFrames += Math.max(0, ep.row_count - (outF - inF + 1));
-      if (!isDropped && !isTrimmed) trimUnappliedCount += 1;
-    } else if (ep.grade === 'good') {
+    } else if (!trimCand && eff.grade === 'good') {
       healthyCount += 1;
     }
 
@@ -342,15 +405,21 @@ export function computeDatasetOverviewStats(session: StudioSessionSnapshot): Dat
     for (const iss of ep.issues) {
       if (seenInEp.has(iss.rule)) continue;
       seenInEp.add(iss.rule);
+      const label = getPlainRuleLabel(iss.rule, iss.label);
       const prev = ruleCounts.get(iss.rule);
       if (prev) {
         prev.count += 1;
       } else {
-        ruleCounts.set(iss.rule, {
-          label: getPlainRuleLabel(iss.rule, iss.label),
-          count: 1,
-          severity: iss.severity,
-        });
+        ruleCounts.set(iss.rule, { label, count: 1, severity: iss.severity });
+      }
+      if (
+        iss.severity === 'error' &&
+        !isDropped &&
+        !(iss.rule === 'signal_step_spike' && eff.spikesResolved)
+      ) {
+        const cur = activeHardRuleCounts.get(iss.rule);
+        if (cur) cur.count += 1;
+        else activeHardRuleCounts.set(iss.rule, { label, count: 1 });
       }
     }
   }
@@ -362,7 +431,10 @@ export function computeDatasetOverviewStats(session: StudioSessionSnapshot): Dat
   let systemicHardError: SystemicHardErrorAlert | null = null;
   const totalEps = session.episodes.length;
   if (totalEps >= 2) {
-    const topHard = issueBreakdown.find((item) => item.severity === 'error');
+    const sortedActiveHard = Array.from(activeHardRuleCounts.entries())
+      .map(([rule, info]) => ({ rule, ...info }))
+      .sort((a, b) => b.count - a.count);
+    const topHard = sortedActiveHard[0];
     if (topHard && topHard.count / totalEps > 0.5) {
       systemicHardError = {
         rule: topHard.rule,
@@ -467,8 +539,8 @@ const RULE_BOARD_DEFS: Array<{
   { rule: 'video_frame_count', shortLabel: '音画帧对齐', category: 'sync', severity: 'error' },
   { rule: 'camera_blackout_or_freeze', shortLabel: '黑屏/冻帧', category: 'sync', severity: 'warning' },
   { rule: 'timestamp_monotonic', shortLabel: '时间单调性', category: 'sync', severity: 'error' },
-  { rule: 'timestamp_gap', shortLabel: '采样间隔', category: 'sync', severity: 'error' },
-  { rule: 'frame_index_monotonic', shortLabel: '帧号连续', category: 'sync', severity: 'error' },
+  { rule: 'timestamp_interval', shortLabel: '采样间隔', category: 'sync', severity: 'error' },
+  { rule: 'frame_index', shortLabel: '帧号连续', category: 'sync', severity: 'error' },
   // Action Quality (5)
   { rule: 'head_tail_idle', shortLabel: '头尾发呆', category: 'action', severity: 'warning' },
   { rule: 'high_action_jerk', shortLabel: '动作抖动', category: 'action', severity: 'warning' },
@@ -478,7 +550,7 @@ const RULE_BOARD_DEFS: Array<{
   // Format Integrity (6)
   { rule: 'required_fields', shortLabel: '必需字段', category: 'format', severity: 'error' },
   { rule: 'row_count', shortLabel: '行数匹配', category: 'format', severity: 'error' },
-  { rule: 'episode_index_consistent', shortLabel: '编号一致', category: 'format', severity: 'error' },
+  { rule: 'episode_identity', shortLabel: '编号一致', category: 'format', severity: 'error' },
   { rule: 'vector_shape', shortLabel: '维度统一', category: 'format', severity: 'error' },
   { rule: 'numeric_finite', shortLabel: '无NaN坏值', category: 'format', severity: 'error' },
   { rule: 'metadata_consistency', shortLabel: '元数据一致', category: 'format', severity: 'error' },

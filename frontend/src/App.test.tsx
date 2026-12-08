@@ -613,7 +613,7 @@ describe('RoboData Studio Single-Screen Workbench', () => {
     expect(patchedPayloads[0].decisions).toBeUndefined();
     expect(patchedPayloads[0].spike_repairs).toBeTruthy();
 
-    // 4. Manually checking dropBad with >=20% bad episodes triggers mass-drop confirmation dialog
+    // 4. After ep 1's spike is repaired, ONLY ep 3 remains bad (ep 1 is saved and NOT dropped!)
     fireEvent.click(dropCheckbox);
     expect(dropCheckbox.checked).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: /一键自动修好/ }));
@@ -621,11 +621,11 @@ describe('RoboData Studio Single-Screen Workbench', () => {
     // Still not dropped before confirmation
     expect(patchedPayloads.length).toBe(1);
 
-    // Confirming mass-drop then sends decisions patch
-    fireEvent.click(screen.getByRole('button', { name: /确认剔除 2 条/ }));
+    // Confirming mass-drop ONLY drops ep 3 (1/3 = 33% >= 20%), preserving repaired ep 1!
+    fireEvent.click(screen.getByRole('button', { name: /确认剔除 1 条/ }));
     await waitFor(() => {
       expect(patchedPayloads.length).toBe(2);
     });
-    expect(patchedPayloads[1].decisions).toEqual({ '1': 'drop', '3': 'drop' });
+    expect(patchedPayloads[1].decisions).toEqual({ '3': 'drop' });
   });
 });

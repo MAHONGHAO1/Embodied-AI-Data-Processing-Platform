@@ -176,6 +176,143 @@ def _detect_signal_spikes(matrix: np.ndarray, max_step_delta: float = 0.0) -> li
     return findings
 
 
+def detect_all_spike_targets(
+    state: np.ndarray | None,
+    action: np.ndarray | None,
+    *,
+    max_step_delta: float = 0.0,
+) -> list[dict[str, Any]]:
+    """Return full (untruncated) list of detected spike (column, frame, dims) targets for exact resolution checks."""
+    targets: list[dict[str, Any]] = []
+    for col_name, mat in (("observation.state", state), ("action", action)):
+        if mat is None or mat.ndim != 2 or mat.shape[0] < 3 or mat.shape[1] == 0:
+            continue
+        if not np.isfinite(mat).all():
+            continue
+        diffs = np.abs(np.diff(mat, axis=0))
+        row_dims: dict[int, set[int]] = {}
+
+        if max_step_delta > 0:
+            exceed_r, exceed_d = np.nonzero(diffs > max_step_delta)
+            for r, d in zip(exceed_r.tolist(), exceed_d.tolist()):
+                row_dims.setdefault(int(r + 1), set()).add(int(d))
+
+        if mat.shape[0] >= 5:
+            in_jump = diffs[:-1]
+            out_jump = diffs[1:]
+            bridge = np.abs(mat[2:] - mat[:-2])
+            min_edge = np.minimum(in_jump, out_jump)
+            bilateral = (min_edge >= 2.5) & (min_edge > np.maximum(bridge * 5.0, 1e-4))
+            edge_is_candidate = np.zeros_like(diffs, dtype=bool)
+            edge_is_candidate[:-1] |= bilateral
+            edge_is_candidate[1:] |= bilateral
+            baseline = np.empty(mat.shape[1], dtype=np.float64)
+            for d in range(mat.shape[1]):
+                clean_edges = diffs[~edge_is_candidate[:, d], d]
+                baseline[d] = float(np.median(clean_edges)) if clean_edges.size > 0 else float(np.median(diffs[:, d]))
+            scale = np.maximum(baseline, 1e-3)
+            chan_span = np.ptp(mat, axis=0)
+            spike_mask = bilateral & (
+                min_edge > np.maximum.reduce([scale * 15.0, np.full_like(scale, 2.5), chan_span * 0.08])
+            )
+            hit_r, hit_d = np.nonzero(spike_mask)
+            for r, d in zip(hit_r.tolist(), hit_d.tolist()):
+                row_dims.setdefault(int(r + 1), set()).add(int(d))
+
+        for frame_idx, dims in sorted(row_dims.items()):
+            targets.append({"column": col_name, "frame": frame_idx, "dims": sorted(dims)})
+    return targets
+
+
+def are_episode_spikes_resolved(
+    ep: dict[str, Any],
+    repairs: list[dict[str, Any]] | None,
+) -> bool:
+    """Strictly verify every detected (column, frame, dim) spike in `ep` is covered by `repairs`."""
+    if not repairs:
+        return False
+    metrics = ep.get("metrics") or {}
+    repaired_keys: set[tuple[str, int, int]] = set()
+    repaired_frames: set[int] = set()
+    for item in repairs:
+        if not isinstance(item, dict):
+            continue
+        col = str(item.get("column") or "")
+        try:
+            frame = int(item.get("frame", -1))
+        except (TypeError, ValueError):
+            continue
+        dims = item.get("dims")
+        if frame < 1 or not isinstance(dims, list):
+            continue
+        repaired_frames.add(frame)
+        for d in dims:
+            if not isinstance(d, bool):
+                try:
+                    repaired_keys.add((col, frame, int(d)))
+                except (TypeError, ValueError):
+                    pass
+
+    spike_targets = metrics.get("spike_targets")
+    if isinstance(spike_targets, list) and spike_targets:
+        required_keys: set[tuple[str, int, int]] = set()
+        for tgt in spike_targets:
+            if not isinstance(tgt, dict):
+                continue
+            col = str(tgt.get("column") or "")
+            frame = int(tgt.get("frame", -1))
+            for d in (tgt.get("dims") or []):
+                required_keys.add((col, frame, int(d)))
+        return bool(required_keys) and required_keys.issubset(repaired_keys)
+
+    # Legacy fallback for older cached summaries without spike_targets
+    ep_spike_frames = {int(f) for f in (metrics.get("spike_frames") or [])}
+    return bool(ep_spike_frames) and ep_spike_frames.issubset(repaired_frames)
+
+
+def effective_episode_score_and_grade(
+    ep: dict[str, Any],
+    recipe: dict[str, Any],
+) -> tuple[int, str]:
+    """Compute effective (score, grade) for an episode after applying active trims & spike_repairs."""
+    key = str(ep.get("episode_index"))
+    ep_score = int(ep.get("score", 100))
+    n_frames = int(ep.get("row_count", 0))
+    trims = recipe.get("trims") or {}
+    spike_repairs_map = recipe.get("spike_repairs") or {}
+
+    trim = trims.get(key)
+    if trim and len(trim) == 2 and n_frames > 0:
+        t_in = max(0, min(n_frames - 1, int(trim[0])))
+        t_out = max(t_in, min(n_frames - 1, int(trim[1])))
+        cut = max(0, n_frames - (t_out - t_in + 1))
+        if cut > 0 and (ep.get("metrics") or {}).get("head_tail_idle_flagged"):
+            ep_score = min(100, ep_score + min(18, int(round((cut / max(1, n_frames)) * 40))))
+
+    spikes_resolved = are_episode_spikes_resolved(ep, spike_repairs_map.get(key))
+    hard_rules = {
+        str(it.get("rule"))
+        for it in (ep.get("issues") or [])
+        if it.get("severity") == "error"
+    }
+    remaining_hard = set(hard_rules)
+    if spikes_resolved and "signal_step_spike" in hard_rules:
+        bonus = 35 if len(hard_rules) == 1 else 15
+        ep_score = min(100, ep_score + bonus)
+        remaining_hard.discard("signal_step_spike")
+
+    if remaining_hard:
+        grade = "error"
+    else:
+        remaining_warn = any(
+            it.get("severity") == "warning"
+            and not (it.get("rule") == "head_tail_idle" and bool(trim))
+            for it in (ep.get("issues") or [])
+        )
+        grade = "warn" if (remaining_warn or ep_score < 80) else "good"
+    return ep_score, grade
+
+
 def detect_repairable_spikes(
     state: np.ndarray | None,
     action: np.ndarray | None,
@@ -739,6 +876,7 @@ def analyze_episode_table(
                     timestamp=ts_at(r),
                     evidence={"column": col_name, **sp},
                 )
+    spike_targets = detect_all_spike_targets(state_mat, action_mat, max_step_delta=max_step_delta)
     repairable_spikes = detect_repairable_spikes(state_mat, action_mat, max_step_delta=max_step_delta)
 
     # 11. NEW Soft Metric #1: head_tail_idle
@@ -795,6 +933,7 @@ def analyze_episode_table(
         "gripper_window_reversals": chatter["window_max_reversals"],
         "gripper_chatter_flagged": chatter["flagged"],
         "spike_frames": sorted(set(spike_frames)),
+        "spike_targets": spike_targets,
         "repairable_spikes": repairable_spikes,
         "repairable_spike_count": len(repairable_spikes),
         "camera_blackout_frames": [],

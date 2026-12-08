@@ -135,9 +135,13 @@ def load_saved_mapping(root: Path, cache_root: Path | None = None) -> dict[str, 
 
 def save_mapping(root: Path, mapping: dict[str, Any], cache_root: Path | None = None) -> Path:
     path = _mapping_path(root, cache_root)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(mapping, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp.replace(path)
+    tmp = path.with_name(f"{path.stem}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        tmp.write_text(json.dumps(mapping, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(path)
+    finally:
+        if tmp.exists():
+            tmp.unlink(missing_ok=True)
     return path
 
 
@@ -164,7 +168,12 @@ def _normalize_rgb_frame(arr: np.ndarray) -> np.ndarray:
     elif a.ndim == 3 and a.shape[2] == 4:
         a = a[:, :, :3]
     if a.dtype != np.uint8:
-        if np.issubdtype(a.dtype, np.floating) and float(np.nanmax(a)) <= 1.05:
+        if a.dtype == np.uint16:
+            # Linearly scale 16-bit depth/IR images into visible [0, 255] grayscale
+            hi = float(np.percentile(a, 99)) if a.size > 0 else 255.0
+            scale = hi if hi > 255.0 else 255.0
+            a = np.clip((a.astype(np.float32) / max(scale, 1.0)) * 255.0, 0, 255).astype(np.uint8)
+        elif np.issubdtype(a.dtype, np.floating) and float(np.nanmax(a)) <= 1.05:
             a = np.clip(a * 255.0, 0, 255).astype(np.uint8)
         else:
             a = np.clip(a, 0, 255).astype(np.uint8)
@@ -251,7 +260,8 @@ class PerFrameHdf5FrameProvider:
         width: int,
         height: int,
     ):
-        self.frame_files = [Path(p).resolve() for p in frame_files]
+        # Avoid O(E * F * C) Path.resolve() syscalls on Windows; caller supplies absolute paths
+        self.frame_files = [p if isinstance(p, Path) else Path(p) for p in frame_files]
         self.dataset_path = dataset_path
         self.compressed = compressed
         self.frame_count = len(self.frame_files)
@@ -389,11 +399,21 @@ def _classify_single_frame_image_dataset(ds: Any) -> tuple[bool, bool, int, int]
         if shape[0] in (1, 3, 4) and shape[1] >= 16 and shape[2] >= 16:
             return True, False, shape[2], shape[1]
 
-    # 4. 2D grayscale/depth image: (H, W) with H,W >= 16
+    # 4. 2D grayscale/depth image: (H, W) with H,W >= 16 (exclude obvious float state/action tables)
     if len(shape) == 2 and dt.kind in ("u", "i", "f") and shape[0] >= 16 and shape[1] >= 16:
-        return True, False, shape[1], shape[0]
+        name_low = str(getattr(ds, "name", "") or "").lower()
+        looks_numeric_series = (
+            dt.kind == "f"
+            and any(tok in name_low for tok in ("qpos", "qvel", "state", "action", "joint", "eef", "cmd"))
+            and not any(tok in name_low for tok in ("depth", "image", "rgb", "cam", "mask"))
+        )
+        if not looks_numeric_series:
+            return True, False, shape[1], shape[0]
 
     return False, False, 0, 0
+
+
+_NON_SERIES_2D_TOKENS = ("intrinsic", "extrinsic", "transform", "matrix", "calib", "tactile", "depth", "image", "mask")
 
 
 def _is_single_frame_hdf5_file(file_path: Path) -> bool:
@@ -402,12 +422,13 @@ def _is_single_frame_hdf5_file(file_path: Path) -> bool:
     has_multi_frame = False
     has_single_frame_signal = False
 
-    def visit(_name: str, obj: Any) -> None:
+    def visit(name: str, obj: Any) -> None:
         nonlocal has_multi_frame, has_single_frame_signal
         if has_multi_frame or not isinstance(obj, h5py.Dataset):
             return
         shape = tuple(int(x) for x in obj.shape)
         dt = obj.dtype
+        name_low = name.lower()
 
         # Multi-frame 4D image sequence: (T>1, H, W, C) or (T>1, C, H, W)
         if len(shape) == 4 and shape[0] > 1 and dt.kind in ("u", "f"):
@@ -426,14 +447,20 @@ def _is_single_frame_hdf5_file(file_path: Path) -> bool:
                     has_multi_frame = True
                     return
 
-        # Multi-frame 2D numeric time series: (T>1, D) where D is a plausible state/action dim (not a 2D image)
-        if len(shape) == 2 and shape[0] > 1 and dt.kind in ("f", "i", "u"):
-            if not (shape[0] >= 16 and shape[1] >= 16 and dt.kind == "u" and dt.itemsize in (1, 2)):
-                if shape[1] < 16 or shape[0] > 1:
-                    # Distinguish (H>=64, W>=64) float/int depth maps from (T, D) vectors
-                    if not (shape[0] >= 64 and shape[1] >= 64):
-                        has_multi_frame = True
-                        return
+        # Multi-frame 2D numeric time series: (T>=5, D) while ignoring small 2D matrices ((3,3)/(4,4)),
+        # calibration/tactile grids, and 2D depth/grayscale images.
+        if len(shape) == 2 and shape[0] >= 5 and dt.kind in ("f", "i", "u"):
+            is_u_image = shape[0] >= 16 and shape[1] >= 16 and dt.kind == "u" and dt.itemsize in (1, 2)
+            is_large_depth = (
+                shape[0] >= 64
+                and shape[1] >= 64
+                and any(tok in name_low for tok in ("depth", "image", "mask", "rgb", "cam"))
+            )
+            is_non_series = any(tok in name_low for tok in _NON_SERIES_2D_TOKENS)
+            is_small_square = shape[0] == shape[1] and shape[0] <= 16
+            if not (is_u_image or is_large_depth or is_non_series or is_small_square):
+                has_multi_frame = True
+                return
 
         is_img, _, _, _ = _classify_single_frame_image_dataset(obj)
         if is_img:
@@ -502,6 +529,39 @@ def _scan_per_frame_hdf5(sample_file: Path, frame_count: int) -> tuple[list[dict
     return numeric, images
 
 
+def _any_sample_is_single_frame(files: list[Path], max_tries: int = 3) -> bool:
+    """Probe up to `max_tries` files so one corrupt 0-byte first frame cannot break layout detection."""
+    for fpath in files[:max_tries]:
+        try:
+            if fpath.stat().st_size == 0:
+                continue
+        except OSError:
+            continue
+        if _is_single_frame_hdf5_file(fpath):
+            return True
+    return False
+
+
+def _scan_hdf5_files_fast(directory: Path) -> list[Path]:
+    """Enumerate direct .hdf5/.h5 files via os.scandir without redundant per-file stat() calls."""
+    found: list[Path] = []
+    try:
+        with os.scandir(directory) as it:
+            for entry in it:
+                name_l = entry.name.lower()
+                if not name_l.endswith((".hdf5", ".h5")):
+                    continue
+                try:
+                    if entry.is_file(follow_symlinks=True):
+                        found.append(directory / entry.name)
+                except OSError:
+                    continue
+    except OSError:
+        return []
+    found.sort(key=lambda p: _natural_sort_key(p.name))
+    return found
+
+
 def _discover_per_frame_hdf5_episodes(root: Path) -> tuple[str, list[tuple[str, list[Path]]]] | None:
     """Detect per-frame HDF5 layouts:
       - 'hdf5_per_frame_dir': root/<ep_dir>/<frame>.hdf5 (multiple episodes)
@@ -512,35 +572,35 @@ def _discover_per_frame_hdf5_episodes(root: Path) -> tuple[str, list[tuple[str, 
     if not resolved.is_dir():
         return None
 
-    direct_files = sorted(
-        [p for p in resolved.iterdir() if p.is_file() and p.suffix.lower() in {".hdf5", ".h5"}],
-        key=lambda p: _natural_sort_key(p.name),
-    )
-    if direct_files:
-        if len(direct_files) >= 2 and _is_single_frame_hdf5_file(direct_files[0]):
-            return "hdf5_per_frame_single", [(resolved.name, direct_files)]
-        return None
+    direct_files = _scan_hdf5_files_fast(resolved)
+    if len(direct_files) >= 2 and _any_sample_is_single_frame(direct_files):
+        return "hdf5_per_frame_single", [(resolved.name, direct_files)]
 
-    subdirs = sorted(
-        [p for p in resolved.iterdir() if p.is_dir() and not p.name.startswith(".")],
-        key=lambda p: _natural_sort_key(p.name),
-    )
+    subdirs: list[Path] = []
+    try:
+        with os.scandir(resolved) as it:
+            for entry in it:
+                if entry.name.startswith("."):
+                    continue
+                try:
+                    if entry.is_dir(follow_symlinks=True):
+                        subdirs.append(resolved / entry.name)
+                except OSError:
+                    continue
+    except OSError:
+        return None
+    subdirs.sort(key=lambda p: _natural_sort_key(p.name))
+
     grouped: list[tuple[str, list[Path]]] = []
     for sub in subdirs:
-        sub_files = sorted(
-            [p for p in sub.iterdir() if p.is_file() and p.suffix.lower() in {".hdf5", ".h5"}],
-            key=lambda p: _natural_sort_key(p.name),
-        )
+        sub_files = _scan_hdf5_files_fast(sub)
         if sub_files:
             grouped.append((sub.name, sub_files))
 
-    if not grouped:
-        return None
-
-    # Confirm the first subdir's files are per-frame HDF5s (if not, caller falls back to flat multi-frame dir)
-    first_files = grouped[0][1]
-    if _is_single_frame_hdf5_file(first_files[0]):
-        return "hdf5_per_frame_dir", grouped
+    if grouped and _any_sample_is_single_frame(grouped[0][1]):
+        # Prefer per-frame episode subdirs even if 1 stray metadata .hdf5 exists at root
+        if len(direct_files) <= 1:
+            return "hdf5_per_frame_dir", grouped
     return None
 
 
@@ -681,7 +741,16 @@ def probe_hdf5(root: Path) -> dict[str, Any]:
     if per_frame is not None:
         layout, groups = per_frame
         sample_files = groups[0][1]
-        numeric, images = _scan_per_frame_hdf5(sample_files[0], frame_count=len(sample_files))
+        # Pick the first non-empty readable frame file as schema sample
+        sample_file = sample_files[0]
+        for cand_f in sample_files[:3]:
+            try:
+                if cand_f.stat().st_size > 0 and _is_single_frame_hdf5_file(cand_f):
+                    sample_file = cand_f
+                    break
+            except OSError:
+                continue
+        numeric, images = _scan_per_frame_hdf5(sample_file, frame_count=len(sample_files))
         num_keys = {item["key"] for item in numeric}
         img_keys = [item["key"] for item in images]
 
@@ -810,8 +879,11 @@ def probe_hdf5(root: Path) -> dict[str, Any]:
     }
 
 
+_DEFAULT_PER_FRAME_FPS = 20.0
+
+
 def _normalize_per_frame_timestamps(ts_values: list[float], fps: float) -> np.ndarray:
-    """Convert raw per-frame timestamps (sec, ms, or ns) into relative float64 seconds."""
+    """Convert raw per-frame timestamps (sec, ms, us, or ns) into relative float64 seconds."""
     n = len(ts_values)
     if n == 0:
         return np.zeros(0, dtype=np.float64)
@@ -819,10 +891,13 @@ def _normalize_per_frame_timestamps(ts_values: list[float], fps: float) -> np.nd
     if not np.isfinite(arr).all():
         return np.arange(n, dtype=np.float64) / max(fps, 1.0)
     scale = 1.0
-    if abs(arr[0]) > 1e15:
-        scale = 1e9  # Unix nanoseconds
-    elif abs(arr[0]) > 1e12:
-        scale = 1e3  # Unix milliseconds
+    a0 = abs(float(arr[0]))
+    if a0 > 1e17:
+        scale = 1e9  # Unix nanoseconds (~1.7e18)
+    elif a0 > 1e14:
+        scale = 1e6  # Unix microseconds (~1.7e15)
+    elif a0 > 1e11:
+        scale = 1e3  # Unix milliseconds (~1.7e12)
     rel = (arr - arr[0]) / scale
     if n >= 2 and float(rel[-1]) == 0.0 and float(np.ptp(rel)) == 0.0:
         return np.arange(n, dtype=np.float64) / max(fps, 1.0)
@@ -848,16 +923,36 @@ def _per_frame_index_fingerprint(
             first_mtime, last_mtime = 0, 0
         sig_groups.append([ep_name, len(files), files[0].name, files[-1].name, dir_mtime, first_mtime, last_mtime])
     payload = {
-        "v": 1,
+        "v": 2,
         "root": str(Path(root).resolve()),
         "state_key": mapping.get("state_key"),
         "action_key": mapping.get("action_key"),
         "timestamp_key": mapping.get("timestamp_key"),
         "camera_keys": list(mapping.get("camera_keys") or []),
-        "fps": float(mapping.get("fps") or 30.0),
+        "fps": float(mapping.get("fps") or _DEFAULT_PER_FRAME_FPS),
         "groups": sig_groups,
     }
     return hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:24]
+
+
+def _arrow_list_col_to_2d(col: pa.ChunkedArray | pa.Array, dim: int) -> np.ndarray | None:
+    """Fast zero-Python-loop conversion of FixedSizeList/List<float32> Arrow column into (N, D) float32."""
+    try:
+        combined = col.combine_chunks() if isinstance(col, pa.ChunkedArray) else col
+        n = len(combined)
+        if n == 0:
+            return np.zeros((0, dim), dtype=np.float32)
+        if pa.types.is_fixed_size_list(combined.type):
+            flat = combined.values.to_numpy(zero_copy_only=False).astype(np.float32, copy=False)
+            return flat.reshape(n, combined.type.list_size)
+        if pa.types.is_list(combined.type) and dim > 0:
+            offsets = combined.offsets.to_numpy(zero_copy_only=False)
+            if len(offsets) == n + 1 and np.all(np.diff(offsets) == dim):
+                flat = combined.values.to_numpy(zero_copy_only=False).astype(np.float32, copy=False)
+                return flat[offsets[0] : offsets[-1]].reshape(n, dim)
+    except Exception:
+        return None
+    return None
 
 
 def _load_per_frame_hdf5_dataset(
@@ -865,14 +960,18 @@ def _load_per_frame_hdf5_dataset(
     layout: str,
     episode_groups: list[tuple[str, list[Path]]],
     mapping: dict[str, Any],
+    *,
+    max_episodes: int | None = None,
 ) -> dict[str, Any]:
     """Hybrid zero-copy loader for per-frame HDF5 directories with local Parquet numeric cache."""
     h5py = _require_h5py()
+    if max_episodes and max_episodes > 0:
+        episode_groups = episode_groups[:max_episodes]
     state_key = str(mapping.get("state_key") or "").strip()
     action_key = str(mapping.get("action_key") or state_key).strip()
     camera_keys: list[str] = [str(k) for k in (mapping.get("camera_keys") or []) if str(k).strip()]
     timestamp_key = str(mapping.get("timestamp_key") or "").strip() or None
-    fps = float(mapping.get("fps") or 20.0)
+    fps = float(mapping.get("fps") or _DEFAULT_PER_FRAME_FPS)
     if not state_key:
         raise ValueError("请指定状态字段 (state_key)")
 
@@ -902,44 +1001,61 @@ def _load_per_frame_hdf5_dataset(
         try:
             meta = json.loads(cache_meta.read_text(encoding="utf-8"))
             table = pq.read_table(cache_pq)
-            ep_col = table.column("episode_index").to_numpy(zero_copy_only=False)
-            ts_col = table.column("timestamp").to_numpy(zero_copy_only=False)
-            state_col = table.column("state").to_pylist()
-            action_col = table.column("action").to_pylist()
+            ts_all = table.column("timestamp").to_numpy(zero_copy_only=False).astype(np.float64, copy=False)
             ep_metas = meta.get("episodes") or []
+            s_dim_meta = int(meta.get("state_dim") or 0)
+            a_dim_meta = int(meta.get("action_dim") or 0)
+            state_2d = _arrow_list_col_to_2d(table.column("state"), s_dim_meta)
+            action_2d = _arrow_list_col_to_2d(table.column("action"), a_dim_meta)
+            state_py = None if state_2d is not None else table.column("state").to_pylist()
+            action_py = None if action_2d is not None else table.column("action").to_pylist()
+
             if len(ep_metas) == len(episode_groups):
-                for ep_idx, ((ep_name, frame_files), em) in enumerate(zip(episode_groups, ep_metas)):
-                    mask = np.flatnonzero(ep_col == ep_idx)
-                    if mask.size == 0:
-                        continue
-                    s_slice = np.asarray([state_col[i] for i in mask], dtype=np.float32)
-                    a_slice = np.asarray([action_col[i] for i in mask], dtype=np.float32)
-                    t_slice = np.asarray(ts_col[mask], dtype=np.float64)
-                    cam_meta_ep = em.get("camera_meta") or {}
-                    providers: dict[str, PerFrameHdf5FrameProvider] = {}
-                    for ckey in camera_keys:
-                        cname = cam_key_to_name[ckey]
-                        cm = cam_meta_ep.get(cname) or {}
-                        if not cm.get("missing"):
-                            providers[cname] = PerFrameHdf5FrameProvider(
-                                frame_files,
-                                ckey,
-                                compressed=(cm.get("codec") == "jpeg"),
-                                width=int(cm.get("width") or 0),
-                                height=int(cm.get("height") or 0),
-                            )
-                    episodes_loaded.append({
-                        "episode_index": ep_idx,
-                        "task": str(em.get("task") or f"episode_{ep_name}"),
-                        "state": s_slice,
-                        "action": a_slice,
-                        "timestamps": t_slice,
-                        "frame_indices": np.arange(s_slice.shape[0], dtype=np.int64),
-                        "frame_providers": providers,
-                        "camera_meta": cam_meta_ep,
-                    })
-                if len(episodes_loaded) == len(episode_groups):
-                    cache_hit = True
+                # O(N) offset slicing using recorded per-episode row counts (zero O(E*N) scanning)
+                cursor = 0
+                total_rows = len(ts_all)
+                valid_offsets = all(isinstance(em.get("n_frames"), int) for em in ep_metas)
+                if valid_offsets and sum(int(em["n_frames"]) for em in ep_metas) == total_rows:
+                    for ep_idx, ((ep_name, frame_files), em) in enumerate(zip(episode_groups, ep_metas)):
+                        n_f = int(em["n_frames"])
+                        end = cursor + n_f
+                        s_slice = (
+                            np.ascontiguousarray(state_2d[cursor:end])
+                            if state_2d is not None
+                            else np.asarray(state_py[cursor:end], dtype=np.float32)
+                        )
+                        a_slice = (
+                            np.ascontiguousarray(action_2d[cursor:end])
+                            if action_2d is not None
+                            else np.asarray(action_py[cursor:end], dtype=np.float32)
+                        )
+                        t_slice = np.ascontiguousarray(ts_all[cursor:end])
+                        cursor = end
+                        cam_meta_ep = em.get("camera_meta") or {}
+                        providers: dict[str, PerFrameHdf5FrameProvider] = {}
+                        for ckey in camera_keys:
+                            cname = cam_key_to_name[ckey]
+                            cm = cam_meta_ep.get(cname) or {}
+                            if not cm.get("missing"):
+                                providers[cname] = PerFrameHdf5FrameProvider(
+                                    frame_files,
+                                    ckey,
+                                    compressed=(cm.get("codec") == "jpeg"),
+                                    width=int(cm.get("width") or 0),
+                                    height=int(cm.get("height") or 0),
+                                )
+                        episodes_loaded.append({
+                            "episode_index": ep_idx,
+                            "task": str(em.get("task") or f"episode_{ep_name}"),
+                            "state": s_slice,
+                            "action": a_slice,
+                            "timestamps": t_slice,
+                            "frame_indices": np.arange(s_slice.shape[0], dtype=np.int64),
+                            "frame_providers": providers,
+                            "camera_meta": cam_meta_ep,
+                        })
+                    if len(episodes_loaded) == len(episode_groups):
+                        cache_hit = True
         except Exception:
             episodes_loaded = []
             cache_hit = False
@@ -956,59 +1072,68 @@ def _load_per_frame_hdf5_dataset(
             task_text = f"episode_{ep_name}"
 
             for f_i, fpath in enumerate(frame_files):
-                with h5py.File(fpath, "r") as hf:
-                    if state_key not in hf:
-                        raise ValueError(f"{fpath.parent.name}/{fpath.name} 中缺少状态字段 {state_key}")
-                    s_vec = np.asarray(hf[state_key][()], dtype=np.float32).reshape(-1)
-                    if action_key in hf:
-                        a_vec = np.asarray(hf[action_key][()], dtype=np.float32).reshape(-1)
-                    else:
-                        a_vec = s_vec.copy()
-                    states.append(s_vec)
-                    actions.append(a_vec)
-
-                    if has_ts:
-                        if timestamp_key in hf:
-                            t_val = np.asarray(hf[timestamp_key][()], dtype=np.float64).reshape(-1)
-                            ts_raw.append(float(t_val[0]) if t_val.size > 0 else float("nan"))
+                try:
+                    with h5py.File(fpath, "r") as hf:
+                        if state_key not in hf:
+                            raise ValueError(f"帧文件 {ep_name}/{fpath.name} 中缺少状态字段 {state_key}")
+                        s_vec = np.asarray(hf[state_key][()], dtype=np.float32).reshape(-1)
+                        if action_key in hf:
+                            a_vec = np.asarray(hf[action_key][()], dtype=np.float32).reshape(-1)
                         else:
-                            has_ts = False
-
-                    if f_i == 0:
-                        t_attr = hf.attrs.get("task")
-                        if t_attr is not None:
-                            task_text = (
-                                t_attr.decode("utf-8", errors="ignore")
-                                if isinstance(t_attr, bytes)
-                                else str(t_attr)
-                            ).strip() or task_text
-                        for ckey in camera_keys:
-                            cname = cam_key_to_name[ckey]
-                            if ckey not in hf:
-                                cam_meta_ep[cname] = {
-                                    "width": 0, "height": 0, "fps": fps, "codec": "missing", "missing": True,
-                                }
-                                continue
-                            is_img, compressed, w, h = _classify_single_frame_image_dataset(hf[ckey])
-                            if not is_img:
-                                cam_meta_ep[cname] = {
-                                    "width": 0, "height": 0, "fps": fps, "codec": "missing", "missing": True,
-                                }
-                                continue
-                            providers[cname] = PerFrameHdf5FrameProvider(
-                                frame_files,
-                                ckey,
-                                compressed=compressed,
-                                width=w,
-                                height=h,
+                            a_vec = s_vec.copy()
+                        if states and s_vec.shape != states[0].shape:
+                            raise ValueError(
+                                f"帧文件 {ep_name}/{fpath.name} 状态维度 ({s_vec.shape[0]}) 与首帧 ({states[0].shape[0]}) 不一致"
                             )
-                            cam_meta_ep[cname] = {
-                                "width": w,
-                                "height": h,
-                                "fps": fps,
-                                "codec": "jpeg" if compressed else "raw_rgb",
-                                "missing": False,
-                            }
+                        states.append(s_vec)
+                        actions.append(a_vec)
+
+                        if has_ts:
+                            if timestamp_key in hf:
+                                t_val = np.asarray(hf[timestamp_key][()], dtype=np.float64).reshape(-1)
+                                ts_raw.append(float(t_val[0]) if t_val.size > 0 else float("nan"))
+                            else:
+                                has_ts = False
+
+                        if f_i == 0:
+                            t_attr = hf.attrs.get("task")
+                            if t_attr is not None:
+                                task_text = (
+                                    t_attr.decode("utf-8", errors="ignore")
+                                    if isinstance(t_attr, bytes)
+                                    else str(t_attr)
+                                ).strip() or task_text
+                            for ckey in camera_keys:
+                                cname = cam_key_to_name[ckey]
+                                if ckey not in hf:
+                                    cam_meta_ep[cname] = {
+                                        "width": 0, "height": 0, "fps": fps, "codec": "missing", "missing": True,
+                                    }
+                                    continue
+                                is_img, compressed, w, h = _classify_single_frame_image_dataset(hf[ckey])
+                                if not is_img:
+                                    cam_meta_ep[cname] = {
+                                        "width": 0, "height": 0, "fps": fps, "codec": "missing", "missing": True,
+                                    }
+                                    continue
+                                providers[cname] = PerFrameHdf5FrameProvider(
+                                    frame_files,
+                                    ckey,
+                                    compressed=compressed,
+                                    width=w,
+                                    height=h,
+                                )
+                                cam_meta_ep[cname] = {
+                                    "width": w,
+                                    "height": h,
+                                    "fps": fps,
+                                    "codec": "jpeg" if compressed else "raw_rgb",
+                                    "missing": False,
+                                }
+                except ValueError:
+                    raise
+                except Exception as exc:
+                    raise ValueError(f"无法读取逐帧 HDF5 文件 {ep_name}/{fpath.name}：{exc}") from exc
 
             state_mat = np.stack(states, axis=0) if states else np.zeros((0, 0), dtype=np.float32)
             action_mat = np.stack(actions, axis=0) if actions else np.zeros((0, 0), dtype=np.float32)
@@ -1039,37 +1164,83 @@ def _load_per_frame_hdf5_dataset(
         else:
             episodes_loaded = [_extract_one_episode(item) for item in work_items]
 
-        # Persist numeric index cache atomically so subsequent opens skip opening per-frame HDF5 files
+        # Persist numeric index cache atomically using zero-.tolist() FixedSizeList arrays when dims are uniform
+        tmp_pq: Path | None = None
+        tmp_meta: Path | None = None
         try:
-            all_ep: list[int] = []
-            all_fr: list[int] = []
-            all_ts: list[float] = []
-            all_st: list[list[float]] = []
-            all_ac: list[list[float]] = []
             meta_eps: list[dict[str, Any]] = []
+            ep_idx_parts: list[np.ndarray] = []
+            fr_idx_parts: list[np.ndarray] = []
+            ts_parts: list[np.ndarray] = []
+            state_parts: list[np.ndarray] = []
+            action_parts: list[np.ndarray] = []
+            s_dims: set[int] = set()
+            a_dims: set[int] = set()
+
             for ep in episodes_loaded:
                 n_f = int(ep["state"].shape[0])
-                all_ep.extend([int(ep["episode_index"])] * n_f)
-                all_fr.extend(range(n_f))
-                all_ts.extend(ep["timestamps"].tolist())
-                all_st.extend(ep["state"].tolist())
-                all_ac.extend(ep["action"].tolist())
-                meta_eps.append({"task": ep["task"], "camera_meta": ep["camera_meta"]})
+                ep_idx_parts.append(np.full(n_f, int(ep["episode_index"]), dtype=np.int64))
+                fr_idx_parts.append(np.arange(n_f, dtype=np.int64))
+                ts_parts.append(np.asarray(ep["timestamps"], dtype=np.float64))
+                state_parts.append(np.asarray(ep["state"], dtype=np.float32))
+                action_parts.append(np.asarray(ep["action"], dtype=np.float32))
+                if ep["state"].ndim == 2:
+                    s_dims.add(int(ep["state"].shape[1]))
+                if ep["action"].ndim == 2:
+                    a_dims.add(int(ep["action"].shape[1]))
+                meta_eps.append({"task": ep["task"], "n_frames": n_f, "camera_meta": ep["camera_meta"]})
+
+            all_ep_arr = np.concatenate(ep_idx_parts) if ep_idx_parts else np.zeros(0, dtype=np.int64)
+            all_fr_arr = np.concatenate(fr_idx_parts) if fr_idx_parts else np.zeros(0, dtype=np.int64)
+            all_ts_arr = np.concatenate(ts_parts) if ts_parts else np.zeros(0, dtype=np.float64)
+
+            uniform_s = len(s_dims) == 1 and next(iter(s_dims)) > 0
+            uniform_a = len(a_dims) == 1 and next(iter(a_dims)) > 0
+            if uniform_s:
+                s_dim = next(iter(s_dims))
+                s_cat = np.ascontiguousarray(np.concatenate(state_parts, axis=0), dtype=np.float32)
+                state_col_pa = pa.FixedSizeListArray.from_arrays(pa.array(s_cat.reshape(-1), type=pa.float32()), s_dim)
+            else:
+                s_dim = 0
+                state_col_pa = pa.array(
+                    [row for part in state_parts for row in part.tolist()],
+                    type=pa.list_(pa.float32()),
+                )
+            if uniform_a:
+                a_dim = next(iter(a_dims))
+                a_cat = np.ascontiguousarray(np.concatenate(action_parts, axis=0), dtype=np.float32)
+                action_col_pa = pa.FixedSizeListArray.from_arrays(pa.array(a_cat.reshape(-1), type=pa.float32()), a_dim)
+            else:
+                a_dim = 0
+                action_col_pa = pa.array(
+                    [row for part in action_parts for row in part.tolist()],
+                    type=pa.list_(pa.float32()),
+                )
+
             tbl = pa.table({
-                "episode_index": pa.array(all_ep, type=pa.int64()),
-                "frame_index": pa.array(all_fr, type=pa.int64()),
-                "timestamp": pa.array(all_ts, type=pa.float64()),
-                "state": pa.array(all_st, type=pa.list_(pa.float32())),
-                "action": pa.array(all_ac, type=pa.list_(pa.float32())),
+                "episode_index": pa.array(all_ep_arr, type=pa.int64()),
+                "frame_index": pa.array(all_fr_arr, type=pa.int64()),
+                "timestamp": pa.array(all_ts_arr, type=pa.float64()),
+                "state": state_col_pa,
+                "action": action_col_pa,
             })
-            tmp_pq = cache_dir / f"{digest}.{uuid.uuid4().hex[:8]}.parquet.tmp"
-            tmp_meta = cache_dir / f"{digest}.{uuid.uuid4().hex[:8]}.meta.tmp"
+            tag = uuid.uuid4().hex[:8]
+            tmp_pq = cache_dir / f"{digest}.{tag}.parquet.tmp"
+            tmp_meta = cache_dir / f"{digest}.{tag}.meta.tmp"
             pq.write_table(tbl, tmp_pq)
-            tmp_meta.write_text(json.dumps({"episodes": meta_eps}, ensure_ascii=False), encoding="utf-8")
+            tmp_meta.write_text(
+                json.dumps({"state_dim": s_dim, "action_dim": a_dim, "episodes": meta_eps}, ensure_ascii=False),
+                encoding="utf-8",
+            )
             tmp_pq.replace(cache_pq)
             tmp_meta.replace(cache_meta)
         except Exception:
             pass
+        finally:
+            if tmp_pq is not None and tmp_pq.exists():
+                tmp_pq.unlink(missing_ok=True)
+            if tmp_meta is not None and tmp_meta.exists():
+                tmp_meta.unlink(missing_ok=True)
 
     state_dim = episodes_loaded[0]["state"].shape[1] if episodes_loaded else 0
     prefix_name = "puppet_joint" if state_key == "puppet/joint_position" else "dim"
@@ -1088,15 +1259,19 @@ def _load_per_frame_hdf5_dataset(
 def load_hdf5_dataset(
     root: Path,
     mapping: dict[str, Any],
+    *,
+    max_episodes: int | None = None,
 ) -> dict[str, Any]:
     """Load HDF5 datasets (standard multi-frame or per-frame episode directories) with lazy frames."""
     per_frame = _discover_per_frame_hdf5_episodes(root)
     if per_frame is not None:
         layout, groups = per_frame
-        return _load_per_frame_hdf5_dataset(root, layout, groups, mapping)
+        return _load_per_frame_hdf5_dataset(root, layout, groups, mapping, max_episodes=max_episodes)
 
     h5py = _require_h5py()
     layout, entries = _discover_hdf5_episodes(root)
+    if max_episodes and max_episodes > 0:
+        entries = entries[:max_episodes]
     state_key = str(mapping.get("state_key") or "").strip()
     action_key = str(mapping.get("action_key") or state_key).strip()
     camera_keys: list[str] = [str(k) for k in (mapping.get("camera_keys") or []) if str(k).strip()]
@@ -1702,6 +1877,9 @@ def inspect_frame_provider_deep(
     n_samples = min(sample_count, frame_count)
     indices = np.linspace(0, frame_count - 1, n_samples, dtype=int).tolist()
     sampled: list[tuple[int, np.ndarray]] = []
+    decode_errors = 0
+    first_err_idx: int | None = None
+    first_err_msg: str = ""
     for idx in indices:
         try:
             rgb = provider.get_rgb(idx)
@@ -1710,8 +1888,26 @@ def inspect_frame_provider_deep(
                 dtype=np.float32,
             )
             sampled.append((int(idx), small))
-        except Exception:
+        except Exception as exc:
+            decode_errors += 1
+            if first_err_idx is None:
+                first_err_idx = int(idx)
+                first_err_msg = str(exc)
             continue
+
+    if n_samples > 0 and (len(sampled) == 0 or decode_errors * 2 >= n_samples):
+        err_f = first_err_idx or 0
+        issues.append({
+            "rule": "video_decode",
+            "label": STUDIO_RULE_LABELS["video_decode"],
+            "severity": "error",
+            "message": f"相机 {camera_name} 抽检解码失败（{decode_errors}/{n_samples} 帧失败，首个在第 {err_f} 帧：{first_err_msg[:120]}）",
+            "frame_index": err_f,
+            "timestamp": round(float(err_f / max(fps, 1.0)), 4),
+            "evidence": {"camera": camera_name, "decode_errors": decode_errors, "sampled": n_samples},
+        })
+        if len(sampled) == 0:
+            return {"issues": issues, "blackout_frames": [], "freeze_runs": [], "frame_count": frame_count}
 
     for idx, gray in sampled:
         if float(gray.mean()) < 6.0 and float(gray.std()) < 3.0:

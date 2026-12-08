@@ -60,7 +60,9 @@ from .fs import normalize_user_path, record_recent_dataset
 from .insights import compute_dataset_insights
 from .metrics import (
     analyze_episode_table,
+    apply_spike_repairs_to_matrices,
     compute_quality_score,
+    effective_episode_score_and_grade,
     inspect_video_deep_fast,
     inspect_video_header_fast,
 )
@@ -318,6 +320,7 @@ class StudioSession:
                     "dec": self.recipe.get("decisions") or {},
                     "trims": self.recipe.get("trims") or {},
                     "tasks": self.recipe.get("task_overrides") or {},
+                    "spike_repairs": self.recipe.get("spike_repairs") or {},
                 },
                 sort_keys=True,
                 ensure_ascii=False,
@@ -341,8 +344,13 @@ class StudioSession:
                 raise KeyError(f"未找到轨迹 #{episode_index}")
             ep = dict(self.episodes[episode_index])
             cached = self.episodes_cache[episode_index]
-            state_mat: np.ndarray = cached["state"]
-            action_mat: np.ndarray = cached["action"]
+            key = str(episode_index)
+            ep_repairs = (self.recipe.get("spike_repairs") or {}).get(key) or []
+            state_mat, action_mat, _ = apply_spike_repairs_to_matrices(
+                cached["state"],
+                cached["action"],
+                ep_repairs,
+            )
             ts_arr: np.ndarray = cached["timestamps"]
             fi_arr: np.ndarray = cached["frame_indices"]
             n_frames = int(ep["row_count"])
@@ -396,7 +404,6 @@ class StudioSession:
                     "missing": bool(meta.get("missing", False)),
                 })
 
-            key = str(episode_index)
             decision = (self.recipe.get("decisions") or {}).get(key, "unreviewed")
             trim = (self.recipe.get("trims") or {}).get(key)
             task_override = (self.recipe.get("task_overrides") or {}).get(key)
@@ -415,6 +422,7 @@ class StudioSession:
                 "trim": trim,
                 "task_override": task_override,
                 "segments": segments,
+                "spike_repairs": ep_repairs,
                 "channel_names": channel_names,
                 "timestamps": ts_list,
                 "frame_indices": fi_list,
@@ -793,7 +801,27 @@ class StudioManager:
         """Open universal HDF5 or ROS 2 MCAP datasets with smart sniffing & lazy frame streaming."""
         probe = probe_hdf5(root) if fmt == "hdf5" else probe_mcap(root)
         probe["path"] = str(root)
-        saved = load_saved_mapping(root, self._mapping_cache_root)
+        saved_raw = load_saved_mapping(root, self._mapping_cache_root)
+        # Validate saved mapping against current probe layout & candidate keys (guards v1.3.1 -> v1.4.0 upgrades!)
+        saved: dict[str, Any] | None = None
+        if isinstance(saved_raw, dict):
+            probe_layout = str(probe.get("layout") or "")
+            saved_layout = str(saved_raw.get("_layout") or "")
+            num_keys = {str(c.get("key") or "") for c in (probe.get("numeric_candidates") or [])}
+            img_keys = {str(c.get("key") or "") for c in (probe.get("image_candidates") or [])}
+            s_key = str(saved_raw.get("state_key") or "").strip()
+            a_key = str(saved_raw.get("action_key") or "").strip()
+            ts_key = str(saved_raw.get("timestamp_key") or "").strip()
+            layout_ok = (not probe_layout.startswith("hdf5_per_frame")) or (saved_layout == probe_layout)
+            keys_ok = (
+                bool(s_key)
+                and s_key in num_keys
+                and (not a_key or a_key in num_keys)
+                and (not ts_key or ts_key in num_keys)
+            )
+            if layout_ok and keys_ok:
+                valid_cams = [str(k) for k in (saved_raw.get("camera_keys") or []) if str(k) in img_keys]
+                saved = {**saved_raw, "camera_keys": valid_cams}
 
         if force_probe and mapping is None:
             if saved:
@@ -801,17 +829,21 @@ class StudioManager:
             raise NeedsMappingError(probe)
 
         if mapping is not None:
-            active_mapping = dict(mapping)
+            active_mapping = {**dict(mapping), "_layout": str(probe.get("layout") or "")}
             save_mapping(root, active_mapping, self._mapping_cache_root)
         elif saved is not None:
             active_mapping = saved
         elif probe.get("confident"):
-            active_mapping = dict(probe["suggested_mapping"])
+            active_mapping = {**dict(probe["suggested_mapping"]), "_layout": str(probe.get("layout") or "")}
         else:
             raise NeedsMappingError(probe)
 
         t0 = time.perf_counter()
-        loaded = load_hdf5_dataset(root, active_mapping) if fmt == "hdf5" else load_mcap_dataset(root, active_mapping)
+        loaded = (
+            load_hdf5_dataset(root, active_mapping, max_episodes=max_episodes)
+            if fmt == "hdf5"
+            else load_mcap_dataset(root, active_mapping)
+        )
         fps = float(loaded["fps"])
         cameras = list(loaded["cameras"])
         feature_names = list(loaded["feature_names"])
@@ -861,7 +893,9 @@ class StudioManager:
             }
 
         stage1_ms = round((time.perf_counter() - t0) * 1000.0, 1)
-        recipe_id = hashlib.sha256(f"{fmt}:{root}".encode("utf-8")).hexdigest()[:16]
+        layout_tag = str(probe.get("layout") or "")
+        recipe_seed = f"{fmt}:{layout_tag}:{root}" if layout_tag.startswith("hdf5_per_frame") else f"{fmt}:{root}"
+        recipe_id = hashlib.sha256(recipe_seed.encode("utf-8")).hexdigest()[:16]
         session_id = f"{recipe_id}-{uuid.uuid4().hex[:6]}"
         recipe = load_recipe(recipe_id, root, self._recipe_cache_root)
         info = {
@@ -1230,12 +1264,14 @@ class StudioManager:
 
             if action == "drop_below_score":
                 for ep_idx, ep in session.episodes.items():
-                    if int(ep["score"]) < score_threshold:
+                    eff_score, _ = effective_episode_score_and_grade(ep, session.recipe)
+                    if eff_score < score_threshold:
                         decisions[str(ep_idx)] = "drop"
                         affected += 1
             elif action == "drop_hard_errors":
                 for ep_idx, ep in session.episodes.items():
-                    if ep["grade"] == "error":
+                    _, eff_grade = effective_episode_score_and_grade(ep, session.recipe)
+                    if eff_grade == "error":
                         decisions[str(ep_idx)] = "drop"
                         affected += 1
             elif action == "adopt_all_trims":

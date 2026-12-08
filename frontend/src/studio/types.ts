@@ -39,6 +39,7 @@ export interface StudioMetrics {
   gripper_window_reversals: number;
   gripper_chatter_flagged: boolean;
   spike_frames: number[];
+  spike_targets?: SpikeRepairEntry[];
   repairable_spikes?: SpikeRepairEntry[];
   repairable_spike_count?: number;
   camera_blackout_frames: number[];
@@ -77,6 +78,7 @@ export interface StudioEpisodeDetail extends StudioEpisodeSummary {
   trim: [number, number] | null;
   task_override?: string | null;
   segments?: SubtaskSegment[];
+  spike_repairs?: SpikeRepairEntry[];
   channel_names: string[];
   timestamps: number[];
   frame_indices: number[];

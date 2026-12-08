@@ -28,7 +28,7 @@ import pyarrow.parquet as pq
 import uuid
 
 from ..config import APP_VERSION, RULE_VERSION, runtime_home
-from .metrics import apply_spike_repairs_to_matrices
+from .metrics import apply_spike_repairs_to_matrices, are_episode_spikes_resolved
 from .fs import normalize_user_path
 
 
@@ -66,18 +66,21 @@ def normalize_segments(raw_segments: Any, n_frames: int, default_task: str = "ro
 
 
 def normalize_spike_repairs(raw_repairs: Any, n_frames: int) -> list[dict[str, Any]]:
-    """Validate and deduplicate per-episode isolated spike repair entries."""
+    """Validate, deduplicate, and enforce strict single-frame isolation for spike repair entries."""
     if not isinstance(raw_repairs, list) or n_frames < 3:
         return []
-    merged: dict[tuple[str, int], set[int]] = {}
+    per_col_dim: dict[tuple[str, int], set[int]] = {}
     for item in raw_repairs:
         if not isinstance(item, dict):
             continue
         col = str(item.get("column") or "")
         if col not in {"observation.state", "action"}:
             continue
+        raw_frame = item.get("frame", -1)
+        if isinstance(raw_frame, bool):
+            continue
         try:
-            frame = int(item.get("frame", -1))
+            frame = int(raw_frame)
         except (TypeError, ValueError):
             continue
         if frame <= 0 or frame >= n_frames - 1:
@@ -85,10 +88,20 @@ def normalize_spike_repairs(raw_repairs: Any, n_frames: int) -> list[dict[str, A
         raw_dims = item.get("dims")
         if not isinstance(raw_dims, list):
             continue
-        dims = {int(d) for d in raw_dims if isinstance(d, (int, np.integer)) and int(d) >= 0}
-        if not dims:
-            continue
-        merged.setdefault((col, frame), set()).update(dims)
+        for raw_d in raw_dims:
+            if isinstance(raw_d, bool):
+                continue
+            if isinstance(raw_d, (int, np.integer)) and int(raw_d) >= 0:
+                per_col_dim.setdefault((col, int(raw_d)), set()).add(frame)
+
+    # Reject adjacent frames on the same (column, dim) so interpolation never reads another spike neighbor
+    merged: dict[tuple[str, int], set[int]] = {}
+    for (col, dim), frames in per_col_dim.items():
+        for frame in frames:
+            if (frame - 1) in frames or (frame + 1) in frames:
+                continue
+            merged.setdefault((col, frame), set()).add(dim)
+
     return [
         {"column": col, "frame": frame, "dims": sorted(dims)}
         for (col, frame), dims in sorted(merged.items(), key=lambda kv: (kv[0][1], kv[0][0]))
@@ -126,20 +139,7 @@ def load_recipe(session_id: str, source_root: Path, cache_root: Path | None = No
                 if isinstance(raw_repairs, dict):
                     for k, reps in raw_repairs.items():
                         if isinstance(reps, list) and reps:
-                            clean_reps = []
-                            for item in reps:
-                                if (
-                                    isinstance(item, dict)
-                                    and item.get("column") in {"observation.state", "action"}
-                                    and "frame" in item
-                                    and isinstance(item.get("dims"), list)
-                                    and item["dims"]
-                                ):
-                                    clean_reps.append({
-                                        "column": str(item["column"]),
-                                        "frame": int(item["frame"]),
-                                        "dims": sorted({int(d) for d in item["dims"] if int(d) >= 0}),
-                                    })
+                            clean_reps = normalize_spike_repairs(reps, 10**9)
                             if clean_reps:
                                 spike_repairs[str(k)] = clean_reps
                 return {
@@ -311,22 +311,37 @@ def compute_before_after_summary(
                 total_frames_after += n_frames
 
         ep_repairs = spike_repairs_map.get(key) or []
-        spikes_resolved = False
-        if ep_repairs:
+        if ep_repairs and n_frames > 0:
+            if segs:
+                active_repairs = [
+                    r for r in ep_repairs
+                    if isinstance(r, dict) and any(s["start"] <= int(r.get("frame", -1)) <= s["end"] for s in segs)
+                ]
+            elif trim:
+                t_in_r = max(0, min(n_frames - 1, int(trim[0])))
+                t_out_r = max(t_in_r, min(n_frames - 1, int(trim[1])))
+                active_repairs = [
+                    r for r in ep_repairs
+                    if isinstance(r, dict) and t_in_r <= int(r.get("frame", -1)) <= t_out_r
+                ]
+            else:
+                active_repairs = ep_repairs
+        else:
+            active_repairs = []
+
+        spikes_resolved = are_episode_spikes_resolved(ep, ep_repairs)
+        if active_repairs:
             repaired_spike_episodes += 1
-            repaired_spike_count += len(ep_repairs)
-            repaired_frames = {int(r.get("frame", -1)) for r in ep_repairs if isinstance(r, dict)}
-            ep_spike_frames = set(int(f) for f in (ep.get("metrics") or {}).get("spike_frames") or [])
-            if ep_spike_frames and ep_spike_frames.issubset(repaired_frames):
-                spikes_resolved = True
-                hard_rules = {
-                    str(it.get("rule"))
-                    for it in (ep.get("issues") or [])
-                    if it.get("severity") == "error"
-                }
-                if "signal_step_spike" in hard_rules:
-                    bonus = 35 if len(hard_rules) == 1 else 15
-                    ep_score = min(100, ep_score + bonus)
+            repaired_spike_count += len(active_repairs)
+        if spikes_resolved:
+            hard_rules = {
+                str(it.get("rule"))
+                for it in (ep.get("issues") or [])
+                if it.get("severity") == "error"
+            }
+            if "signal_step_spike" in hard_rules:
+                bonus = 35 if len(hard_rules) == 1 else 15
+                ep_score = min(100, ep_score + bonus)
 
         scores_after.append(ep_score)
         if ep.get("grade") == "error":

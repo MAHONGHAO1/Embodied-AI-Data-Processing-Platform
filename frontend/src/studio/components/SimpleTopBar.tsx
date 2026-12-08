@@ -39,7 +39,12 @@ export function SimpleTopBar({
   onSwitchToPro,
 }: SimpleTopBarProps) {
   const summary = session?.summary;
-  const cleanedAny = Boolean(summary && (summary.dropped_count > 0 || summary.trimmed_episodes > 0));
+  const cleanedAny = Boolean(
+    summary &&
+      (summary.dropped_count > 0 ||
+        summary.trimmed_episodes > 0 ||
+        (summary.repaired_spike_episodes ?? 0) > 0),
+  );
   const annotatedAny = Boolean(
     summary && ((summary.relabeled_episodes ?? 0) > 0 || (summary.segmented_episodes ?? 0) > 0),
   );

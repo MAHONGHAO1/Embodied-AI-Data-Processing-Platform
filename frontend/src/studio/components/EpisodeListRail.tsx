@@ -272,7 +272,8 @@ export function EpisodeListRail({
       {(Object.keys(recipe.decisions || {}).length > 0 ||
         Object.keys(recipe.trims || {}).length > 0 ||
         Object.keys(recipe.task_overrides || {}).length > 0 ||
-        Object.keys(recipe.segments || {}).length > 0) && (
+        Object.keys(recipe.segments || {}).length > 0 ||
+        Object.keys(recipe.spike_repairs || {}).length > 0) && (
         <div className="border-t border-[var(--border-subtle)] p-2">
           <Button
             variant="ghost"

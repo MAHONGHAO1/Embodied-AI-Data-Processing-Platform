@@ -17,6 +17,8 @@ from typing import Any
 
 import numpy as np
 
+from .metrics import apply_spike_repairs_to_matrices
+
 
 _MAX_SAMPLED_ROWS = 48_000
 _MAX_CHANNELS = 16
@@ -134,10 +136,23 @@ def _compute_task_and_duration_balance(
     return task_balance, duration_stats
 
 
+def _effective_repaired_mats(
+    cached: dict[str, Any],
+    repairs: list[dict[str, Any]] | None,
+) -> tuple[np.ndarray | None, np.ndarray | None]:
+    s_raw = cached.get("state")
+    a_raw = cached.get("action")
+    if repairs and isinstance(s_raw, np.ndarray) and isinstance(a_raw, np.ndarray):
+        s_fix, a_fix, _ = apply_spike_repairs_to_matrices(s_raw, a_raw, repairs)
+        return s_fix, a_fix
+    return s_raw, a_raw
+
+
 def _compute_channel_coverage(
     active_eps: list[dict[str, Any]],
     episodes_cache: dict[int, dict[str, Any]],
     trims: dict[str, Any],
+    spike_repairs: dict[str, Any],
     feature_names: list[str],
 ) -> dict[str, Any]:
     chunks: list[np.ndarray] = []
@@ -151,7 +166,9 @@ def _compute_channel_coverage(
             cached = episodes_cache.get(idx)
             if not cached:
                 continue
-            mat = _effective_slice(cached.get(candidate_field), trims.get(str(idx)))
+            s_mat, a_mat = _effective_repaired_mats(cached, spike_repairs.get(str(idx)))
+            raw_mat = a_mat if candidate_field == "action" else s_mat
+            mat = _effective_slice(raw_mat, trims.get(str(idx)))
             if mat is not None and mat.shape[1] > 0:
                 found.append(mat)
         if found:
@@ -260,6 +277,7 @@ def _compute_duplicate_clusters(
     active_eps: list[dict[str, Any]],
     episodes_cache: dict[int, dict[str, Any]],
     trims: dict[str, Any],
+    spike_repairs: dict[str, Any],
 ) -> dict[str, Any]:
     """Detect exact & near-duplicate trajectories via resampled normalized curve signatures."""
     ep_indices: list[int] = []
@@ -273,8 +291,9 @@ def _compute_duplicate_clusters(
         if not cached:
             continue
         trim = trims.get(str(idx))
-        action = _effective_slice(cached.get("action"), trim)
-        state = _effective_slice(cached.get("state"), trim)
+        s_mat, a_mat = _effective_repaired_mats(cached, spike_repairs.get(str(idx)))
+        action = _effective_slice(a_mat, trim)
+        state = _effective_slice(s_mat, trim)
         mat = action if (action is not None and action.shape[0] >= 4 and action.shape[1] > 0) else state
         if mat is None or mat.shape[0] < 4 or mat.shape[1] == 0:
             continue
@@ -453,11 +472,12 @@ def compute_dataset_insights(
     task_balance, duration_stats = _compute_task_and_duration_balance(
         active_eps, trims, task_overrides, fps
     )
+    spike_repairs = recipe.get("spike_repairs") or {}
     channel_coverage = _compute_channel_coverage(
-        active_eps, episodes_cache, trims, feature_names
+        active_eps, episodes_cache, trims, spike_repairs, feature_names
     )
     duplicate_clusters = _compute_duplicate_clusters(
-        active_eps, episodes_cache, trims
+        active_eps, episodes_cache, trims, spike_repairs
     )
 
     alerts: list[dict[str, Any]] = []

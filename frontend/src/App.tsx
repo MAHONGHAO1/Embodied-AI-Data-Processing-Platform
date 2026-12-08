@@ -125,6 +125,7 @@ function StudioWorkbench() {
       session?.recipe.updated_at ?? null,
       session?.summary.episodes_after ?? 0,
       session?.summary.trimmed_frames ?? 0,
+      session?.summary.repaired_spike_count ?? 0,
       session?.summary.relabeled_episodes ?? 0,
     ],
     queryFn: async () => {
@@ -163,6 +164,7 @@ function StudioWorkbench() {
           return;
         }
         const snap = res as StudioSessionSnapshot;
+        filteredEpisodesRef.current = [];
         setSession(snap);
         setUndoStack([]);
         setLastExportResult(null);
@@ -424,6 +426,9 @@ function StudioWorkbench() {
               ? { ...prev, recipe: res.recipe, summary: res.summary }
               : prev,
           );
+          if (patch.spike_repairs) {
+            void qc.invalidateQueries({ queryKey: ['studio-ep', targetSessionId] });
+          }
         })
         .catch((err) => {
           showToast(err instanceof Error ? `保存标记失败：${err.message}` : '保存标记失败');
@@ -586,29 +591,45 @@ function StudioWorkbench() {
       for (const ep of session.episodes) {
         const key = String(ep.episode_index);
         const alreadyDropped = existingDecisions[key] === 'drop';
-        const willDrop = dropBad && isEpisodeBadCandidate(ep) && !alreadyDropped;
+        if (alreadyDropped) continue;
+
+        // 1. Evaluate lossless spike repair FIRST so repairable episodes are saved instead of dropped!
+        let nextEpRepairs = existingRepairs[key];
+        let appliedRepairHere = false;
+        if (
+          repairSpikes &&
+          !(nextEpRepairs?.length) &&
+          isEpisodeSpikeRepairable(ep) &&
+          ep.metrics.repairable_spikes?.length
+        ) {
+          nextEpRepairs = ep.metrics.repairable_spikes.map((r) => ({
+            column: r.column,
+            frame: r.frame,
+            dims: [...r.dims],
+          }));
+          appliedRepairHere = true;
+        }
+
+        const projectedRecipe: StudioRecipe = nextEpRepairs?.length
+          ? {
+              ...session.recipe,
+              spike_repairs: { ...existingRepairs, [key]: nextEpRepairs },
+            }
+          : session.recipe;
+
+        const willDrop = dropBad && isEpisodeBadCandidate(ep, projectedRecipe);
         if (willDrop) {
           decisionsPatch[key] = 'drop';
           droppedAdded += 1;
           continue;
         }
-        if (
-          repairSpikes &&
-          !alreadyDropped &&
-          !(existingRepairs[key]?.length) &&
-          isEpisodeSpikeRepairable(ep) &&
-          ep.metrics.repairable_spikes?.length
-        ) {
-          repairsPatch[key] = ep.metrics.repairable_spikes.map((r) => ({
-            column: r.column,
-            frame: r.frame,
-            dims: [...r.dims],
-          }));
+
+        if (appliedRepairHere && nextEpRepairs) {
+          repairsPatch[key] = nextEpRepairs;
           repairedAdded += 1;
         }
         if (
           trimIdle &&
-          !alreadyDropped &&
           !existingTrims[key] &&
           isEpisodeTrimCandidate(ep) &&
           ep.metrics.suggested_trim_in !== null &&
@@ -683,6 +704,27 @@ function StudioWorkbench() {
     ) => {
       if (!session) return;
       const targetSessionId = session.session_id;
+      if (action === 'drop_below_score' || action === 'drop_hard_errors') {
+        const existingDec = session.recipe.decisions || {};
+        const candidates = session.episodes.filter((ep) => {
+          if (existingDec[String(ep.episode_index)] === 'drop') return false;
+          return action === 'drop_hard_errors'
+            ? isEpisodeBadCandidate(ep, session.recipe) && ep.grade === 'error'
+            : isEpisodeBadCandidate(ep, session.recipe) && ep.score < score_threshold;
+        });
+        const ratio = session.episodes.length > 0 ? candidates.length / session.episodes.length : 0;
+        if (
+          candidates.length > 0 &&
+          ratio >= 0.2 &&
+          typeof window !== 'undefined' &&
+          typeof window.confirm === 'function' &&
+          !window.confirm(
+            `确认整条剔除 ${candidates.length}/${session.episodes.length} 条轨迹（占比 ${Math.round(ratio * 100)}%）？若异常比例过高建议先检查字段映射。`,
+          )
+        ) {
+          return;
+        }
+      }
       setBusyBatch(true);
       try {
         await patchQueueRef.current.catch(() => {});
@@ -692,6 +734,9 @@ function StudioWorkbench() {
             ? { ...prev, recipe: res.recipe, summary: res.summary }
             : prev,
         );
+        if (action === 'reset_all') {
+          void qc.invalidateQueries({ queryKey: ['studio-ep', targetSessionId] });
+        }
         setUndoStack([]);
         const msgMap = {
           drop_below_score: `已批量剔除 ${res.affected} 条低于 ${score_threshold} 分的轨迹`,
@@ -886,6 +931,7 @@ function StudioWorkbench() {
           ) : wizardStep === 2 ? (
             reviewSubView === 'overview' ? (
               <StepInspectOverview
+                key={session.session_id}
                 session={session}
                 insights={datasetInsights}
                 insightsLoading={insightsLoading}
@@ -908,6 +954,7 @@ function StudioWorkbench() {
               />
             ) : (
               <StepVideoReview
+                key={session.session_id}
                 session={session}
                 episodeDetail={episodeDetail}
                 selectedEp={selectedEp}
@@ -944,6 +991,7 @@ function StudioWorkbench() {
             )
           ) : wizardStep === 3 ? (
             <StepAnnotatePage
+              key={session.session_id}
               session={session}
               episodeDetail={episodeDetail}
               selectedEp={selectedEp}
@@ -979,6 +1027,7 @@ function StudioWorkbench() {
             />
           ) : (
             <StepExportPage
+              key={session.session_id}
               session={session}
               insights={datasetInsights}
               defaultExportRoot={defaultExportRoot}

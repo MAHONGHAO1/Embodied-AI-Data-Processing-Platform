@@ -66,7 +66,7 @@ export function StepInspectOverview({
   const [trimIdle, setTrimIdle] = useState(true);
   const [repairSpikes, setRepairSpikes] = useState(true);
   const [confirmMassDrop, setConfirmMassDrop] = useState(false);
-  const [didAutoClean, setDidAutoClean] = useState(false);
+  const [didAutoDrop, setDidAutoDrop] = useState(false);
   const prevBadUndroppedRef = useRef<number>(0);
   const [newlyFoundAlert, setNewlyFoundAlert] = useState<number>(0);
 
@@ -93,13 +93,13 @@ export function StepInspectOverview({
   );
 
   useEffect(() => {
-    if (didAutoClean && stats.badUndroppedCount > prevBadUndroppedRef.current) {
+    if (didAutoDrop && stats.badUndroppedCount > prevBadUndroppedRef.current) {
       setNewlyFoundAlert(stats.badUndroppedCount);
     } else if (stats.badUndroppedCount === 0) {
       setNewlyFoundAlert(0);
     }
     prevBadUndroppedRef.current = stats.badUndroppedCount;
-  }, [didAutoClean, stats.badUndroppedCount]);
+  }, [didAutoDrop, stats.badUndroppedCount]);
 
   const s = session.summary;
   const scoreDisplay = s.avg_score_after;
@@ -125,7 +125,7 @@ export function StepInspectOverview({
 
   const executeAutoClean = async () => {
     setConfirmMassDrop(false);
-    setDidAutoClean(true);
+    if (dropBad) setDidAutoDrop(true);
     setNewlyFoundAlert(0);
     await onAutoClean({ dropBad, trimIdle, repairSpikes });
   };
@@ -136,6 +136,17 @@ export function StepInspectOverview({
       return;
     }
     await executeAutoClean();
+  };
+
+  const handleDropNewlyFound = async () => {
+    const ratio = stats.totalEpisodes > 0 ? stats.badUndroppedCount / stats.totalEpisodes : 0;
+    if (stats.badUndroppedCount > 0 && ratio >= 0.2) {
+      setDropBad(true);
+      setConfirmMassDrop(true);
+      return;
+    }
+    setNewlyFoundAlert(0);
+    await onAutoClean({ dropBad: true, trimIdle: false, repairSpikes: false });
   };
 
   const decisions = session.recipe.decisions || {};
@@ -194,7 +205,7 @@ export function StepInspectOverview({
               variant="warning"
               size="xs"
               disabled={busy}
-              onClick={() => void onAutoClean({ dropBad: true, trimIdle: false })}
+              onClick={() => void handleDropNewlyFound()}
             >
               一并剔除
             </Button>
@@ -403,7 +414,7 @@ export function StepInspectOverview({
                   const key = String(ep.episode_index);
                   const isDropped = decisions[key] === 'drop';
                   const isTrimmed = Boolean(trims[key]);
-                  const isBad = isEpisodeBadCandidate(ep);
+                  const isBad = isEpisodeBadCandidate(ep, session.recipe);
                   const isTrim = isEpisodeTrimCandidate(ep);
                   const primaryLabel = ep.issues[0]
                     ? getPlainRuleLabel(ep.issues[0].rule, ep.issues[0].label)
