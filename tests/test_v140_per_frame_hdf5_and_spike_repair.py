@@ -425,12 +425,18 @@ def test_version_upgrade_auto_cleans_ephemeral_caches_and_preserves_exports(tmp_
     assert (home / "studio_mappings" / "new.json").is_file()
 
 
-def test_html_entry_disables_browser_cache():
+def test_html_entry_disables_browser_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """Browser cache guard: root index.html must serve Cache-Control: no-cache so upgrades show immediately."""
     from fastapi.testclient import TestClient
-    from robodata.web import create_app
+    import robodata.web as web_mod
 
-    client = TestClient(create_app())
+    # Mount a self-contained temp dist dir so this test passes even in bare CI runners without `npm run build`
+    fake_dist = tmp_path / "dist"
+    fake_dist.mkdir()
+    (fake_dist / "index.html").write_text("<!doctype html><html><body>ok</body></html>", encoding="utf-8")
+    monkeypatch.setattr(web_mod, "FRONTEND_DIST", fake_dist)
+
+    client = TestClient(web_mod.create_app())
     resp = client.get("/")
     assert resp.status_code == 200
     cc = resp.headers.get("cache-control", "").lower()
