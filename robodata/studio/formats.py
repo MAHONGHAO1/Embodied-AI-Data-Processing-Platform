@@ -882,8 +882,8 @@ def probe_hdf5(root: Path) -> dict[str, Any]:
 _DEFAULT_PER_FRAME_FPS = 20.0
 
 
-def _normalize_per_frame_timestamps(ts_values: list[float], fps: float) -> np.ndarray:
-    """Convert raw per-frame timestamps (sec, ms, us, or ns) into relative float64 seconds."""
+def _normalize_per_frame_timestamps(ts_values: list[float] | np.ndarray, fps: float) -> np.ndarray:
+    """Convert raw timestamps (sec, ms, us, or ns — epoch or monotonic boot clock) into relative float64 seconds."""
     n = len(ts_values)
     if n == 0:
         return np.zeros(0, dtype=np.float64)
@@ -898,6 +898,20 @@ def _normalize_per_frame_timestamps(ts_values: list[float], fps: float) -> np.nd
         scale = 1e6  # Unix microseconds (~1.7e15)
     elif a0 > 1e11:
         scale = 1e3  # Unix milliseconds (~1.7e12)
+    elif n >= 2:
+        # Handle monotonic / boot-clock timestamps (e.g., Telecom 3250827 ms with 50 ms step @ 20 FPS)
+        diffs = np.diff(arr)
+        pos = diffs[diffs > 0]
+        if pos.size > 0:
+            med_dt = float(np.median(pos))
+            expected_dt = 1.0 / max(fps, 1.0)
+            ratio = med_dt / expected_dt
+            if 2e8 <= ratio <= 5e9:
+                scale = 1e9
+            elif 2e5 <= ratio <= 5e6:
+                scale = 1e6
+            elif 200.0 <= ratio <= 5000.0:
+                scale = 1e3
     rel = (arr - arr[0]) / scale
     if n >= 2 and float(rel[-1]) == 0.0 and float(np.ptp(rel)) == 0.0:
         return np.arange(n, dtype=np.float64) / max(fps, 1.0)
@@ -923,7 +937,7 @@ def _per_frame_index_fingerprint(
             first_mtime, last_mtime = 0, 0
         sig_groups.append([ep_name, len(files), files[0].name, files[-1].name, dir_mtime, first_mtime, last_mtime])
     payload = {
-        "v": 2,
+        "v": 3,
         "root": str(Path(root).resolve()),
         "state_key": mapping.get("state_key"),
         "action_key": mapping.get("action_key"),
@@ -1317,7 +1331,7 @@ def load_hdf5_dataset(
 
             if timestamp_key and timestamp_key in grp:
                 ts_raw = np.asarray(grp[timestamp_key][:n_frames], dtype=np.float64).reshape(-1)
-                ts_arr = ts_raw - float(ts_raw[0]) if len(ts_raw) > 0 else np.arange(n_frames, dtype=np.float64) / fps
+                ts_arr = _normalize_per_frame_timestamps(ts_raw, fps) if len(ts_raw) > 0 else np.arange(n_frames, dtype=np.float64) / max(fps, 1.0)
             else:
                 ts_arr = np.arange(n_frames, dtype=np.float64) / max(fps, 1.0)
 

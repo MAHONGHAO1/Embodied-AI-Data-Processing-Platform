@@ -29,7 +29,7 @@ from robodata_business import ConflictError
 
 from . import business, ui_runs
 from .config import PROJECT_ROOT
-from .dataset import load_episode, load_metadata
+from .dataset import load_episode
 from .errors import explain_error
 from .importing import save_upload
 from .quality import json_safe

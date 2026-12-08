@@ -443,3 +443,77 @@ def test_html_entry_disables_browser_cache(tmp_path: Path, monkeypatch: pytest.M
     assert "no-cache" in cc and "no-store" in cc
 
 
+def test_monotonic_boot_clock_ms_timestamps_and_gap_preservation():
+    """Boot-clock ms timestamps (e.g. 3250827, 3250877 @ 20 FPS) normalize to seconds while real gaps still fail."""
+    from robodata.studio.formats import _normalize_per_frame_timestamps
+    from robodata.studio.metrics import analyze_episode_table
+
+    # 1. Telecom-style monotonic ms timestamps (50ms step @ 20 FPS, a0 ~ 3.25e6 << 1e11)
+    raw_ms = [3250827 + i * 50 for i in range(100)]
+    rel_s = _normalize_per_frame_timestamps(raw_ms, fps=20.0)
+    assert np.allclose(rel_s[:4], [0.0, 0.05, 0.10, 0.15], atol=1e-6)
+    assert abs(float(rel_s[-1]) - 4.95) < 1e-6
+
+    t = np.linspace(0.0, 2.0 * np.pi, 100)
+    mat = np.column_stack([np.sin(t), np.cos(t)]).astype(np.float32)
+    res_ok = analyze_episode_table(
+        0,
+        {
+            "episode_index": np.zeros(100, dtype=np.int64),
+            "frame_index": np.arange(100, dtype=np.int64),
+            "timestamp": rel_s,
+            "observation.state": mat,
+            "action": mat,
+        },
+        fps=20.0,
+        feature_names=["j0", "j1"],
+    )
+    assert "timestamp_interval" not in {i["rule"] for i in res_ok["issues"]}
+
+    # 2. Genuine 5.0-second frame drop in second-scale timestamps must NOT be rescaled away
+    gapped_s = np.arange(100, dtype=np.float64) / 20.0
+    gapped_s[50:] += 5.0
+    rel_gap = _normalize_per_frame_timestamps(gapped_s, fps=20.0)
+    assert abs(float(rel_gap[50] - rel_gap[49]) - 5.05) < 1e-3
+    res_gap = analyze_episode_table(
+        1,
+        {
+            "episode_index": np.ones(100, dtype=np.int64),
+            "frame_index": np.arange(100, dtype=np.int64),
+            "timestamp": rel_gap,
+            "observation.state": mat,
+            "action": mat,
+        },
+        fps=20.0,
+        feature_names=["j0", "j1"],
+    )
+    assert "timestamp_interval" in {i["rule"] for i in res_gap["issues"]}
+
+
+def test_long_episode_normal_gripper_not_flagged_as_chatter():
+    """90s multi-step task with 8 spaced gripper transitions is normal; rapid 2s burst is still flagged."""
+    from robodata.studio.metrics import _detect_gripper_chatter
+
+    # 90 seconds @ 20 FPS = 1800 frames; 4 calm pick-and-place cycles (8 transitions, spaced 10s apart)
+    n = 1800
+    t = np.linspace(0.0, 10.0, n)
+    grip = np.zeros(n, dtype=np.float64)
+    for k in range(4):
+        grip[k * 400 + 100 : k * 400 + 280] = 1.0
+    action = np.column_stack([np.sin(t), grip])
+    normal_res = _detect_gripper_chatter(action, action, ["arm", "gripper"], fps=20.0)
+    assert normal_res["reversals"] == 8
+    assert normal_res["window_max_reversals"] <= 2
+    assert normal_res["flagged"] is False
+
+    # Rapid hesitation burst: 6 transitions inside 1.5 seconds -> MUST still flag
+    burst_grip = grip.copy()
+    for b in range(6):
+        burst_grip[200 + b * 4 : 200 + b * 4 + 2] = 1.0 if b % 2 == 0 else 0.0
+    burst_action = np.column_stack([np.sin(t), burst_grip])
+    burst_res = _detect_gripper_chatter(burst_action, burst_action, ["arm", "gripper"], fps=20.0)
+    assert burst_res["window_max_reversals"] >= 4
+    assert burst_res["flagged"] is True
+
+
+

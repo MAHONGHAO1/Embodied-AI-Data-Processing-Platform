@@ -2,7 +2,6 @@ import type {
   DatasetInsights,
   ExportResponse,
   StudioEpisodeSummary,
-  StudioIssue,
   StudioRecipe,
   StudioSessionSnapshot,
 } from './types';
@@ -14,23 +13,20 @@ export type StudioUiMode = 'simple' | 'pro';
  * Plain-Chinese labels for all 17 backend inspection rules.
  * Preserves 100% factual alignment with backend rules while avoiding jargon in Simple Mode.
  */
-export const PLAIN_RULE_LABELS: Record<string, string> = {
+const PLAIN_RULE_LABELS: Record<string, string> = {
   required_fields: '缺少必要数据列',
   row_count: '帧数记录对不上',
   episode_identity: '轨迹编号错乱',
-  episode_index_consistent: '轨迹编号错乱',
   frame_index: '画面序号跳帧或重复',
-  frame_index_monotonic: '画面序号跳帧或重复',
   timestamp_monotonic: '时间戳倒退或乱序',
   timestamp_interval: '采集画面明显卡顿掉帧',
-  timestamp_gap: '采集画面明显卡顿掉帧',
   vector_shape: '关节数据维度不一致',
   numeric_finite: '数据里混入了坏数值',
   signal_non_static: '机械臂全程没动',
   signal_step_spike: '单帧数据突然乱飞',
   video_decode: '视频文件损坏或打不开',
   video_frame_count: '视频画面和机械臂帧数对不上',
-  metadata_consistency: '元数据信息冲突',
+  video_timestamp_mapping: '视频与动作时间戳错位',
   head_tail_idle: '开头或结尾发呆空等',
   high_action_jerk: '机械臂动作持续抖动',
   gripper_chatter: '夹爪反复犹豫开关',
@@ -40,12 +36,11 @@ export const PLAIN_RULE_LABELS: Record<string, string> = {
 const SYNC_VISION_RULES = new Set([
   'video_decode',
   'video_frame_count',
+  'video_timestamp_mapping',
   'camera_blackout_or_freeze',
   'timestamp_monotonic',
   'timestamp_interval',
-  'timestamp_gap',
   'frame_index',
-  'frame_index_monotonic',
 ]);
 
 const ACTION_QUALITY_RULES = new Set([
@@ -60,61 +55,12 @@ const FORMAT_INTEGRITY_RULES = new Set([
   'required_fields',
   'row_count',
   'episode_identity',
-  'episode_index_consistent',
   'vector_shape',
   'numeric_finite',
-  'metadata_consistency',
 ]);
 
 export function getPlainRuleLabel(rule: string, fallback?: string): string {
   return PLAIN_RULE_LABELS[rule] ?? fallback ?? rule;
-}
-
-export function explainIssuePlain(issue: StudioIssue, fps = 30): string {
-  const safeFps = Math.max(1, fps);
-  if (issue.rule === 'head_tail_idle') {
-    const head = Number(issue.evidence?.idle_head_frames ?? 0);
-    const tail = Number(issue.evidence?.idle_tail_frames ?? 0);
-    const totalSec = ((head + tail) / safeFps).toFixed(1);
-    return `开头或结尾有约 ${totalSec} 秒静止发呆（前 ${head} 帧 / 后 ${tail} 帧），建议一键剪掉`;
-  }
-  if (issue.rule === 'high_action_jerk') {
-    return '操作过程中机械臂持续抖动，画面和动作不够平顺';
-  }
-  if (issue.rule === 'gripper_chatter') {
-    const revs = Number(issue.evidence?.reversals ?? 0);
-    return revs > 0
-      ? `夹爪在短时间内反复开合犹豫（共 ${revs} 次），容易让模型学糊涂`
-      : '夹爪在短时间内反复开合犹豫，动作不够干脆';
-  }
-  if (issue.rule === 'camera_blackout_or_freeze') {
-    const kind = String(issue.evidence?.kind ?? '');
-    if (kind === 'blackout') return '拍到了黑屏或被遮挡的画面，建议删掉这条';
-    if (kind === 'freeze') return '机械臂在动，但相机画面卡住不动了，建议删掉这条';
-  }
-  if (issue.rule === 'signal_step_spike') {
-    return issue.frame_index !== null
-      ? `第 ${issue.frame_index} 帧附近关节数值突然乱跳（异常飞点），建议删掉`
-      : '关节数值出现异常突变飞点，建议删掉';
-  }
-  if (issue.rule === 'signal_non_static') {
-    return '整条轨迹的机械臂几乎完全没动，属于无效空录';
-  }
-  // Fall back to the truthful backend Chinese message
-  return issue.message;
-}
-
-export function summarizeEpisodePlain(ep: StudioEpisodeSummary, fps: number, isTrimmed: boolean): string {
-  const unresolvedIssues = ep.issues.filter((iss) => !(isTrimmed && iss.rule === 'head_tail_idle'));
-  if (unresolvedIssues.length === 0) {
-    return isTrimmed ? '已剪掉头尾发呆，现在干干净净可以直接训练' : '各项检查都正常，质量很好';
-  }
-  const primary = unresolvedIssues[0];
-  const base = explainIssuePlain(primary, fps);
-  if (unresolvedIssues.length > 1) {
-    return `${base}（另发现 ${unresolvedIssues.length - 1} 处问题）`;
-  }
-  return base;
 }
 
 export interface DimensionScoreItem {
@@ -298,7 +244,7 @@ export function isEpisodeSpikesResolved(ep: StudioEpisodeSummary, recipe?: Studi
   return spikeFrames.every((f) => repairedSet.has(f));
 }
 
-export function getEffectiveEpisodeStatus(
+function getEffectiveEpisodeStatus(
   ep: StudioEpisodeSummary,
   recipe?: StudioRecipe,
 ): { score: number; grade: 'error' | 'warn' | 'good'; spikesResolved: boolean } {
@@ -534,9 +480,10 @@ const RULE_BOARD_DEFS: Array<{
   category: 'sync' | 'action' | 'format';
   severity: 'error' | 'warning';
 }> = [
-  // Sync & Vision (6)
+  // Sync & Vision (7)
   { rule: 'video_decode', shortLabel: '视频解码', category: 'sync', severity: 'error' },
   { rule: 'video_frame_count', shortLabel: '音画帧对齐', category: 'sync', severity: 'error' },
+  { rule: 'video_timestamp_mapping', shortLabel: '音画PTS对齐', category: 'sync', severity: 'error' },
   { rule: 'camera_blackout_or_freeze', shortLabel: '黑屏/冻帧', category: 'sync', severity: 'warning' },
   { rule: 'timestamp_monotonic', shortLabel: '时间单调性', category: 'sync', severity: 'error' },
   { rule: 'timestamp_interval', shortLabel: '采样间隔', category: 'sync', severity: 'error' },
@@ -547,13 +494,12 @@ const RULE_BOARD_DEFS: Array<{
   { rule: 'gripper_chatter', shortLabel: '夹爪犹豫', category: 'action', severity: 'warning' },
   { rule: 'signal_non_static', shortLabel: '死锁静止', category: 'action', severity: 'error' },
   { rule: 'signal_step_spike', shortLabel: '单帧飞点', category: 'action', severity: 'error' },
-  // Format Integrity (6)
+  // Format Integrity (5)
   { rule: 'required_fields', shortLabel: '必需字段', category: 'format', severity: 'error' },
   { rule: 'row_count', shortLabel: '行数匹配', category: 'format', severity: 'error' },
   { rule: 'episode_identity', shortLabel: '编号一致', category: 'format', severity: 'error' },
   { rule: 'vector_shape', shortLabel: '维度统一', category: 'format', severity: 'error' },
   { rule: 'numeric_finite', shortLabel: '无NaN坏值', category: 'format', severity: 'error' },
-  { rule: 'metadata_consistency', shortLabel: '元数据一致', category: 'format', severity: 'error' },
 ];
 
 export function computeRuleBoard(

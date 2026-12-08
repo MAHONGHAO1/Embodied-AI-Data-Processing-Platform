@@ -643,7 +643,11 @@ def _detect_gripper_chatter(
             best_window = w_max
             best_frames = w_slice[:10]
 
-    flagged = best_window >= 4 or best_total >= 7
+    duration_s = max(1.0, mat.shape[0] / max(float(fps), 1.0))
+    reversal_rate_per_s = best_total / duration_s
+    # Require either a genuine short-window burst (>=4 in 2s) OR high sustained reversal density
+    # so long 60-120s multi-step pick-and-place episodes aren't falsely flagged as "chatter".
+    flagged = best_window >= 4 or (best_total >= 7 and reversal_rate_per_s >= 0.45)
     return {
         "reversals": int(best_total),
         "window_max_reversals": int(best_window),

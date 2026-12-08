@@ -14,7 +14,6 @@ import type {
   StudioEpisodeSummary,
   StudioHealthResponse,
   StudioRecipe,
-  StudioSessionSnapshot,
   SubtaskSegment,
 } from './types';
 
@@ -81,9 +80,6 @@ export const studioApi = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-
-  session: (sessionId: string) =>
-    requestJson<StudioSessionSnapshot>(`/api/studio/sessions/${encodeURIComponent(sessionId)}`),
 
   insights: (sessionId: string) =>
     requestJson<DatasetInsights>(`/api/studio/sessions/${encodeURIComponent(sessionId)}/insights`),
