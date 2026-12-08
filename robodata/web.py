@@ -250,7 +250,12 @@ def create_app() -> FastAPI:
         origin = (request.headers.get("origin") or "").strip()
         if scope == "loopback" and origin and origin.rstrip("/") not in ALLOWED_ORIGINS and not _LOOPBACK_ORIGIN_RE.match(origin):
             return JSONResponse({"detail": "仅允许本机工作台来源访问"}, status_code=403)
-        return await call_next(request)
+        response = await call_next(request)
+        path = request.url.path or ""
+        if path in {"", "/"} or path.endswith(".html"):
+            response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+            response.headers["Pragma"] = "no-cache"
+        return response
 
     app.add_middleware(
         CORSMiddleware,
@@ -635,5 +640,7 @@ app = create_app()
 
 if __name__ == "__main__":
     import uvicorn
+    from .config import ensure_clean_runtime_caches
+    ensure_clean_runtime_caches()
     host = os.getenv("ROBODATA_WEB_HOST", "127.0.0.1").strip() or "127.0.0.1"
     uvicorn.run("robodata.web:app", host=host, port=int(os.getenv("ROBODATA_WEB_PORT", "8765")), reload=False)

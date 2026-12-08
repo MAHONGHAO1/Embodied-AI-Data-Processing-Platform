@@ -6,6 +6,7 @@ import type { StudioSessionSnapshot } from '../types';
 
 interface SimpleTopBarProps {
   session: StudioSessionSnapshot | null;
+  appVersion?: string;
   step: WizardStep;
   hasExported: boolean;
   theme: 'dark' | 'light';
@@ -31,6 +32,7 @@ const STEPS: StepDef[] = [
 
 export function SimpleTopBar({
   session,
+  appVersion,
   step,
   hasExported,
   theme,
@@ -74,6 +76,14 @@ export function SimpleTopBar({
               <Zap className="h-3.5 w-3.5" />
             </span>
             <span className="text-sm font-bold tracking-tight text-[var(--fg-primary)]">RoboData</span>
+            {appVersion && (
+              <span
+                className="rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[var(--fg-muted)]"
+                title={`当前运行版本 v${appVersion}`}
+              >
+                v{appVersion}
+              </span>
+            )}
           </button>
 
           {session && (

@@ -54,12 +54,25 @@ robodata check --hf-repo lerobot/svla_so101_pickplace --max-episodes 5
 ```
 
 <details>
-<summary>Optional install tiers</summary>
+<summary>Optional install tiers & clean upgrade</summary>
 
 - `pip install robodata-workbench` — CLI quality gate only (`numpy`, `pandas`, `pyarrow`, `av`, `requests`, `pillow`)
 - `pip install "robodata-workbench[web]"` — CLI + Studio web workbench
 - `pip install "robodata-workbench[formats]"` — adds pure-Python `h5py`, `mcap`, and `mcap-ros2-support`
 - `pip install "robodata-workbench[all]"` — everything included
+
+**Clean upgrade (recommended, zero leftover old files, no Node.js required):**
+
+```bash
+pip install --upgrade --force-reinstall --no-cache-dir "robodata-workbench[all]"
+# Or run the cross-platform helper script:
+# Windows PowerShell: .\scripts\upgrade.ps1
+# macOS / Linux:      bash scripts/upgrade.sh
+```
+
+`pip` removes the entire previous package before installing the new wheel, and RoboData automatically clears stale runtime caches (`studio_mappings/`, `studio_recipes/`, `hdf5_index/`, `studio_recent.json`) on version change while **never touching your exported datasets in `exports/`**.
+
+If you previously ran from a `git clone` source checkout, either move your `work/exports/` out and switch to PyPI, or rebuild the frontend after pulling (`git pull && uv sync --locked --all-extras && (cd frontend && npm ci && npm run build)`).
 
 </details>
 

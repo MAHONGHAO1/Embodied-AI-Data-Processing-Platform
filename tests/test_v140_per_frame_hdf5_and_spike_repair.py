@@ -388,3 +388,52 @@ def test_spike_resolution_exact_keys_detail_insights_and_batch_drop_guard(
     ins = sess.insights()
     assert ins["active_episodes"] == 2
 
+
+def test_version_upgrade_auto_cleans_ephemeral_caches_and_preserves_exports(tmp_path: Path):
+    """Clean upgrade guard: changing APP_VERSION wipes old caches while strictly preserving exports/."""
+    from robodata.config import APP_VERSION, ensure_clean_runtime_caches
+
+    home = tmp_path / "runtime_home"
+    (home / "studio_mappings").mkdir(parents=True)
+    (home / "studio_mappings" / "old.json").write_text("{}", encoding="utf-8")
+    (home / "studio_recipes").mkdir(parents=True)
+    (home / "studio_recipes" / "old.json").write_text("{}", encoding="utf-8")
+    (home / "hdf5_index").mkdir(parents=True)
+    (home / "hdf5_index" / "old.parquet").write_bytes(b"old")
+    (home / "studio_recent.json").write_text("[]", encoding="utf-8")
+    (home / "exports" / "my_curated_dataset").mkdir(parents=True)
+    export_marker = home / "exports" / "my_curated_dataset" / "keep.txt"
+    export_marker.write_text("precious user output", encoding="utf-8")
+    (home / ".runtime_version").write_text("1.3.1\n", encoding="utf-8")
+
+    # 1. Version mismatch (1.3.1 -> current) cleans ephemeral caches but NEVER touches exports/
+    res1 = ensure_clean_runtime_caches(home)
+    assert res1["cleaned"] is True
+    assert res1["previous_version"] == "1.3.1"
+    assert not (home / "studio_mappings").exists()
+    assert not (home / "studio_recipes").exists()
+    assert not (home / "hdf5_index").exists()
+    assert not (home / "studio_recent.json").exists()
+    assert export_marker.read_text(encoding="utf-8") == "precious user output"
+    assert (home / ".runtime_version").read_text(encoding="utf-8").strip() == APP_VERSION
+
+    # 2. Subsequent launch on same version is a no-op (keeps newly created caches)
+    (home / "studio_mappings").mkdir(parents=True)
+    (home / "studio_mappings" / "new.json").write_text("{}", encoding="utf-8")
+    res2 = ensure_clean_runtime_caches(home)
+    assert res2["cleaned"] is False
+    assert (home / "studio_mappings" / "new.json").is_file()
+
+
+def test_html_entry_disables_browser_cache():
+    """Browser cache guard: root index.html must serve Cache-Control: no-cache so upgrades show immediately."""
+    from fastapi.testclient import TestClient
+    from robodata.web import create_app
+
+    client = TestClient(create_app())
+    resp = client.get("/")
+    assert resp.status_code == 200
+    cc = resp.headers.get("cache-control", "").lower()
+    assert "no-cache" in cc and "no-store" in cc
+
+

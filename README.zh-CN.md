@@ -54,12 +54,25 @@ robodata check --hf-repo lerobot/svla_so101_pickplace --max-episodes 5
 ```
 
 <details>
-<summary>按需精简安装</summary>
+<summary>按需精简安装与干净升级（不留旧版本残留）</summary>
 
 - `pip install robodata-workbench` — 仅 CLI 质检门禁（`numpy`、`pandas`、`pyarrow`、`av`、`requests`、`pillow`）
 - `pip install "robodata-workbench[web]"` — CLI + Studio 网页工作台
 - `pip install "robodata-workbench[formats]"` — 增加纯 Python `h5py`、`mcap` 与 `mcap-ros2-support`
 - `pip install "robodata-workbench[all]"` — 全部依赖
+
+**一键干净升级（推荐，免 Node.js，自动清旧不留残留）：**
+
+```bash
+pip install --upgrade --force-reinstall --no-cache-dir "robodata-workbench[all]"
+# 或运行仓库自带跨平台升级脚本（自动停旧进程 → 卸载重装最新版）：
+# Windows PowerShell: .\scripts\upgrade.ps1
+# macOS / Linux:      bash scripts/upgrade.sh
+```
+
+`pip` 会先完整移除旧程序包再安装新版 Wheel（内置最新前端），且 RoboData 检测到版本号升级时会自动清空旧版运行时缓存（`studio_mappings/`、`studio_recipes/`、`hdf5_index/`、`studio_recent.json`），**绝不动 `exports/` 里的已导出数据集**。
+
+如果此前是通过 `git clone` 源码目录启动的旧版本，建议把旧目录中的 `work/exports/` 备份出来后改用 PyPI 安装；若继续用源码模式，拉完代码后请同步重编译前端（`git pull && uv sync --locked --all-extras && (cd frontend && npm ci && npm run build)`）。
 
 </details>
 

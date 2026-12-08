@@ -89,6 +89,7 @@ function StudioWorkbench() {
   const [openError, setOpenError] = useState<string>('');
   const [busyBatch, setBusyBatch] = useState<boolean>(false);
   const [defaultExportRoot, setDefaultExportRoot] = useState<string>('~/.cache/robodata/exports');
+  const [appVersion, setAppVersion] = useState<string>('1.4.0');
   const [browseEnabled, setBrowseEnabled] = useState<boolean>(true);
   const [osFamily, setOsFamily] = useState<'windows' | 'macos' | 'linux'>('linux');
   const [toast, setToast] = useState<string>('');
@@ -194,6 +195,7 @@ function StudioWorkbench() {
       .health()
       .then((h) => {
         if (h.default_export_root) setDefaultExportRoot(h.default_export_root);
+        if (h.version) setAppVersion(h.version);
         if (typeof h.browse_enabled === 'boolean') setBrowseEnabled(h.browse_enabled);
         if (h.os_family) setOsFamily(h.os_family);
         if (h.initial_open) {
@@ -878,7 +880,7 @@ function StudioWorkbench() {
       } else if (session) {
         const match =
           preset === 'bad'
-            ? session.episodes.find((e) => isEpisodeBadCandidate(e))
+            ? session.episodes.find((e) => isEpisodeBadCandidate(e, session.recipe))
             : preset === 'trim'
               ? session.episodes.find((e) => isEpisodeTrimCandidate(e))
               : preset === 'good'
@@ -898,6 +900,7 @@ function StudioWorkbench() {
         <>
           <SimpleTopBar
             session={session}
+            appVersion={appVersion}
             step={wizardStep}
             hasExported={Boolean(lastExportResult)}
             theme={theme}
@@ -1048,6 +1051,7 @@ function StudioWorkbench() {
         <>
           <TopBar
             session={session}
+            appVersion={appVersion}
             theme={theme}
             onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
             onSwitchToSimple={() => {

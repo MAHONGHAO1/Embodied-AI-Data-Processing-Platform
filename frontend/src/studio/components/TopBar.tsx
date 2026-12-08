@@ -18,6 +18,7 @@ import type { StudioSessionSnapshot } from '../types';
 
 interface TopBarProps {
   session: StudioSessionSnapshot | null;
+  appVersion?: string;
   theme: 'dark' | 'light';
   onToggleTheme: () => void;
   onSwitchToSimple?: () => void;
@@ -33,6 +34,7 @@ interface TopBarProps {
 
 export function TopBar({
   session,
+  appVersion,
   theme,
   onToggleTheme,
   onSwitchToSimple,
@@ -58,7 +60,7 @@ export function TopBar({
           </span>
           <span>RoboData</span>
           <span className="rounded bg-[var(--bg-muted)] px-1.5 py-0.5 text-[10px] font-mono text-[var(--fg-muted)]">
-            Studio
+            {appVersion ? `v${appVersion}` : 'Studio'}
           </span>
         </div>
 

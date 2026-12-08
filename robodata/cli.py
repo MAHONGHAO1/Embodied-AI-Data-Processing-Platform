@@ -606,10 +606,34 @@ def main(argv=None):
                 os.environ.pop("ROBODATA_STUDIO_OPEN_KIND", None)
                 os.environ.pop("ROBODATA_STUDIO_OPEN_TARGET", None)
 
+            from .config import IS_SOURCE_CHECKOUT, PROJECT_ROOT, ensure_clean_runtime_caches
+            cache_cleanup = ensure_clean_runtime_caches()
+            if cache_cleanup.get("cleaned"):
+                prev_v = cache_cleanup.get("previous_version") or "legacy"
+                print(
+                    f"检测到版本更新（{prev_v} -> v{APP_VERSION}），已自动清理旧版运行时缓存（exports/ 导出成品已保留）。",
+                    flush=True,
+                )
+            if IS_SOURCE_CHECKOUT:
+                dist_html = PROJECT_ROOT / "frontend" / "dist" / "index.html"
+                src_dir = PROJECT_ROOT / "frontend" / "src"
+                if dist_html.is_file() and src_dir.is_dir():
+                    try:
+                        dist_mtime = dist_html.stat().st_mtime
+                        newest_src = max((p.stat().st_mtime for p in src_dir.rglob("*") if p.is_file()), default=0.0)
+                        if newest_src > dist_mtime + 2.0:
+                            print(
+                                "警告：检测到 frontend/dist 编译产物早于最新前端源码！请在 frontend/ 执行 `npm ci && npm run build`，"
+                                '或改用 PyPI 安装：`pip install --upgrade --force-reinstall "robodata-workbench[all]"`。',
+                                flush=True,
+                            )
+                    except OSError:
+                        pass
+
             browser_host = "127.0.0.1" if args.host in {"0.0.0.0", "::", ""} else args.host
             url = f"http://{browser_host}:{chosen_port}"
             headless_ssh = is_headless_or_ssh()
-            print(f"RoboData Studio 已启动：{url}（监听 {args.host}:{chosen_port}）", flush=True)
+            print(f"RoboData Studio v{APP_VERSION} 已启动：{url}（监听 {args.host}:{chosen_port}）", flush=True)
             if headless_ssh:
                 print(
                     f"检测到无头/SSH 环境，已跳过自动弹浏览器。请在本机终端执行转发后访问 {url}：\n  {format_ssh_tunnel_hint(chosen_port)}",

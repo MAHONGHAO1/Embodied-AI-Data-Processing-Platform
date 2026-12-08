@@ -10,6 +10,8 @@
 """
 import os
 from pathlib import Path
+import shutil
+import uuid
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 IS_SOURCE_CHECKOUT = (PROJECT_ROOT / "pyproject.toml").is_file()
@@ -28,6 +30,62 @@ def runtime_home() -> Path:
     if IS_SOURCE_CHECKOUT:
         return PROJECT_ROOT / "work"
     return (Path.home() / ".cache" / "robodata").expanduser().resolve()
+
+
+_EPHEMERAL_CACHE_ENTRIES = (
+    "studio_mappings",
+    "studio_recipes",
+    "hdf5_index",
+    "studio_recent.json",
+    "studio_demo_v1",
+)
+
+
+def ensure_clean_runtime_caches(home: Path | None = None) -> dict[str, object]:
+    """Reset ephemeral Studio caches once whenever APP_VERSION changes; never touches user exports/."""
+    base = (Path(home).expanduser().resolve() if home is not None else runtime_home())
+    base.mkdir(parents=True, exist_ok=True)
+    marker = base / ".runtime_version"
+    prev_version: str | None = None
+    if marker.is_file():
+        try:
+            prev_version = marker.read_text(encoding="utf-8").strip() or None
+        except OSError:
+            prev_version = None
+
+    if prev_version == APP_VERSION:
+        return {"cleaned": False, "previous_version": prev_version, "current_version": APP_VERSION, "removed": []}
+
+    removed: list[str] = []
+    for name in _EPHEMERAL_CACHE_ENTRIES:
+        target = base / name
+        if not target.exists():
+            continue
+        try:
+            if target.is_dir():
+                shutil.rmtree(target, ignore_errors=True)
+            else:
+                target.unlink(missing_ok=True)
+            removed.append(name)
+        except OSError:
+            continue
+
+    tmp = base / f".runtime_version.{uuid.uuid4().hex[:8]}.tmp"
+    try:
+        tmp.write_text(APP_VERSION + "\n", encoding="utf-8")
+        tmp.replace(marker)
+    except OSError:
+        pass
+    finally:
+        if tmp.exists():
+            tmp.unlink(missing_ok=True)
+
+    return {
+        "cleaned": bool(removed),
+        "previous_version": prev_version,
+        "current_version": APP_VERSION,
+        "removed": removed,
+    }
 
 
 def default_data_root() -> Path:
