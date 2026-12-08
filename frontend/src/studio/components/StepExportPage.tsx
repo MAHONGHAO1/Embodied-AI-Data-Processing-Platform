@@ -90,7 +90,7 @@ export function StepExportPage({
         val_ratio: Math.max(0, Math.min(0.45, Number(valRatio) || 0)),
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : '导出失败');
+      setError(err instanceof Error ? err.message : t('导出失败', 'Export failed'));
     } finally {
       setExporting(false);
     }
@@ -123,7 +123,7 @@ export function StepExportPage({
     const a = document.createElement('a');
     a.href = url;
     const safeName = session.label.replace(/[^\w\u4e00-\u9fa5-]+/g, '_').slice(0, 40) || 'dataset';
-    a.download = `robodata-体检报告-${safeName}.html`;
+    a.download = t(`robodata-体检报告-${safeName}.html`, `robodata-report-${safeName}.html`);
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -131,34 +131,37 @@ export function StepExportPage({
   const pipelineNodes = [
     {
       num: '01',
-      title: '导入对齐',
+      title: t('导入对齐', 'Import'),
       isHuman: false,
       done: true,
-      stat: `${s.episodes_before} 条`,
+      stat: t(`${s.episodes_before} 条`, `${s.episodes_before} eps`),
     },
     {
       num: '02',
-      title: '体检洗片',
+      title: t('体检洗片', 'Inspect'),
       isHuman: false,
       done: true,
       stat:
         s.dropped_count === 0 && s.trimmed_episodes === 0 && (s.repaired_spike_count ?? 0) === 0
-          ? '未修改（0 项）'
-          : `删${s.dropped_count} · 剪${s.trimmed_episodes}${(s.repaired_spike_count ?? 0) > 0 ? ` · 修${s.repaired_spike_count}点` : ''}`,
+          ? t('未修改（0 项）', 'Unmodified (0)')
+          : t(
+              `删${s.dropped_count} · 剪${s.trimmed_episodes}${(s.repaired_spike_count ?? 0) > 0 ? ` · 修${s.repaired_spike_count}点` : ''}`,
+              `-${s.dropped_count} drop · ${s.trimmed_episodes} trim${(s.repaired_spike_count ?? 0) > 0 ? ` · ${s.repaired_spike_count} fix` : ''}`,
+            ),
     },
     {
       num: '03',
-      title: '标注切段',
+      title: t('标注切段', 'Relabel'),
       isHuman: true,
       done: annotatedCount > 0,
-      stat: annotatedCount > 0 ? `改 ${annotatedCount} 条` : '跳过',
+      stat: annotatedCount > 0 ? t(`改 ${annotatedCount} 条`, `${annotatedCount} edited`) : t('跳过', 'Skipped'),
     },
     {
       num: '04',
-      title: '终检导出',
+      title: t('终检导出', 'Export'),
       isHuman: false,
       done: Boolean(exportResult),
-      stat: exportResult ? `${exportResult.episodes_exported} 条 ✓` : '待导出',
+      stat: exportResult ? t(`${exportResult.episodes_exported} 条 ✓`, `${exportResult.episodes_exported} eps ✓`) : t('待导出', 'Pending'),
     },
   ];
 
@@ -267,11 +270,11 @@ export function StepExportPage({
 
                 {(s.repaired_spike_count ?? 0) > 0 && (
                   <div className="flex items-center justify-between rounded-lg border border-emerald-200/80 bg-emerald-50/40 px-3.5 py-2.5 dark:border-emerald-500/30 dark:bg-emerald-500/10">
-                    <span className="text-xs font-medium text-emerald-800 dark:text-emerald-200">飞点插值修复</span>
+                    <span className="text-xs font-medium text-emerald-800 dark:text-emerald-200">{t('飞点插值修复', 'Spikes Repaired')}</span>
                     <div className="font-mono text-sm font-bold text-emerald-700 dark:text-emerald-300">
-                      {s.repaired_spike_count} 处
+                      {t(`${s.repaired_spike_count} 处`, `${s.repaired_spike_count}`)}
                       <span className="ml-1.5 text-xs font-normal opacity-80">
-                        ({s.repaired_spike_episodes} 条轨迹)
+                        ({t(`${s.repaired_spike_episodes} 条轨迹`, `${s.repaired_spike_episodes} eps`)})
                       </span>
                     </div>
                   </div>
@@ -279,7 +282,7 @@ export function StepExportPage({
 
                 {hasSegments && (
                 <div className="rounded-lg border border-indigo-200/70 bg-indigo-50/40 px-3 py-2 text-xs text-indigo-800 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-200">
-                  含 {s.subtask_segments_total} 段子任务切分
+                  {t(`含 ${s.subtask_segments_total} 段子任务切分`, `Includes ${s.subtask_segments_total} subtask segments`)}
                 </div>
               )}
 
@@ -293,18 +296,18 @@ export function StepExportPage({
                 </div>
                 <div className="grid grid-cols-2 gap-1.5">
                   {[
-                    { name: 'meta/info.json', label: '格式元数据' },
-                    { name: 'meta/stats.json', label: 'q01/q99 统计' },
-                    { name: 'meta/tasks.parquet', label: '任务指令表' },
-                    { name: 'data/chunk-*', label: 'Parquet 轨迹' },
-                    { name: 'videos/', label: mode === 'logical' ? '零拷贝硬链接' : '重切 H.264' },
+                    { name: 'meta/info.json', label: t('格式元数据', 'Schema info') },
+                    { name: 'meta/stats.json', label: t('q01/q99 统计', 'q01/q99 stats') },
+                    { name: 'meta/tasks.parquet', label: t('任务指令表', 'Task table') },
+                    { name: 'data/chunk-*', label: t('Parquet 轨迹', 'Parquet data') },
+                    { name: 'videos/', label: mode === 'logical' ? t('零拷贝硬链接', 'Zero-copy link') : t('重切 H.264', 'Re-cut H.264') },
                     {
-                      name: 'PTS 时间戳容差',
+                      name: t('PTS 时间戳容差', 'PTS Tolerance'),
                       label: exportResult
                         ? exportResult.timestamp_verification?.ok
                           ? 'PASS'
                           : 'WARN'
-                        : '导出时自检',
+                        : t('导出时自检', 'Auto-verify'),
                     },
                   ].map((item) => (
                     <div
@@ -323,10 +326,10 @@ export function StepExportPage({
             <div className="lg:col-span-7 space-y-4">
               {s.episodes_after === 0 ? (
                 <section className="rounded-xl border border-amber-300/70 bg-[var(--warn-soft)] p-6 text-center space-y-3">
-                  <div className="text-sm font-bold text-[var(--fg-primary)]">所有数据均已剔除，无法导出空集</div>
+                  <div className="text-sm font-bold text-[var(--fg-primary)]">{t('所有数据均已剔除，无法导出空集', 'All episodes dropped — cannot export an empty dataset')}</div>
                   <Button variant="default" size="md" onClick={onResetAll}>
                     <RotateCcw className="h-4 w-4" />
-                    <span>一键还原全部数据</span>
+                    <span>{t('一键还原全部数据', 'Restore All Episodes')}</span>
                   </Button>
                 </section>
               ) : (
@@ -349,7 +352,7 @@ export function StepExportPage({
                         className="h-10 shrink-0 px-3.5 text-sm"
                       >
                         <FolderSearch className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
-                        <span>浏览…</span>
+                        <span>{t('浏览…', 'Browse…')}</span>
                       </Button>
                     </div>
                   </div>
@@ -361,7 +364,7 @@ export function StepExportPage({
                       onClick={() => setAdvancedOpen((v) => !v)}
                       className="flex w-full items-center justify-between px-3.5 py-2 text-xs font-medium text-[var(--fg-secondary)] hover:text-[var(--fg-primary)] cursor-pointer"
                     >
-                      <span>更多高级设置</span>
+                      <span>{t('更多高级设置', 'Advanced Options')}</span>
                       {advancedOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
                     </button>
 
@@ -381,7 +384,7 @@ export function StepExportPage({
                             )}
                           >
                             <Zap className="h-3.5 w-3.5 shrink-0" />
-                            <span>极速硬链接</span>
+                            <span>{t('极速硬链接', 'Zero-Copy Hardlink')}</span>
                           </button>
 
                           <button
@@ -395,13 +398,13 @@ export function StepExportPage({
                             )}
                           >
                             <HardDrive className="h-3.5 w-3.5 shrink-0" />
-                            <span>物理重切打包</span>
+                            <span>{t('物理重切打包', 'Physical Re-Cut H.264')}</span>
                           </button>
                         </div>
 
                         <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
                           <div className="space-y-1">
-                            <label className="text-[11px] text-[var(--fg-muted)]">最短帧数</label>
+                            <label className="text-[11px] text-[var(--fg-muted)]">{t('最短帧数', 'Min Frames')}</label>
                             <Input
                               type="number"
                               min={1}
@@ -416,12 +419,12 @@ export function StepExportPage({
                                 checked={skipShort}
                                 onChange={(e) => setSkipShort(e.target.checked)}
                               />
-                              <span>跳过过短</span>
+                              <span>{t('跳过过短', 'Skip short')}</span>
                             </label>
                           </div>
 
                           <div className="space-y-1">
-                            <label className="text-[11px] text-[var(--fg-muted)]">验证集比例</label>
+                            <label className="text-[11px] text-[var(--fg-muted)]">{t('验证集比例', 'Val Split Ratio')}</label>
                             <Input
                               type="number"
                               min={0}
@@ -435,21 +438,21 @@ export function StepExportPage({
 
                           {hasSegments && (
                             <div className="space-y-1">
-                              <label className="text-[11px] text-[var(--fg-muted)]">子任务模式</label>
+                              <label className="text-[11px] text-[var(--fg-muted)]">{t('子任务模式', 'Subtask Mode')}</label>
                               <div className="flex gap-1">
                                 <Button
                                   variant={subtaskMode === 'split_episodes' ? 'default' : 'secondary'}
                                   size="xs"
                                   onClick={() => setSubtaskMode('split_episodes')}
                                 >
-                                  拆分
+                                  {t('拆分', 'Split')}
                                 </Button>
                                 <Button
                                   variant={subtaskMode === 'dense_task_index' ? 'default' : 'secondary'}
                                   size="xs"
                                   onClick={() => setSubtaskMode('dense_task_index')}
                                 >
-                                  稠密
+                                  {t('稠密', 'Dense')}
                                 </Button>
                               </div>
                             </div>
@@ -461,7 +464,7 @@ export function StepExportPage({
                             <span className="text-[11px] text-[var(--fg-muted)]">LeRobot CLI</span>
                             <Button variant="ghost" size="xs" onClick={handleCopyCli}>
                               {copiedCli ? <Check className="h-3 w-3 text-[var(--ok)]" /> : <Copy className="h-3 w-3" />}
-                              <span>{copiedCli ? '已复制' : '复制'}</span>
+                              <span>{copiedCli ? t('已复制', 'Copied') : t('复制', 'Copy')}</span>
                             </Button>
                           </div>
                           <pre className="overflow-x-auto rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-2 font-mono text-[11px] text-[var(--fg-secondary)]">
@@ -503,14 +506,17 @@ export function StepExportPage({
                     <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-[var(--ok)]" />
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="text-sm font-bold text-[var(--ok)]">
-                        导出成功！已生成 {exportResult.episodes_exported} 条干净训练集（{exportResult.frames_exported} 帧 · {exportResult.elapsed_ms} ms）
+                        {t(
+                          `导出成功！已生成 ${exportResult.episodes_exported} 条干净训练集（${exportResult.frames_exported} 帧 · ${exportResult.elapsed_ms} ms）`,
+                          `Export complete! Generated ${exportResult.episodes_exported} clean episodes (${exportResult.frames_exported} frames · ${exportResult.elapsed_ms} ms)`,
+                        )}
                       </div>
                       <div className="font-mono text-[11px] text-[var(--fg-primary)] break-all">
                         {exportResult.output_dir}
                       </div>
                       {exportResult.cross_device_copy && (
                         <div className="text-[11px] text-[var(--warn)]">
-                          跨盘导出已自动切换为安全文件拷贝
+                          {t('跨盘导出已自动切换为安全文件拷贝', 'Cross-drive export automatically fell back to safe file copy')}
                         </div>
                       )}
                       {exportResult.stats_warnings && exportResult.stats_warnings.length > 0 && (
@@ -533,7 +539,7 @@ export function StepExportPage({
                       onClick={() => onOpenExportedDataset(exportResult.output_dir)}
                     >
                       <ExternalLink className="h-3.5 w-3.5" />
-                      <span>打开洗完的数据再看一眼</span>
+                      <span>{t('打开洗完的数据再看一眼', 'Reopen Exported Dataset')}</span>
                     </Button>
 
                     <Button
@@ -543,7 +549,7 @@ export function StepExportPage({
                       className="bg-[var(--bg-panel)]"
                     >
                       {copiedPath ? <Check className="h-3.5 w-3.5 text-[var(--ok)]" /> : <Copy className="h-3.5 w-3.5" />}
-                      <span>{copiedPath ? '已复制 ✓' : '复制保存路径'}</span>
+                      <span>{copiedPath ? t('已复制 ✓', 'Copied ✓') : t('复制保存路径', 'Copy Output Path')}</span>
                     </Button>
 
                     <Button
@@ -553,7 +559,7 @@ export function StepExportPage({
                       className="bg-[var(--bg-panel)]"
                     >
                       <FileText className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
-                      <span>下载体检报告</span>
+                      <span>{t('下载体检报告', 'Download HTML Report')}</span>
                     </Button>
                   </div>
                 </section>
@@ -568,7 +574,7 @@ export function StepExportPage({
         onOpenChange={setBrowseOpen}
         mode="output_dir"
         initialPath={outputDir || defaultExportRoot}
-        title="选择导出目录"
+        title={t('选择导出目录', 'Select Export Directory')}
         onSelect={(selected) => setOutputDir(selected)}
       />
     </>

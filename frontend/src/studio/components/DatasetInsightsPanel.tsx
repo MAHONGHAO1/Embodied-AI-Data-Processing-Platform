@@ -95,16 +95,28 @@ export function DatasetInsightsPanel({
       {/* Actionable Alerts Strip (Only shown when real dataset-level anomalies exist) */}
       {insights && insights.alerts.length > 0 && (
         <div className="flex flex-wrap gap-1.5">
-          {insights.alerts.map((alert) => (
-            <span
-              key={alert.kind}
-              title={alert.detail}
-              className="inline-flex items-center gap-1.5 rounded-md border border-amber-300/70 bg-[var(--warn-soft)] px-2.5 py-1 text-xs font-medium text-[var(--warn)]"
-            >
-              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-              <span>{alert.title}</span>
-            </span>
-          ))}
+          {insights.alerts.map((alert) => {
+            const enTitle =
+              alert.kind === 'duplicate_trajectories'
+                ? `${dup?.clusters.length ?? 1} duplicate trajectory group(s) (${alert.episodes.length} droppable)`
+                : alert.kind === 'task_imbalance'
+                  ? `Task distribution skew (${insights.task_balance.imbalance_ratio}× max/min)`
+                  : alert.kind === 'constant_channels'
+                    ? `${insights.channel_coverage.constant_channels} zero-variance channel(s)`
+                    : alert.kind === 'outlier_squeezed_channels'
+                      ? `${insights.channel_coverage.squeezed_channels} long-tail outlier channel(s)`
+                      : alert.title;
+            return (
+              <span
+                key={alert.kind}
+                title={t(alert.detail, enTitle)}
+                className="inline-flex items-center gap-1.5 rounded-md border border-amber-300/70 bg-[var(--warn-soft)] px-2.5 py-1 text-xs font-medium text-[var(--warn)]"
+              >
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                <span>{t(alert.title, enTitle)}</span>
+              </span>
+            );
+          })}
         </div>
       )}
 

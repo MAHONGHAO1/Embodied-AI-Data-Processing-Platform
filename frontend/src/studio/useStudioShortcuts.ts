@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import type { StudioUiMode, WizardStep } from './quality';
 import type { DecisionState } from './types';
 
@@ -7,7 +7,6 @@ interface UseStudioShortcutsOptions {
   uiMode: StudioUiMode;
   wizardStep: WizardStep;
   reviewSubView: 'overview' | 'video';
-  maxFrame: number;
   onStepEpisode: (delta: -1 | 1) => void;
   onTogglePlay: () => void;
   onStepFrame: (delta: -1 | 1) => void;
@@ -20,42 +19,30 @@ interface UseStudioShortcutsOptions {
   onSetDecision: (decision: DecisionState, autoAdvance: boolean) => void;
 }
 
-export function useStudioShortcuts({
-  enabled,
-  uiMode,
-  wizardStep,
-  reviewSubView,
-  maxFrame,
-  onStepEpisode,
-  onTogglePlay,
-  onStepFrame,
-  onPlaybackRate,
-  onUndo,
-  onSetTrimIn,
-  onSetTrimOut,
-  onAdoptSuggestedTrim,
-  onSplitSubtask,
-  onSetDecision,
-}: UseStudioShortcutsOptions) {
+export function useStudioShortcuts(options: UseStudioShortcutsOptions) {
+  const latestRef = useRef(options);
+  latestRef.current = options;
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!enabled) return;
+      const cur = latestRef.current;
+      if (!cur.enabled) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
-        onUndo();
+        cur.onUndo();
         return;
       }
       // Never hijack browser/OS modifier shortcuts like Ctrl+C, Ctrl+X, Ctrl+A, Ctrl+S, Alt+...
       if (e.ctrlKey || e.metaKey || e.altKey) return;
 
       // In Simple Mode, only allow Space play/pause on video views so users never hit surprise shortcuts
-      if (uiMode === 'simple') {
-        if (e.key === ' ' && ((wizardStep === 2 && reviewSubView === 'video') || wizardStep === 3)) {
+      if (cur.uiMode === 'simple') {
+        if (e.key === ' ' && ((cur.wizardStep === 2 && cur.reviewSubView === 'video') || cur.wizardStep === 3)) {
           e.preventDefault();
-          onTogglePlay();
+          cur.onTogglePlay();
         }
         return;
       }
@@ -65,85 +52,69 @@ export function useStudioShortcuts({
         case 'w':
         case 'W':
           e.preventDefault();
-          onStepEpisode(-1);
+          cur.onStepEpisode(-1);
           break;
         case 'ArrowDown':
         case 's':
         case 'S':
           e.preventDefault();
-          onStepEpisode(1);
+          cur.onStepEpisode(1);
           break;
         case ' ':
           e.preventDefault();
-          onTogglePlay();
+          cur.onTogglePlay();
           break;
         case 'ArrowLeft':
           e.preventDefault();
-          onStepFrame(-1);
+          cur.onStepFrame(-1);
           break;
         case 'ArrowRight':
           e.preventDefault();
-          onStepFrame(1);
+          cur.onStepFrame(1);
           break;
         case '1':
-          onPlaybackRate(1);
+          cur.onPlaybackRate(1);
           break;
         case '2':
-          onPlaybackRate(2);
+          cur.onPlaybackRate(2);
           break;
         case '4':
-          onPlaybackRate(4);
+          cur.onPlaybackRate(4);
           break;
         case '5':
-          onPlaybackRate(5);
+          cur.onPlaybackRate(5);
           break;
         case '[':
           e.preventDefault();
-          onSetTrimIn();
+          cur.onSetTrimIn();
           break;
         case ']':
           e.preventDefault();
-          onSetTrimOut();
+          cur.onSetTrimOut();
           break;
         case 'a':
         case 'A':
           e.preventDefault();
-          onAdoptSuggestedTrim();
+          cur.onAdoptSuggestedTrim();
           break;
         case 'c':
         case 'C':
           e.preventDefault();
-          onSplitSubtask();
+          cur.onSplitSubtask();
           break;
         case 'k':
         case 'K':
           e.preventDefault();
-          onSetDecision('keep', true);
+          cur.onSetDecision('keep', true);
           break;
         case 'x':
         case 'X':
           e.preventDefault();
-          onSetDecision('drop', true);
+          cur.onSetDecision('drop', true);
           break;
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [
-    enabled,
-    uiMode,
-    wizardStep,
-    reviewSubView,
-    maxFrame,
-    onStepEpisode,
-    onTogglePlay,
-    onStepFrame,
-    onPlaybackRate,
-    onUndo,
-    onSetTrimIn,
-    onSetTrimOut,
-    onAdoptSuggestedTrim,
-    onSplitSubtask,
-    onSetDecision,
-  ]);
+  }, []);
 }

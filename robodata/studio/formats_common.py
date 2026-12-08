@@ -21,15 +21,29 @@ _DEFAULT_PER_FRAME_FPS = 20.0
 
 
 def _is_compressed_image_dataset(ds: Any) -> bool:
-    """Detect variable-length compressed JPEG/PNG byte streams or 2D padded uint8 buffers."""
+    """Detect variable-length byte arrays or 2D byte buffers actually storing JPEG/PNG frames."""
     shape = getattr(ds, "shape", ())
     dtype = getattr(ds, "dtype", None)
-    if dtype is None or len(shape) == 0:
+    if dtype is None or len(shape) == 0 or shape[0] == 0:
         return False
-    if dtype.kind in ("S", "V", "O"):
-        return len(shape) == 1 or (len(shape) == 2 and shape[1] == 1)
-    if len(shape) == 2 and dtype.kind == "u" and dtype.itemsize == 1 and shape[1] >= 128:
-        return True
+    if dtype.kind in ("S", "V", "O") or (dtype.kind == "u" and dtype.itemsize == 1 and len(shape) in (1, 2)):
+        try:
+            sample = ds[0]
+            if isinstance(sample, (bytes, bytearray, memoryview)):
+                raw = bytes(sample)
+            elif isinstance(sample, np.bytes_):
+                raw = bytes(sample)
+            else:
+                arr = np.asarray(sample)
+                if arr.dtype.kind in ("S", "V", "O") and arr.size >= 1:
+                    val = arr.reshape(-1)[0]
+                    raw = bytes(val) if isinstance(val, (bytes, bytearray, memoryview, np.bytes_)) else np.asarray(val, dtype=np.uint8).tobytes()
+                else:
+                    raw = np.asarray(sample, dtype=np.uint8).tobytes()
+            if len(raw) >= 4 and (raw[:2] == b"\xff\xd8" or raw[:4] == b"\x89PNG"):
+                return True
+        except Exception:
+            return False
     return False
 
 

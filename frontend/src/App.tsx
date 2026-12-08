@@ -63,7 +63,10 @@ const queryClient = new QueryClient({
 
 function StudioWorkbench() {
   const qc = useQueryClient();
-  const { t } = useI18n();
+  const { lang, t } = useI18n();
+  const langRef = useRef(lang);
+  langRef.current = lang;
+  const tr = useCallback((zh: string, en: string) => (langRef.current === 'en' ? en : zh), []);
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
     const saved = window.localStorage.getItem('robodata-studio-theme');
     return saved === 'dark' ? 'dark' : 'light';
@@ -182,18 +185,18 @@ function StudioWorkbench() {
         setOpenModal(false);
         setMappingModal(false);
         showToast(
-          t(
+          tr(
             `体检完成（共 ${snap.episodes.length} 条 · 首屏 ${snap.stage1_ms.toFixed(0)}ms）`,
             `Scan complete (${snap.episodes.length} eps · ${snap.stage1_ms.toFixed(0)}ms)`,
           ),
         );
       } catch (err) {
-        setOpenError(err instanceof Error ? err.message : '打开数据集失败');
+        setOpenError(err instanceof Error ? err.message : tr('打开数据集失败', 'Failed to open dataset'));
       } finally {
         setOpening(false);
       }
     },
-    [showToast],
+    [showToast, tr],
   );
 
   // Check backend health & auto-open CLI target (robodata open <path|demo>)
@@ -391,10 +394,14 @@ function StudioWorkbench() {
           }
         })
         .catch((err) => {
-          showToast(err instanceof Error ? `保存标记失败：${err.message}` : '保存标记失败');
+          showToast(
+            err instanceof Error
+              ? tr(`保存标记失败：${err.message}`, `Failed to save: ${err.message}`)
+              : tr('保存标记失败', 'Failed to save curation'),
+          );
         });
     },
-    [session, showToast],
+    [session, showToast, qc, tr],
   );
 
   const handleUndo = useCallback(() => {
@@ -402,8 +409,8 @@ function StudioWorkbench() {
     const last = undoStack[undoStack.length - 1];
     setUndoStack((prev) => prev.slice(0, -1));
     void applyCurationPatch(last, false);
-    showToast('已撤销上一步标记');
-  }, [undoStack, applyCurationPatch, showToast]);
+    showToast(tr('已撤销上一步标记', 'Undid last action'));
+  }, [undoStack, applyCurationPatch, showToast, tr]);
 
   const handleSetDecision = useCallback(
     (decision: DecisionState, autoAdvance = false) => {
@@ -426,9 +433,9 @@ function StudioWorkbench() {
       void applyCurationPatch({
         task_overrides: { [String(selectedEp)]: cleaned || null },
       });
-      if (cleaned) showToast(`任务指令已更新：${cleaned}`);
+      if (cleaned) showToast(tr(`任务指令已更新：${cleaned}`, `Task updated: ${cleaned}`));
     },
-    [applyCurationPatch, selectedEp, showToast],
+    [applyCurationPatch, selectedEp, showToast, tr],
   );
 
   const handleSplitSubtaskAtPlayhead = useCallback(() => {
@@ -446,7 +453,7 @@ function StudioWorkbench() {
     if (targetIdx === -1) {
       targetIdx = activeSegs.findIndex((s) => s.end - s.start >= 2);
       if (targetIdx === -1) {
-        showToast('当前片段过短，无法继续切分');
+        showToast(tr('当前片段过短，无法继续切分', 'Segment too short to split further'));
         return;
       }
       splitF = Math.floor((activeSegs[targetIdx].start + activeSegs[targetIdx].end) / 2);
@@ -456,8 +463,8 @@ function StudioWorkbench() {
     const right: SubtaskSegment = { start: splitF, end: target.end, task: target.task };
     const nextSegs = [...activeSegs.slice(0, targetIdx), left, right, ...activeSegs.slice(targetIdx + 1)];
     void applyCurationPatch({ segments: { [String(selectedEp)]: nextSegs } });
-    showToast(`已在第 ${splitF} 帧切出第 ${nextSegs.length} 段子任务`);
-  }, [episodeDetail, maxFrame, currentTrim, currentSegments, currentTaskText, currentFrame, applyCurationPatch, selectedEp, showToast]);
+    showToast(tr(`已在第 ${splitF} 帧切出第 ${nextSegs.length} 段子任务`, `Split subtask #${nextSegs.length} at frame ${splitF}`));
+  }, [episodeDetail, maxFrame, currentTrim, currentSegments, currentTaskText, currentFrame, applyCurationPatch, selectedEp, showToast, tr]);
 
   const handleUpdateSegmentTask = useCallback(
     (idx: number, task: string) => {
@@ -481,8 +488,8 @@ function StudioWorkbench() {
 
   const handleClearSegments = useCallback(() => {
     void applyCurationPatch({ segments: { [String(selectedEp)]: null } });
-    showToast('已清空当前轨迹子任务切段');
-  }, [applyCurationPatch, selectedEp, showToast]);
+    showToast(tr('已清空当前轨迹子任务切段', 'Cleared subtask segments'));
+  }, [applyCurationPatch, selectedEp, showToast, tr]);
 
   const handleBatchRelabel = useCallback(
     async (payload: { task_text?: string; find_text?: string; replace_text?: string }) => {
@@ -499,9 +506,9 @@ function StudioWorkbench() {
           : prev,
       );
       setUndoStack([]);
-      showToast(`已批量修改 ${res.affected} 条轨迹的任务指令`);
+      showToast(tr(`已批量修改 ${res.affected} 条轨迹的任务指令`, `Updated task labels across ${res.affected} episodes`));
     },
-    [session, showToast],
+    [session, showToast, tr],
   );
 
   const handleTrimChange = useCallback(
@@ -515,15 +522,15 @@ function StudioWorkbench() {
     const out = currentTrim ? currentTrim[1] : maxFrame;
     const nextIn = Math.min(currentFrame, out);
     handleTrimChange(nextIn === 0 && out === maxFrame ? null : [nextIn, out]);
-    showToast(`入点已设为第 ${nextIn} 帧`);
-  }, [currentTrim, currentFrame, maxFrame, handleTrimChange, showToast]);
+    showToast(tr(`入点已设为第 ${nextIn} 帧`, `Trim In set to frame ${nextIn}`));
+  }, [currentTrim, currentFrame, maxFrame, handleTrimChange, showToast, tr]);
 
   const handleSetTrimOut = useCallback(() => {
     const inn = currentTrim ? currentTrim[0] : 0;
     const nextOut = Math.max(currentFrame, inn);
     handleTrimChange(inn === 0 && nextOut === maxFrame ? null : [inn, nextOut]);
-    showToast(`出点已设为第 ${nextOut} 帧`);
-  }, [currentTrim, currentFrame, maxFrame, handleTrimChange, showToast]);
+    showToast(tr(`出点已设为第 ${nextOut} 帧`, `Trim Out set to frame ${nextOut}`));
+  }, [currentTrim, currentFrame, maxFrame, handleTrimChange, showToast, tr]);
 
   const handleAdoptSuggestedTrim = useCallback(() => {
     if (!episodeDetail) return;
@@ -531,8 +538,8 @@ function StudioWorkbench() {
     if (sIn === null || sOut === null) return;
     handleTrimChange([sIn, sOut]);
     setCurrentFrame(sIn);
-    showToast(`已采纳建议裁剪 [${sIn}–${sOut}]`);
-  }, [episodeDetail, handleTrimChange, showToast]);
+    showToast(tr(`已采纳建议裁剪 [${sIn}–${sOut}]`, `Applied suggested trim [${sIn}–${sOut}]`));
+  }, [episodeDetail, handleTrimChange, showToast, tr]);
 
   const handleAutoClean = useCallback(
     async ({ dropBad, trimIdle, repairSpikes = false }: { dropBad: boolean; trimIdle: boolean; repairSpikes?: boolean }) => {
@@ -601,7 +608,7 @@ function StudioWorkbench() {
       }
 
       if (droppedAdded === 0 && trimmedAdded === 0 && repairedAdded === 0) {
-        showToast('已经全部修好，无需重复清理');
+        showToast(tr('已经全部修好，无需重复清理', 'Already clean — nothing left to fix'));
         return;
       }
 
@@ -617,16 +624,24 @@ function StudioWorkbench() {
         if (repairedAdded > 0) patch.spike_repairs = repairsPatch;
         applyCurationPatch(patch, true);
         await patchQueueRef.current.catch(() => {});
-        const parts: string[] = [];
-        if (repairedAdded > 0) parts.push(`插值修复 ${repairedAdded} 条轨迹的单帧飞点`);
-        if (trimmedAdded > 0) parts.push(`剪掉 ${trimmedAdded} 条头尾发呆`);
-        if (droppedAdded > 0) parts.push(`剔除 ${droppedAdded} 条坏数据`);
-        showToast(`一键修好完成：${parts.join('，')}`);
+        if (langRef.current === 'en') {
+          const partsEn: string[] = [];
+          if (repairedAdded > 0) partsEn.push(`repaired spikes in ${repairedAdded} eps`);
+          if (trimmedAdded > 0) partsEn.push(`trimmed idle ends in ${trimmedAdded} eps`);
+          if (droppedAdded > 0) partsEn.push(`dropped ${droppedAdded} bad eps`);
+          showToast(`Auto-clean done: ${partsEn.join(', ')}`);
+        } else {
+          const parts: string[] = [];
+          if (repairedAdded > 0) parts.push(`插值修复 ${repairedAdded} 条轨迹的单帧飞点`);
+          if (trimmedAdded > 0) parts.push(`剪掉 ${trimmedAdded} 条头尾发呆`);
+          if (droppedAdded > 0) parts.push(`剔除 ${droppedAdded} 条坏数据`);
+          showToast(`一键修好完成：${parts.join('，')}`);
+        }
       } finally {
         setBusyBatch(false);
       }
     },
-    [session, applyCurationPatch, showToast],
+    [session, applyCurationPatch, showToast, tr],
   );
 
   const handleDropDuplicates = useCallback(
@@ -642,19 +657,19 @@ function StudioWorkbench() {
       }
       const added = Object.keys(decisionsPatch).length;
       if (added === 0) {
-        showToast('重复轨迹已全部剔除');
+        showToast(tr('重复轨迹已全部剔除', 'Duplicate trajectories already dropped'));
         return;
       }
       setBusyBatch(true);
       try {
         applyCurationPatch({ decisions: decisionsPatch }, true);
         await patchQueueRef.current.catch(() => {});
-        showToast(`已保留每组首条并剔除 ${added} 条重复轨迹（支持撤销）`);
+        showToast(tr(`已保留每组首条并剔除 ${added} 条重复轨迹（支持撤销）`, `Kept first per group and dropped ${added} duplicate episodes (undoable)`));
       } finally {
         setBusyBatch(false);
       }
     },
-    [session, applyCurationPatch, showToast],
+    [session, applyCurationPatch, showToast, tr],
   );
 
   const handleBatchAction = useCallback(
@@ -679,7 +694,10 @@ function StudioWorkbench() {
           typeof window !== 'undefined' &&
           typeof window.confirm === 'function' &&
           !window.confirm(
-            `确认整条剔除 ${candidates.length}/${session.episodes.length} 条轨迹（占比 ${Math.round(ratio * 100)}%）？若异常比例过高建议先检查字段映射。`,
+            tr(
+              `确认整条剔除 ${candidates.length}/${session.episodes.length} 条轨迹（占比 ${Math.round(ratio * 100)}%）？若异常比例过高建议先检查字段映射。`,
+              `Drop ${candidates.length}/${session.episodes.length} episodes (${Math.round(ratio * 100)}%)? If the ratio is high, check field mapping first.`,
+            ),
           )
         ) {
           return;
@@ -699,19 +717,23 @@ function StudioWorkbench() {
         }
         setUndoStack([]);
         const msgMap = {
-          drop_below_score: `已批量剔除 ${res.affected} 条低于 ${score_threshold} 分的轨迹`,
-          drop_hard_errors: `已批量剔除 ${res.affected} 条硬故障轨迹`,
-          adopt_all_trims: `已对 ${res.affected} 条轨迹一键应用首尾死区裁剪`,
-          reset_all: '已重置全部筛选与裁剪标记',
+          drop_below_score: tr(`已批量剔除 ${res.affected} 条低于 ${score_threshold} 分的轨迹`, `Dropped ${res.affected} episodes scoring below ${score_threshold}`),
+          drop_hard_errors: tr(`已批量剔除 ${res.affected} 条硬故障轨迹`, `Dropped ${res.affected} hard-error episodes`),
+          adopt_all_trims: tr(`已对 ${res.affected} 条轨迹一键应用首尾死区裁剪`, `Applied idle trims across ${res.affected} episodes`),
+          reset_all: tr('已重置全部筛选与裁剪标记', 'Reset all curation decisions and trims'),
         };
         showToast(msgMap[action]);
       } catch (err) {
-        showToast(err instanceof Error ? `批量操作失败：${err.message}` : '批量操作失败');
+        showToast(
+          err instanceof Error
+            ? tr(`批量操作失败：${err.message}`, `Batch action failed: ${err.message}`)
+            : tr('批量操作失败', 'Batch action failed'),
+        );
       } finally {
         setBusyBatch(false);
       }
     },
-    [session, showToast],
+    [session, showToast, qc, tr],
   );
 
   // Global keyboard-first curation workflow (full shortcuts in Pro Mode; safe Ctrl+Z & Space in Simple video views)
@@ -720,7 +742,6 @@ function StudioWorkbench() {
     uiMode,
     wizardStep,
     reviewSubView,
-    maxFrame,
     onStepEpisode: stepEpisode,
     onTogglePlay: () => setPlaying((p) => !p),
     onStepFrame: (delta) => {
@@ -903,7 +924,7 @@ function StudioWorkbench() {
               onExport={async (payload) => {
                 const res = await studioApi.exportDataset(session.session_id, payload);
                 setLastExportResult(res);
-                showToast(`导出成功！已生成 ${res.episodes_exported} 条干净数据`);
+                showToast(tr(`导出成功！已生成 ${res.episodes_exported} 条干净数据`, `Export complete: ${res.episodes_exported} clean episodes`));
                 return res;
               }}
               onResetAll={() => void handleBatchAction('reset_all')}
@@ -949,11 +970,13 @@ function StudioWorkbench() {
               <Zap className="h-6 w-6" />
             </div>
             <h1 className="text-xl font-bold tracking-tight text-[var(--fg-primary)]">
-              RoboData Studio · 具身数据极速洗片工作台
+              {t('RoboData Studio · 具身数据极速洗片工作台', 'RoboData Studio · Embodied Dataset Curation Workbench')}
             </h1>
             <p className="mt-2 text-xs leading-relaxed text-[var(--fg-secondary)]">
-              零拷贝原地秒开 LeRobot v2/v3、HuggingFace、ALOHA/Robomimic HDF5 与 ROS 2 .mcap ·
-              自动计算 17 项具身遥操作体检评分并把烂片置顶 · 键盘流掐头去尾裁剪并统一导出标准 LeRobot v3.0 训练集。
+              {t(
+                '零拷贝原地秒开 LeRobot v2/v3、HuggingFace、ALOHA/Robomimic HDF5 与 ROS 2 .mcap · 自动计算 17 项具身遥操作体检评分并把烂片置顶 · 键盘流掐头去尾裁剪并统一导出标准 LeRobot v3.0 训练集。',
+                'Open LeRobot v2/v3, HuggingFace, ALOHA/Robomimic HDF5, and ROS 2 .mcap in-place with zero copies · Run 17 teleoperation quality checks · Trim, repair spikes, and export training-ready LeRobot v3.0.',
+              )}
             </p>
 
             <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
@@ -965,11 +988,11 @@ function StudioWorkbench() {
                 className="px-5"
               >
                 {opening ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
-                <span>一键体验内置坏片 Demo</span>
+                <span>{t('一键体验内置坏片 Demo', 'Try Built-in SO-101 Demo')}</span>
               </Button>
               <Button variant="outline" size="md" onClick={() => setOpenModal(true)}>
                 <FolderOpen className="h-4 w-4" />
-                <span>打开本地目录 / HuggingFace</span>
+                <span>{t('打开本地目录 / HuggingFace', 'Open Local / HuggingFace')}</span>
               </Button>
             </div>
 
@@ -1062,7 +1085,7 @@ function StudioWorkbench() {
             ) : (
               <div className="flex flex-1 items-center justify-center gap-2 text-xs text-[var(--fg-muted)]">
                 <Loader2 className="h-4 w-4 animate-spin" />
-                <span>正在加载轨迹波形…</span>
+                <span>{t('正在加载轨迹波形…', 'Loading trajectory waveforms…')}</span>
               </div>
             )}
           </main>

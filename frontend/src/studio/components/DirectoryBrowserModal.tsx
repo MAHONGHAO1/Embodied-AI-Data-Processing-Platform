@@ -14,6 +14,7 @@ import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../../components/ui/dialog';
 import { Input } from '../../components/ui/input';
 import { studioApi } from '../api';
+import { useI18n } from '../i18n';
 import type { FsBrowseResponse } from '../types';
 
 interface DirectoryBrowserModalProps {
@@ -39,6 +40,7 @@ export function DirectoryBrowserModal({
   title,
   onSelect,
 }: DirectoryBrowserModalProps) {
+  const { t } = useI18n();
   const [data, setData] = useState<FsBrowseResponse | null>(null);
   const [pathInput, setPathInput] = useState('');
   const [newFolderName, setNewFolderName] = useState('');
@@ -58,12 +60,12 @@ export function DirectoryBrowserModal({
         setPathInput(res.current_path);
       } catch (err) {
         if (seq !== reqSeqRef.current) return;
-        setError(err instanceof Error ? err.message : '读取目录失败');
+        setError(err instanceof Error ? err.message : t('读取目录失败', 'Failed to read directory'));
       } finally {
         if (seq === reqSeqRef.current) setLoading(false);
       }
     },
-    [mode],
+    [mode, t],
   );
 
   useEffect(() => {
@@ -96,12 +98,23 @@ export function DirectoryBrowserModal({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <FolderOpen className="h-4 w-4 text-sky-400" />
-            <span>{title || (mode === 'open' ? '浏览并选择数据集目录或文件' : '选择目标输出目录')}</span>
+            <span>
+              {title ||
+                (mode === 'open'
+                  ? t('浏览并选择数据集目录或文件', 'Select Dataset Folder or File')
+                  : t('选择目标输出目录', 'Select Target Output Directory'))}
+            </span>
           </DialogTitle>
           <DialogDescription>
             {mode === 'open'
-              ? '自动识别 LeRobot / HDF5 / MCAP 标识；单击文件夹进入，选定目标后点「选择当前目录」，或直接点选 .hdf5 / .mcap 文件。'
-              : '进入父目录后可填写新建子目录名，导出/合并时会自动创建该空目录，原目录 100% 只读。'}
+              ? t(
+                  '自动识别 LeRobot / HDF5 / MCAP 标识；单击文件夹进入，选定目标后点「选择当前目录」，或直接点选 .hdf5 / .mcap 文件。',
+                  'Auto-detects LeRobot / HDF5 / MCAP badges. Click a folder to enter, click "Select Current Folder", or pick an .hdf5 / .mcap file.',
+                )
+              : t(
+                  '进入父目录后可填写新建子目录名，导出/合并时会自动创建该空目录，原目录 100% 只读。',
+                  'Choose a parent folder and optionally enter a new subfolder name (source dataset remains 100% read-only).',
+                )}
           </DialogDescription>
         </DialogHeader>
 
@@ -136,19 +149,19 @@ export function DirectoryBrowserModal({
             size="icon"
             disabled={!data?.parent_path || loading}
             onClick={() => data?.parent_path && void loadDir(data.parent_path)}
-            title="返回上一级目录"
-            aria-label="返回上一级目录"
+            title={t('返回上一级目录', 'Parent directory')}
+            aria-label={t('返回上一级目录', 'Parent directory')}
           >
             <ArrowUp className="h-3.5 w-3.5" />
           </Button>
           <Input
             value={pathInput}
             onChange={(e) => setPathInput(e.target.value)}
-            aria-label="浏览目录路径"
+            aria-label={t('浏览目录路径', 'Directory path')}
             className="font-mono text-xs"
           />
           <Button type="submit" variant="secondary" size="sm" disabled={loading}>
-            跳转
+            {t('跳转', 'Go')}
           </Button>
           <Button
             type="button"
@@ -156,8 +169,8 @@ export function DirectoryBrowserModal({
             size="icon"
             disabled={loading}
             onClick={() => void loadDir(data?.current_path)}
-            title="刷新目录"
-            aria-label="刷新目录"
+            title={t('刷新目录', 'Refresh')}
+            aria-label={t('刷新目录', 'Refresh')}
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
           </Button>
@@ -174,11 +187,11 @@ export function DirectoryBrowserModal({
           {loading && !data ? (
             <div className="flex h-full items-center justify-center gap-2 text-xs text-[var(--fg-muted)]">
               <Loader2 className="h-4 w-4 animate-spin" />
-              <span>正在读取目录…</span>
+              <span>{t('正在读取目录…', 'Reading directory…')}</span>
             </div>
           ) : data && data.entries.length === 0 ? (
             <div className="flex h-full items-center justify-center text-xs text-[var(--fg-muted)]">
-              当前目录为空（或不含支持的子目录 / 数据集文件）
+              {t('当前目录为空（或不含支持的子目录 / 数据集文件）', 'Directory is empty (or has no matching subfolders / dataset files)')}
             </div>
           ) : (
             <div className="space-y-0.5">
@@ -224,7 +237,7 @@ export function DirectoryBrowserModal({
                           onOpenChange(false);
                         }}
                       >
-                        选定
+                        {t('选定', 'Select')}
                       </Button>
                     )}
                   </div>
@@ -232,7 +245,7 @@ export function DirectoryBrowserModal({
               })}
               {data?.truncated && (
                 <div className="px-2 py-1.5 text-center text-[11px] text-[var(--fg-muted)]">
-                  仅显示前 400 项，如需访问更深路径请直接在上方输入路径跳转。
+                  {t('仅显示前 400 项，如需访问更深路径请直接在上方输入路径跳转。', 'Showing first 400 entries. Enter a deeper path above to jump directly.')}
                 </div>
               )}
             </div>
@@ -243,13 +256,13 @@ export function DirectoryBrowserModal({
         {mode === 'output_dir' && (
           <div className="mb-3 space-y-1">
             <label className="text-[11px] text-[var(--fg-secondary)]">
-              新建输出子目录名（可选，留空则直接使用上方当前目录）
+              {t('新建输出子目录名（可选，留空则直接使用上方当前目录）', 'New output subfolder name (optional)')}
             </label>
             <Input
               value={newFolderName}
               onChange={(e) => setNewFolderName(e.target.value)}
-              placeholder="例如：so101_cleaned_v3"
-              aria-label="新建输出子目录名"
+              placeholder={t('例如：so101_cleaned_v3', 'e.g. so101_cleaned_v3')}
+              aria-label={t('新建输出子目录名', 'New output subfolder name')}
             />
           </div>
         )}
@@ -258,17 +271,21 @@ export function DirectoryBrowserModal({
           <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-[var(--fg-muted)]">
             {data?.current_badge && BADGE_LABEL[data.current_badge] && (
               <Badge variant={BADGE_LABEL[data.current_badge].variant}>
-                当前目录为 {BADGE_LABEL[data.current_badge].text}
+                {t(`当前目录为 ${BADGE_LABEL[data.current_badge].text}`, `Detected ${BADGE_LABEL[data.current_badge].text}`)}
               </Badge>
             )}
           </div>
           <div className="flex items-center gap-2">
             <Button type="button" variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
-              取消
+              {t('取消', 'Cancel')}
             </Button>
             <Button type="button" variant="default" size="sm" disabled={!data} onClick={handleConfirmCurrent}>
               <Check className="h-3.5 w-3.5" />
-              <span>{mode === 'output_dir' && newFolderName.trim() ? '选定并新建子目录' : '选择当前目录'}</span>
+              <span>
+                {mode === 'output_dir' && newFolderName.trim()
+                  ? t('选定并新建子目录', 'Select & Create Subfolder')
+                  : t('选择当前目录', 'Select Current Folder')}
+              </span>
             </Button>
           </div>
         </div>

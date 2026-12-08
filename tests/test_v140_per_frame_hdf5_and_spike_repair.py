@@ -516,4 +516,37 @@ def test_long_episode_normal_gripper_not_flagged_as_chatter():
     assert burst_res["flagged"] is True
 
 
+def test_hdf5_string_and_uint8_non_image_datasets_not_misclassified_as_cameras(tmp_path: Path):
+    """Regression: 1D string columns & non-JPEG/PNG 2D uint8 arrays must never be misclassified as camera streams."""
+    from robodata.studio.formats import _is_single_frame_hdf5_file, probe_hdf5
+
+    # 1. Episode-level HDF5 with 1D string instructions, 2D non-image uint8 mask, and 1 real JPEG camera
+    ep_file = tmp_path / "episode_0.hdf5"
+    jpeg_bytes = _make_jpeg_bytes((40, 120, 200))
+    with h5py.File(ep_file, "w") as hf:
+        hf.create_dataset("observations/qpos", data=np.zeros((20, 6), dtype=np.float32))
+        hf.create_dataset("action", data=np.zeros((20, 6), dtype=np.float32))
+        hf.create_dataset("language_instruction", data=np.array([b"pick up the red block"] * 20, dtype="S32"))
+        hf.create_dataset("non_image_tokens", data=np.ones((20, 160), dtype=np.uint8))
+        dt_vlen = h5py.vlen_dtype(np.dtype("uint8"))
+        cam_ds = hf.create_dataset("observations/images/cam_high", (20,), dtype=dt_vlen)
+        for i in range(20):
+            cam_ds[i] = np.frombuffer(jpeg_bytes, dtype=np.uint8)
+
+    probe = probe_hdf5(ep_file)
+    img_keys = [c["key"] for c in probe["image_candidates"]]
+    assert img_keys == ["observations/images/cam_high"]
+
+    # 2. Single-frame HDF5 with multi-element string metadata array (shape=(2,)) must still be detected as single-frame
+    sf_file = tmp_path / "frame_0.hdf5"
+    with h5py.File(sf_file, "w") as hf:
+        hf.create_dataset("observations/qpos", data=np.zeros((7,), dtype=np.float32))
+        hf.create_dataset("action", data=np.zeros((7,), dtype=np.float32))
+        hf.create_dataset("meta/camera_names", data=np.array([b"cam_high", b"cam_wrist"], dtype="S16"))
+        hf.create_dataset("observations/rgb_images/camera_0", data=np.frombuffer(jpeg_bytes, dtype=np.uint8))
+
+    assert _is_single_frame_hdf5_file(sf_file) is True
+
+
+
 

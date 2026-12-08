@@ -5,6 +5,7 @@ import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../../components/ui/dialog';
 import { Input } from '../../components/ui/input';
 import { cn } from '../../lib/utils';
+import { useI18n } from '../i18n';
 import type { FieldMapping, FormatProbe } from '../types';
 
 interface MappingModalProps {
@@ -26,6 +27,7 @@ export function MappingModal({
   error,
   onConfirm,
 }: MappingModalProps) {
+  const { t } = useI18n();
   const [stateKey, setStateKey] = useState('');
   const [actionKey, setActionKey] = useState('');
   const [cameraKeys, setCameraKeys] = useState<string[]>([]);
@@ -67,11 +69,18 @@ export function MappingModal({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <SlidersHorizontal className="h-4 w-4 text-sky-400" />
-            <span>{isMcap ? 'ROS 2 MCAP Topic 映射确认' : 'HDF5 字段映射确认'}</span>
-            <Badge variant="accent">{probe.episode_count} 条轨迹</Badge>
+            <span>
+              {isMcap
+                ? t('ROS 2 MCAP Topic 映射确认', 'ROS 2 MCAP Topic Mapping')
+                : t('HDF5 字段映射确认', 'HDF5 Field Mapping')}
+            </span>
+            <Badge variant="accent">{t(`${probe.episode_count} 条轨迹`, `${probe.episode_count} eps`)}</Badge>
           </DialogTitle>
           <DialogDescription>
-            未命中内置预设命名，请指认哪一路是状态、动作和相机（确认一次后同目录自动记住，源目录 100% 只读）。
+            {t(
+              '未命中内置预设命名，请指认哪一路是状态、动作和相机（确认一次后同目录自动记住，源目录 100% 只读）。',
+              'Custom schema detected. Select state, action, and camera streams (remembered per folder; source remains 100% read-only).',
+            )}
           </DialogDescription>
         </DialogHeader>
 
@@ -96,17 +105,17 @@ export function MappingModal({
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
               <label className="text-xs font-medium text-[var(--fg-secondary)]">
-                关节状态 ({isMcap ? 'State Topic' : 'observation.state'})
+                {t('关节状态', 'Joint State')} ({isMcap ? 'State Topic' : 'observation.state'})
               </label>
               <select
-                aria-label="关节状态字段"
+                aria-label={t('关节状态字段', 'Joint state field')}
                 value={stateKey}
                 onChange={(e) => setStateKey(e.target.value)}
                 className="flex h-8 w-full rounded-md border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2 text-xs text-[var(--fg-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60"
               >
                 {probe.numeric_candidates.map((c) => (
                   <option key={c.key} value={c.key}>
-                    {c.key} ({c.schema ? `${c.schema.split('/').pop()} · ${c.length}条` : `${c.shape?.join('×')}`})
+                    {c.key} ({c.schema ? `${c.schema.split('/').pop()} · ${c.length}` : `${c.shape?.join('×')}`})
                   </option>
                 ))}
               </select>
@@ -114,17 +123,17 @@ export function MappingModal({
 
             <div className="space-y-1.5">
               <label className="text-xs font-medium text-[var(--fg-secondary)]">
-                控制动作 ({isMcap ? 'Action Topic' : 'action'})
+                {t('控制动作', 'Control Action')} ({isMcap ? 'Action Topic' : 'action'})
               </label>
               <select
-                aria-label="控制动作字段"
+                aria-label={t('控制动作字段', 'Control action field')}
                 value={actionKey}
                 onChange={(e) => setActionKey(e.target.value)}
                 className="flex h-8 w-full rounded-md border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2 text-xs text-[var(--fg-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60"
               >
                 {probe.numeric_candidates.map((c) => (
                   <option key={c.key} value={c.key}>
-                    {c.key} ({c.schema ? `${c.schema.split('/').pop()} · ${c.length}条` : `${c.shape?.join('×')}`})
+                    {c.key} ({c.schema ? `${c.schema.split('/').pop()} · ${c.length}` : `${c.shape?.join('×')}`})
                   </option>
                 ))}
               </select>
@@ -134,13 +143,16 @@ export function MappingModal({
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
               <label className="text-xs font-medium text-[var(--fg-secondary)]">
-                多路相机图像流（已选 {cameraKeys.length}/{probe.image_candidates.length}）
+                {t(
+                  `多路相机图像流（已选 ${cameraKeys.length}/${probe.image_candidates.length}）`,
+                  `Camera Streams (${cameraKeys.length}/${probe.image_candidates.length} selected)`,
+                )}
               </label>
-              <span className="text-[11px] text-[var(--fg-muted)]">免全量转码，按帧懒加载直出</span>
+              <span className="text-[11px] text-[var(--fg-muted)]">{t('免全量转码，按帧懒加载直出', 'Zero-transcode lazy frame stream')}</span>
             </div>
             {probe.image_candidates.length === 0 ? (
               <div className="rounded-md border border-dashed border-[var(--border-strong)] px-3 py-2 text-xs text-[var(--fg-muted)]">
-                未检测到图像字段，将以纯关节时序模式打开。
+                {t('未检测到图像字段，将以纯关节时序模式打开。', 'No image streams detected; opening in joint-only mode.')}
               </div>
             ) : (
               <div className="flex flex-wrap gap-1.5">
@@ -171,7 +183,7 @@ export function MappingModal({
           </div>
 
           <div className="w-36 space-y-1">
-            <label className="text-xs font-medium text-[var(--fg-secondary)]">采样频率 (FPS)</label>
+            <label className="text-xs font-medium text-[var(--fg-secondary)]">{t('采样频率 (FPS)', 'Sampling Rate (FPS)')}</label>
             <Input type="number" min={1} max={240} step="0.5" value={fps} onChange={(e) => setFps(e.target.value)} />
           </div>
 
@@ -183,11 +195,11 @@ export function MappingModal({
 
           <div className="flex items-center justify-end gap-2 pt-1">
             <Button variant="ghost" size="md" onClick={() => onOpenChange(false)}>
-              取消
+              {t('取消', 'Cancel')}
             </Button>
             <Button type="submit" variant="default" size="md" disabled={loading || !stateKey}>
               {loading && <Loader2 className="h-4 w-4 animate-spin" />}
-              <span>{loading ? '正在零拷贝打开…' : '确认映射并秒开'}</span>
+              <span>{loading ? t('正在零拷贝打开…', 'Opening zero-copy…') : t('确认映射并秒开', 'Confirm & Open')}</span>
             </Button>
           </div>
         </form>

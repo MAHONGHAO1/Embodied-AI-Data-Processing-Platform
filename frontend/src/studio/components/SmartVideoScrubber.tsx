@@ -1,5 +1,6 @@
 import { useMemo, useRef } from 'react';
 import { cn } from '../../lib/utils';
+import { useI18n } from '../i18n';
 import { getPlainRuleLabel } from '../quality';
 import type { StudioEpisodeDetail, SubtaskSegment } from '../types';
 
@@ -32,6 +33,7 @@ export function SmartVideoScrubber({
   segments = [],
   onSeekFrame,
 }: SmartVideoScrubberProps) {
+  const { lang, t } = useI18n();
   const trackRef = useRef<HTMLDivElement>(null);
   const maxFrame = Math.max(1, episode.row_count - 1);
 
@@ -52,12 +54,12 @@ export function SmartVideoScrubber({
         map.set(iss.frame_index, {
           frame: iss.frame_index,
           severity: iss.severity,
-          label: getPlainRuleLabel(iss.rule, iss.label),
+          label: getPlainRuleLabel(iss.rule, iss.label, lang),
         });
       }
     }
     return Array.from(map.values()).sort((a, b) => a.frame - b.frame);
-  }, [episode.issues]);
+  }, [episode.issues, lang]);
 
   const seekFromClientX = (clientX: number) => {
     const el = trackRef.current;
@@ -72,7 +74,7 @@ export function SmartVideoScrubber({
       ref={trackRef}
       role="slider"
       tabIndex={0}
-      aria-label="视频智能彩色进度条"
+      aria-label={t('视频智能彩色进度条', 'Smart timeline scrubber')}
       aria-valuemin={0}
       aria-valuemax={maxFrame}
       aria-valuenow={currentFrame}
@@ -99,7 +101,7 @@ export function SmartVideoScrubber({
             return (
               <div
                 key={`${seg.start}-${seg.end}-${idx}`}
-                title={`第 ${idx + 1} 段：${seg.task}`}
+                title={t(`第 ${idx + 1} 段：${seg.task}`, `Segment #${idx + 1}: ${seg.task}`)}
                 style={{ left: `${left}%`, width: `${width}%` }}
                 className={cn(
                   'absolute inset-y-0 border-r border-white/70 dark:border-slate-900',
@@ -121,7 +123,7 @@ export function SmartVideoScrubber({
         {/* Suggested Idle Zones */}
         {!trim && sugIn !== null && sugIn > 0 && (
           <div
-            title={`开头静止发呆（0–${sugIn} 帧）`}
+            title={t(`开头静止发呆（0–${sugIn} 帧）`, `Head idle dead-zone (0–${sugIn}f)`)}
             style={{
               left: '0%',
               width: pct(sugIn),
@@ -133,7 +135,7 @@ export function SmartVideoScrubber({
         )}
         {!trim && sugOut !== null && sugOut < maxFrame && (
           <div
-            title={`结尾静止发呆（${sugOut}–${maxFrame} 帧）`}
+            title={t(`结尾静止发呆（${sugOut}–${maxFrame} 帧）`, `Tail idle dead-zone (${sugOut}–${maxFrame}f)`)}
             style={{
               left: pct(sugOut),
               width: `${Math.max(0, 100 - (sugOut / maxFrame) * 100)}%`,
@@ -147,7 +149,7 @@ export function SmartVideoScrubber({
         {/* Active Trimmed Excluded Regions */}
         {trim && trim[0] > 0 && (
           <div
-            title={`已剪开头 0–${trim[0]} 帧`}
+            title={t(`已剪开头 0–${trim[0]} 帧`, `Trimmed head 0–${trim[0]}f`)}
             style={{
               left: '0%',
               width: pct(trim[0]),
@@ -159,7 +161,7 @@ export function SmartVideoScrubber({
         )}
         {trim && trim[1] < maxFrame && (
           <div
-            title={`已剪结尾 ${trim[1]}–${maxFrame} 帧`}
+            title={t(`已剪结尾 ${trim[1]}–${maxFrame} 帧`, `Trimmed tail ${trim[1]}–${maxFrame}f`)}
             style={{
               left: pct(trim[1]),
               width: `${Math.max(0, 100 - (trim[1] / maxFrame) * 100)}%`,
@@ -181,8 +183,8 @@ export function SmartVideoScrubber({
             onSeekFrame(pin.frame);
           }}
           style={{ left: pct(pin.frame) }}
-          title={`第 ${pin.frame} 帧：${pin.label}（点击跳转）`}
-          aria-label={`跳至第 ${pin.frame} 帧：${pin.label}`}
+          title={t(`第 ${pin.frame} 帧：${pin.label}（点击跳转）`, `Frame ${pin.frame}: ${pin.label} (click to jump)`)}
+          aria-label={t(`跳至第 ${pin.frame} 帧：${pin.label}`, `Jump to frame ${pin.frame}: ${pin.label}`)}
           className={cn(
             'absolute top-1/2 z-10 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow-xs transition-transform hover:scale-125 cursor-pointer',
             pin.severity === 'error' ? 'bg-rose-700' : 'bg-amber-600',
