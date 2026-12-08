@@ -38,11 +38,12 @@ interface StepInspectOverviewProps {
   insightsLoading: boolean;
   busy: boolean;
   canUndo: boolean;
-  onAutoClean: (options: { dropBad: boolean; trimIdle: boolean }) => Promise<void>;
+  onAutoClean: (options: { dropBad: boolean; trimIdle: boolean; repairSpikes?: boolean }) => Promise<void>;
   onDropDuplicates: (episodeIndices: number[]) => Promise<void>;
   onResetAll: () => void;
   onUndo: () => void;
   onOpenVideoReview: (preset: ReviewPresetFilter, jumpEpisode?: number) => void;
+  onEditMappingClick?: () => void;
   onNextStep: () => void;
 }
 
@@ -57,10 +58,14 @@ export function StepInspectOverview({
   onResetAll,
   onUndo,
   onOpenVideoReview,
+  onEditMappingClick,
   onNextStep,
 }: StepInspectOverviewProps) {
-  const [dropBad, setDropBad] = useState(true);
+  // Safety gate: lossless repairs default ON; whole-episode deletion defaults OFF to prevent accidental mass drops
+  const [dropBad, setDropBad] = useState(false);
   const [trimIdle, setTrimIdle] = useState(true);
+  const [repairSpikes, setRepairSpikes] = useState(true);
+  const [confirmMassDrop, setConfirmMassDrop] = useState(false);
   const [didAutoClean, setDidAutoClean] = useState(false);
   const prevBadUndroppedRef = useRef<number>(0);
   const [newlyFoundAlert, setNewlyFoundAlert] = useState<number>(0);
@@ -111,12 +116,26 @@ export function StepInspectOverview({
   const ringDashOffset = ringCircumference * (1 - Math.max(0, Math.min(100, scoreDisplay)) / 100);
 
   const nothingLeftToAutoFix =
-    (!dropBad || stats.badUndroppedCount === 0) && (!trimIdle || stats.trimUnappliedCount === 0);
+    (!dropBad || stats.badUndroppedCount === 0) &&
+    (!trimIdle || stats.trimUnappliedCount === 0) &&
+    (!repairSpikes || stats.spikeRepairUnappliedCount === 0);
 
-  const handleRunAutoClean = async () => {
+  const pendingDropRatio =
+    dropBad && stats.totalEpisodes > 0 ? stats.badUndroppedCount / stats.totalEpisodes : 0;
+
+  const executeAutoClean = async () => {
+    setConfirmMassDrop(false);
     setDidAutoClean(true);
     setNewlyFoundAlert(0);
-    await onAutoClean({ dropBad, trimIdle });
+    await onAutoClean({ dropBad, trimIdle, repairSpikes });
+  };
+
+  const handleRunAutoClean = async () => {
+    if (dropBad && stats.badUndroppedCount > 0 && pendingDropRatio >= 0.2) {
+      setConfirmMassDrop(true);
+      return;
+    }
+    await executeAutoClean();
   };
 
   const decisions = session.recipe.decisions || {};
@@ -139,6 +158,28 @@ export function StepInspectOverview({
                 style={{ width: `${Math.round((deepScan.completed / Math.max(1, deepScan.total)) * 100)}%` }}
               />
             </div>
+          </div>
+        )}
+
+        {/* Systemic Hard-Error Mapping/Format Warning (>50% episodes hit same hard error) */}
+        {stats.systemicHardError && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-300/80 bg-rose-50/80 px-3.5 py-2.5 text-xs text-rose-800 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-200"
+          >
+            <div className="flex items-center gap-2 font-medium">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              <span>
+                全集 {stats.systemicHardError.count}/{stats.systemicHardError.total} 条（
+                {Math.round(stats.systemicHardError.ratio * 100)}%）均命中同一硬错误「
+                {stats.systemicHardError.label}」——疑似字段映射或目录结构不匹配，建议先检查映射而非直接删除。
+              </span>
+            </div>
+            {onEditMappingClick && (
+              <Button variant="outline" size="xs" onClick={onEditMappingClick}>
+                检查字段映射
+              </Button>
+            )}
           </div>
         )}
 
@@ -420,21 +461,42 @@ export function StepInspectOverview({
                   <label className="inline-flex items-center gap-2 cursor-pointer select-none">
                     <input
                       type="checkbox"
-                      checked={dropBad}
-                      onChange={(e) => setDropBad(e.target.checked)}
-                      className="h-4 w-4 rounded accent-indigo-700 cursor-pointer"
-                    />
-                    <span>剔除异常 ({stats.badUndroppedCount})</span>
-                  </label>
-
-                  <label className="inline-flex items-center gap-2 cursor-pointer select-none">
-                    <input
-                      type="checkbox"
                       checked={trimIdle}
                       onChange={(e) => setTrimIdle(e.target.checked)}
                       className="h-4 w-4 rounded accent-indigo-700 cursor-pointer"
                     />
                     <span>裁剪发呆 ({stats.trimUnappliedCount})</span>
+                  </label>
+
+                  <label
+                    className="inline-flex items-center gap-2 cursor-pointer select-none"
+                    title="仅对前后帧连续的孤立单帧毛刺做线性插值，不改帧数与时间戳"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={repairSpikes}
+                      onChange={(e) => setRepairSpikes(e.target.checked)}
+                      className="h-4 w-4 rounded accent-indigo-700 cursor-pointer"
+                    />
+                    <span>修复飞点 ({stats.spikeRepairUnappliedCount})</span>
+                  </label>
+
+                  <label
+                    className="inline-flex items-center gap-2 cursor-pointer select-none"
+                    title="勾选后将整条剔除异常轨迹（非删帧），默认关闭防误删"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={dropBad}
+                      onChange={(e) => {
+                        setDropBad(e.target.checked);
+                        if (!e.target.checked) setConfirmMassDrop(false);
+                      }}
+                      className="h-4 w-4 rounded accent-rose-600 cursor-pointer"
+                    />
+                    <span className={dropBad && stats.badUndroppedCount > 0 ? 'text-rose-700 dark:text-rose-300 font-medium' : ''}>
+                      剔除异常 ({stats.badUndroppedCount})
+                    </span>
                   </label>
                 </div>
 
@@ -465,6 +527,33 @@ export function StepInspectOverview({
                   )}
                 </div>
               </div>
+
+              {/* High-ratio mass-drop safety confirmation bar (>=20% episodes) */}
+              {confirmMassDrop && (
+                <div
+                  role="alertdialog"
+                  aria-label="高比例剔除二次确认"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-900 dark:border-rose-500/40 dark:bg-rose-500/15 dark:text-rose-100"
+                >
+                  <div className="space-y-0.5">
+                    <div className="font-semibold">
+                      确认整条剔除 {stats.badUndroppedCount}/{stats.totalEpisodes} 条轨迹（占比{' '}
+                      {Math.round(pendingDropRatio * 100)}%）？
+                    </div>
+                    <div className="text-[11px] opacity-85">
+                      该操作会整条剔除命中异常的轨迹（可撤销），并非删除单帧；若误判比例过高，建议先抽查视频或检查字段映射。
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <Button variant="outline" size="xs" onClick={() => setConfirmMassDrop(false)}>
+                      取消
+                    </Button>
+                    <Button variant="danger" size="xs" disabled={busy} onClick={() => void executeAutoClean()}>
+                      确认剔除 {stats.badUndroppedCount} 条
+                    </Button>
+                  </div>
+                </div>
+              )}
 
               <div className="flex items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-3">
                 <Button variant="outline" size="md" onClick={() => onOpenVideoReview('issues')}>

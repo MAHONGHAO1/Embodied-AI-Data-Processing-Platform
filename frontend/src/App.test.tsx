@@ -531,4 +531,101 @@ describe('RoboData Studio Single-Screen Workbench', () => {
       '/api/studio/sessions/mcap-session-1/frames/1/observation.images.cam_eye/0',
     );
   });
+
+  it('defaults dropBad OFF, shows systemic hard-error alert, requires confirmation on >=20% drop, and repairs isolated spikes', async () => {
+    const base = makeMockSession();
+    // Simulate a dataset where 2/3 episodes hit the same hard error (systemic >50%) and ep 1 has a repairable spike
+    base.episodes[0].metrics.repairable_spikes = [{ column: 'action', frame: 42, dims: [2], max_delta: 12.0 }];
+    base.episodes[0].metrics.repairable_spike_count = 1;
+    base.episodes[1].grade = 'error';
+    base.episodes[1].score = 45;
+    base.episodes[1].issues = [
+      {
+        rule: 'signal_step_spike',
+        label: '单帧信号毛刺与突变',
+        severity: 'error',
+        message: 'action[1] 在第 10 帧发生突变',
+        frame_index: 10,
+        timestamp: 0.5,
+        evidence: {},
+      },
+    ];
+
+    const patchedPayloads: Array<Record<string, unknown>> = [];
+    const jsonResp = (body: unknown) =>
+      new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith('/api/studio/health')) {
+          return jsonResp({ ok: true, version: '1.4.0', rule_version: '1.0.0', studio: 'v1', initial_open: null, default_export_root: '/tmp/exports' });
+        }
+        if (url.endsWith('/api/studio/recent')) return jsonResp({ items: [] });
+        if (url.endsWith('/api/studio/open')) return jsonResp({ status: 'ready', ...base });
+        if (url.includes('/episodes/')) return jsonResp(makeEpisodeDetail(base, 1));
+        if (url.endsWith('/insights')) {
+          return jsonResp({
+            active_episodes: 3,
+            total_episodes: 3,
+            diversity_score: 90,
+            status: 'good',
+            elapsed_ms: 1.5,
+            alerts: [],
+            task_balance: { unique_tasks: 1, imbalance_ratio: 1, imbalance_flagged: false, tasks: [] },
+            duration_stats: { min_s: 4.5, p50_s: 4.5, p95_s: 7.0, max_s: 7.0, cv: 0.2 },
+            channel_coverage: { source_field: 'action', total_samples: 320, channels: [], dead_channels: [], low_coverage_channels: [], saturated_channels: [] },
+            duplicates: { analyzed_episodes: 3, exact_clusters: 0, near_clusters: 0, redundant_episodes: [], clusters: [] },
+          });
+        }
+        if (url.includes('/curation') && init?.method === 'PATCH') {
+          const body = JSON.parse(String(init.body || '{}')) as Record<string, unknown>;
+          patchedPayloads.push(body);
+          return jsonResp({
+            recipe: { ...base.recipe, ...body },
+            summary: { ...base.summary, repaired_spike_episodes: 1, repaired_spike_count: 1 },
+          });
+        }
+        return jsonResp({});
+      }),
+    );
+
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: /一键体验演示数据/ }));
+
+    // 1. Systemic hard-error (>50%) warning banner appears
+    expect(await screen.findByText(/疑似字段映射或目录结构不匹配/)).toBeInTheDocument();
+
+    // 2. dropBad checkbox defaults to UNCHECKED; repairSpikes defaults to CHECKED
+    const dropCheckbox = screen.getByLabelText(/剔除异常/) as HTMLInputElement;
+    const repairCheckbox = screen.getByLabelText(/修复飞点/) as HTMLInputElement;
+    expect(dropCheckbox.checked).toBe(false);
+    expect(repairCheckbox.checked).toBe(true);
+
+    // 3. Clicking auto-clean by default ONLY sends spike_repairs, NEVER drops episodes
+    fireEvent.click(screen.getByRole('button', { name: /一键自动修好/ }));
+    await waitFor(() => {
+      expect(patchedPayloads.length).toBe(1);
+    });
+    expect(patchedPayloads[0].decisions).toBeUndefined();
+    expect(patchedPayloads[0].spike_repairs).toBeTruthy();
+
+    // 4. Manually checking dropBad with >=20% bad episodes triggers mass-drop confirmation dialog
+    fireEvent.click(dropCheckbox);
+    expect(dropCheckbox.checked).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: /一键自动修好/ }));
+    expect(await screen.findByRole('alertdialog', { name: /高比例剔除二次确认/ })).toBeInTheDocument();
+    // Still not dropped before confirmation
+    expect(patchedPayloads.length).toBe(1);
+
+    // Confirming mass-drop then sends decisions patch
+    fireEvent.click(screen.getByRole('button', { name: /确认剔除 2 条/ }));
+    await waitFor(() => {
+      expect(patchedPayloads.length).toBe(2);
+    });
+    expect(patchedPayloads[1].decisions).toEqual({ '1': 'drop', '3': 'drop' });
+  });
 });

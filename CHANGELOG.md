@@ -1,5 +1,21 @@
 # 变更记录
 
+## v1.4.0（2026-12-08）· 逐帧 HDF5 混合直读缓存、孤立单帧飞点插值修复、防误删安全闸与 Layer-4 分布洞察
+
+- **通用逐帧 HDF5 目录原生支持 + 本地 Parquet 数值索引缓存**：
+  - `detect_local_format()`、`_sniff_dir_badge()` 与 `probe_hdf5()` 全面支持「父目录 / 子目录 / 逐帧 `.hdf5`」结构（如 `matching_cable/<ep_id>/<frame>.hdf5`），内置 `matching_cable_hdf5` 预设（命中 `puppet/joint_position` 与 `master/joint_position` 免弹窗按 `20 FPS` 秒开，默认仅选 RGB 相机不误选 Depth），其他自定义字段名自动走 3 秒映射卡；
+  - **单集子目录防呆聚合**：即使用户直接点进单条 Episode 的逐帧子目录（如 `68/`），也能自动嗅探单帧结构聚合成 1 条轨迹，不再把上千个单帧 `.hdf5` 误拆为上千条 1 帧假轨迹；
+  - **混合直读 + 本地缓存防卡死**：图像全程通过 `PerFrameHdf5FrameProvider`（兼容 0D scalar bytes / 1D uint8 JPEG / 3D / 4D / 2D 多种单帧存储形态）按帧懒加载 + LRU 缓存；数值轨迹首次多线程提取后自动持久化至 `runtime_home()/hdf5_index/<fingerprint>.parquet`，二次打开直接命中缓存秒开，目录变动自动失效重算。
+- **孤立单帧飞点线性插值修复（安全无损帧级清洗）**：
+  - `detect_repairable_spikes()` 与 `apply_spike_repairs_to_matrices()` 严格限定只修复「前后帧连续、中间单帧暴跳」的孤立编码器/通信毛刺（绝不外推首尾帧、绝不盲插连续多帧异常）；
+  - 配方 `recipe.json` 新增 `spike_repairs`（支持单步原子撤销），实时联动清洗前后综合评分、17 项规则看板与 `StepExportPage` 摘要，并在导出 LeRobot v3.0 Parquet 与重算 `meta/stats.json` 时真实写入前后帧线性插值结果，不改帧数、不破坏时间戳等间隔。
+- **「一键自动修好」防误删安全闸与系统性误判预警**：
+  - 体检页默认仅勾选无损项（「裁剪发呆」+「修复飞点」），**「剔除异常轨迹 (`dropBad`)」默认不勾选**，杜绝误判时一键静默全删；
+  - 手动勾选剔除且预计剔除比例 `≥ 20%` 时弹出二次确认栏，明确提示整条剔除条数与占比；
+  - 当全集 `> 50%` 轨迹命中同一硬错误时，顶栏醒目提示疑似字段映射或目录格式不匹配，并支持一键跳转检查字段映射。
+- **Layer-4 数据集分布洞察（`insights.py` + `DatasetInsightsPanel`）**：
+  - 新增任务均衡度、关节通道有效覆盖率（死通道/低方差/饱和预警）与基于动作曲线特征的精确/近重复轨迹聚类分析与一键去重。
+
 ## v1.3.1（2026-12-07）· 开源真实 SO-101 机械臂内置演示集、原生相机比例大画面与全站 0.5x–5x 倍速
 
 - **内置演示集全面升级为开源真机实拍（`lerobot/svla_so101_pickplace`，Apache-2.0）**：

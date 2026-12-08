@@ -17,6 +17,13 @@ export interface StudioIssue {
   evidence: Record<string, unknown>;
 }
 
+export interface SpikeRepairEntry {
+  column: 'observation.state' | 'action';
+  frame: number;
+  dims: number[];
+  max_delta?: number;
+}
+
 export interface StudioMetrics {
   idle_head_frames: number;
   idle_tail_frames: number;
@@ -32,6 +39,8 @@ export interface StudioMetrics {
   gripper_window_reversals: number;
   gripper_chatter_flagged: boolean;
   spike_frames: number[];
+  repairable_spikes?: SpikeRepairEntry[];
+  repairable_spike_count?: number;
   camera_blackout_frames: number[];
   camera_freeze_runs: Array<{ camera: string; start_frame: number; end_frame: number }>;
 }
@@ -85,6 +94,7 @@ export interface StudioRecipe {
   trims: Record<string, [number, number]>;
   task_overrides?: Record<string, string>;
   segments?: Record<string, SubtaskSegment[]>;
+  spike_repairs?: Record<string, SpikeRepairEntry[]>;
 }
 
 export interface BeforeAfterSummary {
@@ -95,6 +105,8 @@ export interface BeforeAfterSummary {
   dropped_indices: number[];
   trimmed_episodes: number;
   trimmed_frames: number;
+  repaired_spike_episodes?: number;
+  repaired_spike_count?: number;
   relabeled_episodes?: number;
   segmented_episodes?: number;
   subtask_segments_total?: number;

@@ -139,7 +139,10 @@ export function StepExportPage({
       title: '体检洗片',
       isHuman: false,
       done: true,
-      stat: `删${s.dropped_count} · 剪${s.trimmed_episodes}`,
+      stat:
+        s.dropped_count === 0 && s.trimmed_episodes === 0 && (s.repaired_spike_count ?? 0) === 0
+          ? '未修改（0 项）'
+          : `删${s.dropped_count} · 剪${s.trimmed_episodes}${(s.repaired_spike_count ?? 0) > 0 ? ` · 修${s.repaired_spike_count}点` : ''}`,
     },
     {
       num: '03',
@@ -260,7 +263,19 @@ export function StepExportPage({
                 </div>
               </div>
 
-              {hasSegments && (
+                {(s.repaired_spike_count ?? 0) > 0 && (
+                  <div className="flex items-center justify-between rounded-lg border border-emerald-200/80 bg-emerald-50/40 px-3.5 py-2.5 dark:border-emerald-500/30 dark:bg-emerald-500/10">
+                    <span className="text-xs font-medium text-emerald-800 dark:text-emerald-200">飞点插值修复</span>
+                    <div className="font-mono text-sm font-bold text-emerald-700 dark:text-emerald-300">
+                      {s.repaired_spike_count} 处
+                      <span className="ml-1.5 text-xs font-normal opacity-80">
+                        ({s.repaired_spike_episodes} 条轨迹)
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {hasSegments && (
                 <div className="rounded-lg border border-indigo-200/70 bg-indigo-50/40 px-3 py-2 text-xs text-indigo-800 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-200">
                   含 {s.subtask_segments_total} 段子任务切分
                 </div>

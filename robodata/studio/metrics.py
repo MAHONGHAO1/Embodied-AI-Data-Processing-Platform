@@ -176,6 +176,116 @@ def _detect_signal_spikes(matrix: np.ndarray, max_step_delta: float = 0.0) -> li
     return findings
 
 
+def detect_repairable_spikes(
+    state: np.ndarray | None,
+    action: np.ndarray | None,
+    *,
+    max_step_delta: float = 0.0,
+) -> list[dict[str, Any]]:
+    """Detect strictly isolated 1-frame impulse spikes safe for linear neighbor interpolation.
+
+    Safety guarantees:
+    - Never touches frame 0 or frame N-1 (no extrapolation).
+    - Never touches consecutive multi-frame anomalies (requires both t-1 and t+1 clean on that dim).
+    - Uses the exact same bilateral impulse calibration as `_detect_signal_spikes`.
+    """
+    repairs: list[dict[str, Any]] = []
+    for col_name, mat in (("observation.state", state), ("action", action)):
+        if mat is None or mat.ndim != 2 or mat.shape[0] < 5 or mat.shape[1] == 0:
+            continue
+        if not np.isfinite(mat).all():
+            continue
+        diffs = np.abs(np.diff(mat, axis=0))
+        in_jump = diffs[:-1]
+        out_jump = diffs[1:]
+        bridge = np.abs(mat[2:] - mat[:-2])
+        min_edge = np.minimum(in_jump, out_jump)
+        bilateral = (min_edge >= 2.5) & (min_edge > np.maximum(bridge * 5.0, 1e-4))
+        edge_is_candidate = np.zeros_like(diffs, dtype=bool)
+        edge_is_candidate[:-1] |= bilateral
+        edge_is_candidate[1:] |= bilateral
+
+        baseline = np.empty(mat.shape[1], dtype=np.float64)
+        for d in range(mat.shape[1]):
+            clean_edges = diffs[~edge_is_candidate[:, d], d]
+            baseline[d] = float(np.median(clean_edges)) if clean_edges.size > 0 else float(np.median(diffs[:, d]))
+        scale = np.maximum(baseline, 1e-3)
+        chan_span = np.ptp(mat, axis=0)
+        spike_mask = bilateral & (
+            min_edge > np.maximum.reduce([scale * 15.0, np.full_like(scale, 2.5), chan_span * 0.08])
+        )
+        if max_step_delta > 0:
+            spike_mask |= bilateral & (min_edge > max_step_delta)
+
+        inner_n = spike_mask.shape[0]
+        for r in range(inner_n):
+            row_hits = np.flatnonzero(spike_mask[r])
+            if row_hits.size == 0:
+                continue
+            safe_dims: list[int] = []
+            for d in row_hits:
+                prev_bad = bool(r > 0 and spike_mask[r - 1, d])
+                next_bad = bool(r + 1 < inner_n and spike_mask[r + 1, d])
+                if not prev_bad and not next_bad:
+                    safe_dims.append(int(d))
+            if safe_dims:
+                max_d = max(float(max(in_jump[r, d], out_jump[r, d])) for d in safe_dims)
+                repairs.append({
+                    "column": col_name,
+                    "frame": int(r + 1),
+                    "dims": safe_dims,
+                    "max_delta": round(max_d, 4),
+                })
+    return repairs
+
+
+def apply_spike_repairs_to_matrices(
+    state: np.ndarray,
+    action: np.ndarray,
+    repairs: list[dict[str, Any]] | None,
+) -> tuple[np.ndarray, np.ndarray, int]:
+    """Return copies of (state, action) with isolated spike frames replaced by neighbor midpoint."""
+    if not repairs:
+        return state, action, 0
+    new_state = np.array(state, copy=True)
+    new_action = np.array(action, copy=True)
+    repaired_frames: set[tuple[str, int]] = set()
+
+    for item in repairs:
+        if not isinstance(item, dict):
+            continue
+        col = str(item.get("column") or "")
+        try:
+            frame = int(item.get("frame", -1))
+        except (TypeError, ValueError):
+            continue
+        dims = item.get("dims")
+        if not isinstance(dims, list) or not dims:
+            continue
+        if col == "observation.state":
+            orig, dst = state, new_state
+        elif col == "action":
+            orig, dst = action, new_action
+        else:
+            continue
+        if orig.ndim != 2 or frame <= 0 or frame >= orig.shape[0] - 1:
+            continue
+        applied_here = False
+        for raw_d in dims:
+            try:
+                d = int(raw_d)
+            except (TypeError, ValueError):
+                continue
+            if 0 <= d < orig.shape[1]:
+                mid = 0.5 * (float(orig[frame - 1, d]) + float(orig[frame + 1, d]))
+                if math.isfinite(mid):
+                    dst[frame, d] = np.float32(mid)
+                    applied_here = True
+        if applied_here:
+            repaired_frames.add((col, frame))
+    return new_state, new_action, len(repaired_frames)
+
+
 def _detect_head_tail_idle(
     state: np.ndarray | None,
     action: np.ndarray | None,
@@ -613,7 +723,7 @@ def analyze_episode_table(
             else:
                 has_motion = True
 
-    # 10. signal_step_spike (physical spikes)
+    # 10. signal_step_spike (physical spikes) & strictly isolated repair candidates
     spike_frames: list[int] = []
     for col_name, mat in (("observation.state", state_mat), ("action", action_mat)):
         if mat is not None and np.isfinite(mat).all():
@@ -629,6 +739,7 @@ def analyze_episode_table(
                     timestamp=ts_at(r),
                     evidence={"column": col_name, **sp},
                 )
+    repairable_spikes = detect_repairable_spikes(state_mat, action_mat, max_step_delta=max_step_delta)
 
     # 11. NEW Soft Metric #1: head_tail_idle
     idle = _detect_head_tail_idle(state_mat, action_mat, fps)
@@ -684,6 +795,8 @@ def analyze_episode_table(
         "gripper_window_reversals": chatter["window_max_reversals"],
         "gripper_chatter_flagged": chatter["flagged"],
         "spike_frames": sorted(set(spike_frames)),
+        "repairable_spikes": repairable_spikes,
+        "repairable_spike_count": len(repairable_spikes),
         "camera_blackout_frames": [],
         "camera_freeze_runs": [],
     }

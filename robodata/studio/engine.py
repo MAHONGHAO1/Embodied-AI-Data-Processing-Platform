@@ -42,6 +42,7 @@ from .curation import (
     export_clean_lerobot_v3,
     load_recipe,
     normalize_segments,
+    normalize_spike_repairs,
     save_recipe,
 )
 from .demo_data import ensure_studio_demo
@@ -1113,6 +1114,7 @@ class StudioManager:
         trims: dict[str, list[int] | None] | None = None,
         task_overrides: dict[str, str | None] | None = None,
         segments: dict[str, list[dict[str, Any]] | None] | None = None,
+        spike_repairs: dict[str, list[dict[str, Any]] | None] | None = None,
     ) -> dict[str, Any]:
         session = self.get_session(session_id)
         with session._lock:
@@ -1120,6 +1122,7 @@ class StudioManager:
             cur_trims = dict(session.recipe.get("trims") or {})
             cur_tasks = dict(session.recipe.get("task_overrides") or {})
             cur_segments = dict(session.recipe.get("segments") or {})
+            cur_repairs = dict(session.recipe.get("spike_repairs") or {})
 
             if decisions:
                 for ep_str, val in decisions.items():
@@ -1179,10 +1182,26 @@ class StudioManager:
                         else:
                             cur_segments.pop(str(ep_str), None)
 
+            if spike_repairs:
+                for ep_str, raw_reps in spike_repairs.items():
+                    ep_idx = int(ep_str)
+                    if ep_idx not in session.episodes:
+                        raise KeyError(f"未找到轨迹 #{ep_idx}")
+                    if not raw_reps:
+                        cur_repairs.pop(str(ep_str), None)
+                    else:
+                        n_frames = int(session.episodes[ep_idx]["row_count"])
+                        norm_reps = normalize_spike_repairs(raw_reps, n_frames)
+                        if norm_reps:
+                            cur_repairs[str(ep_str)] = norm_reps
+                        else:
+                            cur_repairs.pop(str(ep_str), None)
+
             session.recipe["decisions"] = cur_decisions
             session.recipe["trims"] = cur_trims
             session.recipe["task_overrides"] = cur_tasks
             session.recipe["segments"] = cur_segments
+            session.recipe["spike_repairs"] = cur_repairs
             save_recipe(session.recipe, self._recipe_cache_root)
             ep_list = _sort_episodes_bad_first(list(session.episodes.values()))
             summary = compute_before_after_summary(ep_list, session.recipe, repo_or_path=session.repo_or_path)
@@ -1206,6 +1225,7 @@ class StudioManager:
             trims = dict(session.recipe.get("trims") or {})
             task_overrides = dict(session.recipe.get("task_overrides") or {})
             segments = dict(session.recipe.get("segments") or {})
+            spike_repairs = dict(session.recipe.get("spike_repairs") or {})
             affected = 0
 
             if action == "drop_below_score":
@@ -1277,12 +1297,23 @@ class StudioManager:
                             ep_changed = True
                     if ep_changed:
                         affected += 1
+            elif action == "repair_all_spikes":
+                for ep_idx, ep in session.episodes.items():
+                    if decisions.get(str(ep_idx)) == "drop":
+                        continue
+                    reps = (ep.get("metrics") or {}).get("repairable_spikes") or []
+                    if reps:
+                        norm = normalize_spike_repairs(reps, int(ep["row_count"]))
+                        if norm:
+                            spike_repairs[str(ep_idx)] = norm
+                            affected += 1
             elif action == "reset_all":
-                affected = len(decisions) + len(trims) + len(task_overrides) + len(segments)
+                affected = len(decisions) + len(trims) + len(task_overrides) + len(segments) + len(spike_repairs)
                 decisions = {}
                 trims = {}
                 task_overrides = {}
                 segments = {}
+                spike_repairs = {}
             else:
                 raise ValueError(f"未知批量操作：{action}")
 
@@ -1290,6 +1321,7 @@ class StudioManager:
             session.recipe["trims"] = trims
             session.recipe["task_overrides"] = task_overrides
             session.recipe["segments"] = segments
+            session.recipe["spike_repairs"] = spike_repairs
             save_recipe(session.recipe, self._recipe_cache_root)
             ep_list = _sort_episodes_bad_first(list(session.episodes.values()))
             summary = compute_before_after_summary(ep_list, session.recipe, repo_or_path=session.repo_or_path)

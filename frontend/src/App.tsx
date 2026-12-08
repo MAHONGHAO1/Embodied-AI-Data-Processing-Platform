@@ -22,6 +22,7 @@ import { TimelinePlot } from './studio/components/TimelinePlot';
 import { TopBar } from './studio/components/TopBar';
 import {
   isEpisodeBadCandidate,
+  isEpisodeSpikeRepairable,
   isEpisodeTrimCandidate,
   type StudioUiMode,
   type WizardStep,
@@ -32,6 +33,7 @@ import type {
   ExportResponse,
   FieldMapping,
   FormatProbe,
+  SpikeRepairEntry,
   StudioRecipe,
   StudioSessionSnapshot,
   SubtaskSegment,
@@ -42,6 +44,7 @@ interface UndoEntry {
   trims?: Record<string, [number, number] | null>;
   task_overrides?: Record<string, string | null>;
   segments?: Record<string, SubtaskSegment[] | null>;
+  spike_repairs?: Record<string, SpikeRepairEntry[] | null>;
 }
 
 const queryClient = new QueryClient({
@@ -322,6 +325,7 @@ function StudioWorkbench() {
         trims?: Record<string, [number, number] | null>;
         task_overrides?: Record<string, string | null>;
         segments?: Record<string, SubtaskSegment[] | null>;
+        spike_repairs?: Record<string, SpikeRepairEntry[] | null>;
       },
       recordUndo = true,
     ) => {
@@ -353,6 +357,12 @@ function StudioWorkbench() {
             inverse.segments[k] = session.recipe.segments?.[k] ?? null;
           }
         }
+        if (patch.spike_repairs) {
+          inverse.spike_repairs = {};
+          for (const k of Object.keys(patch.spike_repairs)) {
+            inverse.spike_repairs[k] = session.recipe.spike_repairs?.[k] ?? null;
+          }
+        }
         setUndoStack((prev) => [...prev.slice(-24), inverse]);
       }
 
@@ -363,6 +373,7 @@ function StudioWorkbench() {
         const nextTrims = { ...(prev.recipe.trims || {}) };
         const nextTasks = { ...(prev.recipe.task_overrides || {}) };
         const nextSegs = { ...(prev.recipe.segments || {}) };
+        const nextRepairs = { ...(prev.recipe.spike_repairs || {}) };
         if (patch.decisions) {
           for (const [k, v] of Object.entries(patch.decisions)) {
             if (v === 'unreviewed') delete nextDecisions[k];
@@ -387,12 +398,19 @@ function StudioWorkbench() {
             else nextSegs[k] = v;
           }
         }
+        if (patch.spike_repairs) {
+          for (const [k, v] of Object.entries(patch.spike_repairs)) {
+            if (!v || v.length === 0) delete nextRepairs[k];
+            else nextRepairs[k] = v;
+          }
+        }
         const nextRecipe: StudioRecipe = {
           ...prev.recipe,
           decisions: nextDecisions,
           trims: nextTrims,
           task_overrides: nextTasks,
           segments: nextSegs,
+          spike_repairs: nextRepairs,
         };
         return { ...prev, recipe: nextRecipe };
       });
@@ -552,15 +570,18 @@ function StudioWorkbench() {
   }, [episodeDetail, handleTrimChange, showToast]);
 
   const handleAutoClean = useCallback(
-    async ({ dropBad, trimIdle }: { dropBad: boolean; trimIdle: boolean }) => {
+    async ({ dropBad, trimIdle, repairSpikes = false }: { dropBad: boolean; trimIdle: boolean; repairSpikes?: boolean }) => {
       if (!session) return;
       const decisionsPatch: Record<string, DecisionState> = {};
       const trimsPatch: Record<string, [number, number] | null> = {};
+      const repairsPatch: Record<string, SpikeRepairEntry[] | null> = {};
       const existingDecisions = session.recipe.decisions || {};
       const existingTrims = session.recipe.trims || {};
+      const existingRepairs = session.recipe.spike_repairs || {};
 
       let droppedAdded = 0;
       let trimmedAdded = 0;
+      let repairedAdded = 0;
 
       for (const ep of session.episodes) {
         const key = String(ep.episode_index);
@@ -570,6 +591,20 @@ function StudioWorkbench() {
           decisionsPatch[key] = 'drop';
           droppedAdded += 1;
           continue;
+        }
+        if (
+          repairSpikes &&
+          !alreadyDropped &&
+          !(existingRepairs[key]?.length) &&
+          isEpisodeSpikeRepairable(ep) &&
+          ep.metrics.repairable_spikes?.length
+        ) {
+          repairsPatch[key] = ep.metrics.repairable_spikes.map((r) => ({
+            column: r.column,
+            frame: r.frame,
+            dims: [...r.dims],
+          }));
+          repairedAdded += 1;
         }
         if (
           trimIdle &&
@@ -584,7 +619,7 @@ function StudioWorkbench() {
         }
       }
 
-      if (droppedAdded === 0 && trimmedAdded === 0) {
+      if (droppedAdded === 0 && trimmedAdded === 0 && repairedAdded === 0) {
         showToast('已经全部修好，无需重复清理');
         return;
       }
@@ -594,14 +629,17 @@ function StudioWorkbench() {
         const patch: {
           decisions?: Record<string, DecisionState>;
           trims?: Record<string, [number, number] | null>;
+          spike_repairs?: Record<string, SpikeRepairEntry[] | null>;
         } = {};
         if (droppedAdded > 0) patch.decisions = decisionsPatch;
         if (trimmedAdded > 0) patch.trims = trimsPatch;
+        if (repairedAdded > 0) patch.spike_repairs = repairsPatch;
         applyCurationPatch(patch, true);
         await patchQueueRef.current.catch(() => {});
         const parts: string[] = [];
-        if (droppedAdded > 0) parts.push(`剔除 ${droppedAdded} 条坏数据`);
+        if (repairedAdded > 0) parts.push(`插值修复 ${repairedAdded} 条轨迹的单帧飞点`);
         if (trimmedAdded > 0) parts.push(`剪掉 ${trimmedAdded} 条头尾发呆`);
+        if (droppedAdded > 0) parts.push(`剔除 ${droppedAdded} 条坏数据`);
         showToast(`一键修好完成：${parts.join('，')}`);
       } finally {
         setBusyBatch(false);
@@ -858,6 +896,11 @@ function StudioWorkbench() {
                 onResetAll={() => void handleBatchAction('reset_all')}
                 onUndo={handleUndo}
                 onOpenVideoReview={handleOpenVideoReview}
+                onEditMappingClick={
+                  session.media_kind === 'frames'
+                    ? () => void handleOpenDataset({ kind: 'local', path: session.root_path, force_probe: true })
+                    : undefined
+                }
                 onNextStep={() => {
                   setPlaying(false);
                   setWizardStep(3);

@@ -1,0 +1,244 @@
+"""Tests for v1.4.0: per-frame HDF5 directory hybrid loader (with Parquet cache) & isolated spike repair."""
+
+from __future__ import annotations
+
+import io
+from pathlib import Path
+
+import h5py
+import numpy as np
+from PIL import Image
+import pyarrow.parquet as pq
+import pytest
+
+from robodata.studio.engine import StudioManager
+from robodata.studio.formats import detect_local_format, load_hdf5_dataset, probe_hdf5
+from robodata.studio.fs import _sniff_dir_badge
+from robodata.studio.metrics import apply_spike_repairs_to_matrices, detect_repairable_spikes
+
+
+def _make_jpeg_bytes(color: tuple[int, int, int], size: tuple[int, int] = (64, 48)) -> bytes:
+    img = Image.new("RGB", size, color=color)
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=85)
+    return buf.getvalue()
+
+
+def _create_matching_cable_fixture(
+    root: Path,
+    *,
+    episodes: dict[str, int] | None = None,
+    inject_spike_ep: str | None = None,
+) -> Path:
+    """Create a realistic per-frame Matching Cable HDF5 directory (16-DoF, 20 FPS, RGB + Depth)."""
+    episodes = episodes or {"68": 24, "70": 20}
+    root.mkdir(parents=True, exist_ok=True)
+    for ep_name, n_frames in episodes.items():
+        ep_dir = root / ep_name
+        ep_dir.mkdir(parents=True, exist_ok=True)
+        t_grid = np.linspace(0.0, 1.0, n_frames)
+        for f in range(n_frames):
+            # Smooth 16-DoF joint trajectories across time
+            base = np.array([np.sin(2.0 * np.pi * t_grid[f] * 0.5 + d * 0.15) * 0.4 for d in range(16)], dtype=np.float32)
+            state = base.copy()
+            action = (base + 0.01).astype(np.float32)
+            if inject_spike_ep == ep_name and f == n_frames // 2:
+                state[3] = np.float32(state[3] + 15.0)
+                action[3] = np.float32(action[3] + 15.0)
+
+            jpg0 = _make_jpeg_bytes(((f * 11) % 255, 80, 140))
+            jpg1 = _make_jpeg_bytes((40, (f * 13) % 255, 190))
+            depth = np.full((48, 64), 1000 + f * 5, dtype=np.uint16)
+
+            with h5py.File(ep_dir / f"{f}.hdf5", "w") as hf:
+                hf.create_dataset("puppet/joint_position", data=state)
+                hf.create_dataset("master/joint_position", data=action)
+                hf.create_dataset("timestamps", data=np.float64(1733600000.0 + f / 20.0))
+                # Mix two real-world compressed storage forms: 0D scalar bytes & 1D uint8 buffer
+                hf.create_dataset("observations/rgb_images/camera_0", data=np.void(jpg0))
+                hf.create_dataset("observations/rgb_images/camera_1", data=np.frombuffer(jpg1, dtype=np.uint8))
+                hf.create_dataset("observations/depth_images/camera_1", data=depth)
+    return root
+
+
+def test_per_frame_matching_cable_parent_dir_and_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("ROBODATA_HOME", str(tmp_path / "home"))
+    ds_root = _create_matching_cable_fixture(tmp_path / "matching_cable")
+
+    assert detect_local_format(ds_root) == "hdf5"
+    assert _sniff_dir_badge(ds_root) == "hdf5"
+
+    probe = probe_hdf5(ds_root)
+    assert probe["layout"] == "hdf5_per_frame_dir"
+    assert probe["preset"] == "matching_cable_hdf5"
+    assert probe["confident"] is True
+    assert probe["episode_count"] == 2
+    assert probe["suggested_mapping"]["fps"] == 20.0
+    assert probe["suggested_mapping"]["state_key"] == "puppet/joint_position"
+    assert probe["suggested_mapping"]["action_key"] == "master/joint_position"
+    # Depth stream should not be auto-selected as default RGB camera
+    assert sorted(probe["suggested_mapping"]["camera_keys"]) == [
+        "observations/rgb_images/camera_0",
+        "observations/rgb_images/camera_1",
+    ]
+
+    # First load builds local Parquet index cache; second load hits cache cleanly
+    loaded1 = load_hdf5_dataset(ds_root, probe["suggested_mapping"])
+    assert loaded1["cache_hit"] is False
+    assert len(loaded1["episodes"]) == 2
+    assert loaded1["episodes"][0]["state"].shape == (24, 16)
+    assert loaded1["episodes"][1]["state"].shape == (20, 16)
+    assert loaded1["episodes"][0]["frame_providers"]["observation.images.camera_0"].frame_count == 24
+    assert loaded1["episodes"][0]["frame_providers"]["observation.images.camera_1"].get_rgb(5).shape == (48, 64, 3)
+
+    loaded2 = load_hdf5_dataset(ds_root, probe["suggested_mapping"])
+    assert loaded2["cache_hit"] is True
+    assert np.allclose(loaded2["episodes"][0]["state"], loaded1["episodes"][0]["state"])
+
+    # Adding a new frame invalidates cache automatically
+    ep68 = ds_root / "68"
+    with h5py.File(ep68 / "24.hdf5", "w") as hf:
+        hf.create_dataset("puppet/joint_position", data=np.zeros(16, dtype=np.float32))
+        hf.create_dataset("master/joint_position", data=np.zeros(16, dtype=np.float32))
+        hf.create_dataset("timestamps", data=np.float64(1733600000.0 + 24 / 20.0))
+        hf.create_dataset("observations/rgb_images/camera_0", data=np.void(_make_jpeg_bytes((10, 20, 30))))
+        hf.create_dataset("observations/rgb_images/camera_1", data=np.frombuffer(_make_jpeg_bytes((30, 20, 10)), dtype=np.uint8))
+
+    loaded3 = load_hdf5_dataset(ds_root, probe["suggested_mapping"])
+    assert loaded3["cache_hit"] is False
+    assert loaded3["episodes"][0]["state"].shape == (25, 16)
+
+
+def test_per_frame_single_episode_subdir_guard(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Opening a single episode subdir (e.g. matching_cable/68) must aggregate into 1 episode, not N fake ones."""
+    monkeypatch.setenv("ROBODATA_HOME", str(tmp_path / "home"))
+    ds_root = _create_matching_cable_fixture(tmp_path / "matching_cable", episodes={"68": 30})
+    single_ep_dir = ds_root / "68"
+
+    assert detect_local_format(single_ep_dir) == "hdf5"
+    probe = probe_hdf5(single_ep_dir)
+    assert probe["layout"] == "hdf5_per_frame_single"
+    assert probe["episode_count"] == 1
+    assert probe["confident"] is True
+
+    mgr = StudioManager()
+    session = mgr.open_dataset(kind="local", path=str(single_ep_dir), start_deep_scan=False)
+    snap = session.snapshot()
+    assert len(snap["episodes"]) == 1
+    ep = snap["episodes"][0]
+    assert ep["row_count"] == 30
+    assert ep["duration_s"] > 1.0
+    # Must NOT have video_frame_count, high_action_jerk, or gripper_chatter false positives!
+    rules = {it["rule"] for it in ep["issues"]}
+    assert "video_frame_count" not in rules
+    assert "high_action_jerk" not in rules
+    assert "gripper_chatter" not in rules
+
+
+def test_per_frame_custom_schema_needs_mapping_and_exports_v3(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("ROBODATA_HOME", str(tmp_path / "home"))
+    ds_root = tmp_path / "custom_pf"
+    for ep in ("ep_a", "ep_b"):
+        d = ds_root / ep
+        d.mkdir(parents=True)
+        for f in range(18):
+            with h5py.File(d / f"{f:04d}.h5", "w") as hf:
+                hf.create_dataset("arm/q", data=np.full(6, f * 0.05, dtype=np.float32))
+                hf.create_dataset("arm/cmd", data=np.full(6, f * 0.05 + 0.01, dtype=np.float32))
+                hf.create_dataset("cam/front", data=np.full((32, 48, 3), (f * 10) % 255, dtype=np.uint8))
+
+    probe = probe_hdf5(ds_root)
+    assert probe["layout"] == "hdf5_per_frame_dir"
+    assert probe["confident"] is False
+    assert probe["episode_count"] == 2
+
+    mgr = StudioManager()
+    session = mgr.open_dataset(
+        kind="local",
+        path=str(ds_root),
+        mapping={
+            "state_key": "arm/q",
+            "action_key": "arm/cmd",
+            "camera_keys": ["cam/front"],
+            "timestamp_key": None,
+            "fps": 15.0,
+        },
+        start_deep_scan=False,
+    )
+    out_dir = tmp_path / "exported_v3"
+    res = mgr.export_session(session.session_id, output_dir=out_dir, mode="physical")
+    assert res["episodes_exported"] == 2
+    assert res["frames_exported"] == 36
+    assert res["timestamp_verification"]["ok"] is True
+    assert (out_dir / "meta" / "info.json").is_file()
+    assert (out_dir / "meta" / "stats.json").is_file()
+    assert (out_dir / "videos" / "observation.images.front" / "chunk-000" / "file-000.mp4").is_file()
+
+
+def test_isolated_spike_detection_safety_and_linear_interpolation_export(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("ROBODATA_HOME", str(tmp_path / "home"))
+    n = 40
+    t = np.linspace(0.0, 2.0, n)
+    state = np.stack([np.sin(t) * 0.5, np.cos(t) * 0.5, np.linspace(0.0, 1.0, n)], axis=1).astype(np.float32)
+    action = state.copy()
+
+    # 1. Inject strictly isolated spike at frame 15 (dim 1) -> SHOULD be repairable
+    expected_mid = np.float32(0.5 * (float(state[14, 1]) + float(state[16, 1])))
+    state[15, 1] = np.float32(state[15, 1] + 18.0)
+
+    # 2. Inject consecutive 2-frame jump at frames 25 & 26 (dim 0) -> MUST NOT be auto-interpolated
+    state[25, 0] = np.float32(state[25, 0] + 18.0)
+    state[26, 0] = np.float32(state[26, 0] + 18.0)
+
+    # 3. Inject boundary spike at frame 0 (dim 2) -> MUST NOT be extrapolated
+    state[0, 2] = np.float32(25.0)
+
+    repairs = detect_repairable_spikes(state, action)
+    repaired_frames = [(r["column"], r["frame"], r["dims"]) for r in repairs]
+    assert ("observation.state", 15, [1]) in repaired_frames
+    assert all(f not in (0, 25, 26, n - 1) for _, f, _ in repaired_frames)
+
+    new_state, new_action, count = apply_spike_repairs_to_matrices(state, action, repairs)
+    assert count == 1
+    assert np.isclose(new_state[15, 1], expected_mid, atol=1e-5)
+    # Original matrix must not be mutated in place
+    assert state[15, 1] > 10.0
+
+    # End-to-end Studio session: Matching Cable dataset with isolated spike -> repair -> export -> verify Parquet
+    ds_root = _create_matching_cable_fixture(
+        tmp_path / "mc_spike",
+        episodes={"68": 24, "70": 20},
+        inject_spike_ep="68",
+    )
+    mgr = StudioManager()
+    session = mgr.open_dataset(kind="local", path=str(ds_root), start_deep_scan=False)
+    snap = session.snapshot()
+    ep0 = next(e for e in snap["episodes"] if e["episode_index"] == 0)
+    assert ep0["metrics"]["repairable_spike_count"] >= 2  # state + action at frame 12
+    score_before = snap["summary"]["avg_score_before"]
+    hard_before = snap["summary"]["hard_errors_before"]
+    assert hard_before == 1
+
+    # Apply batch spike repair (without dropping any episode!)
+    r = mgr.batch_action(session.session_id, action="repair_all_spikes")
+    assert r["affected"] == 1
+    assert r["summary"]["dropped_count"] == 0
+    assert r["summary"]["repaired_spike_episodes"] == 1
+    assert r["summary"]["repaired_spike_count"] >= 2
+    assert r["summary"]["hard_errors_after"] == 0
+    assert r["summary"]["avg_score_after"] > score_before
+
+    # Export and verify Parquet actually contains the interpolated midpoint value!
+    orig_state = session.episodes_cache[0]["state"]
+    expected_ep0_f12_d3 = 0.5 * (float(orig_state[11, 3]) + float(orig_state[13, 3]))
+
+    out_dir = tmp_path / "mc_repaired_v3"
+    exp = mgr.export_session(session.session_id, output_dir=out_dir, mode="physical")
+    assert exp["episodes_exported"] == 2
+    assert exp["frames_exported"] == 44
+    assert exp["repaired_spike_count"] >= 2
+    assert exp["timestamp_verification"]["ok"] is True
+
+    tbl = pq.read_table(out_dir / "data" / "chunk-000" / "file-000.parquet")
+    exported_states = tbl.column("observation.state").to_pylist()
+    assert abs(float(exported_states[12][3]) - expected_ep0_f12_d3) < 1e-4

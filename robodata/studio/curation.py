@@ -28,6 +28,7 @@ import pyarrow.parquet as pq
 import uuid
 
 from ..config import APP_VERSION, RULE_VERSION, runtime_home
+from .metrics import apply_spike_repairs_to_matrices
 from .fs import normalize_user_path
 
 
@@ -64,6 +65,36 @@ def normalize_segments(raw_segments: Any, n_frames: int, default_task: str = "ro
     return dedup
 
 
+def normalize_spike_repairs(raw_repairs: Any, n_frames: int) -> list[dict[str, Any]]:
+    """Validate and deduplicate per-episode isolated spike repair entries."""
+    if not isinstance(raw_repairs, list) or n_frames < 3:
+        return []
+    merged: dict[tuple[str, int], set[int]] = {}
+    for item in raw_repairs:
+        if not isinstance(item, dict):
+            continue
+        col = str(item.get("column") or "")
+        if col not in {"observation.state", "action"}:
+            continue
+        try:
+            frame = int(item.get("frame", -1))
+        except (TypeError, ValueError):
+            continue
+        if frame <= 0 or frame >= n_frames - 1:
+            continue
+        raw_dims = item.get("dims")
+        if not isinstance(raw_dims, list):
+            continue
+        dims = {int(d) for d in raw_dims if isinstance(d, (int, np.integer)) and int(d) >= 0}
+        if not dims:
+            continue
+        merged.setdefault((col, frame), set()).update(dims)
+    return [
+        {"column": col, "frame": frame, "dims": sorted(dims)}
+        for (col, frame), dims in sorted(merged.items(), key=lambda kv: (kv[0][1], kv[0][0]))
+    ]
+
+
 def load_recipe(session_id: str, source_root: Path, cache_root: Path | None = None) -> dict[str, Any]:
     path = recipe_path_for(session_id, cache_root)
     if path.is_file():
@@ -90,6 +121,27 @@ def load_recipe(session_id: str, source_root: Path, cache_root: Path | None = No
                                 })
                         if valid:
                             segments[str(k)] = valid
+                raw_repairs = data.get("spike_repairs") or {}
+                spike_repairs: dict[str, list[dict[str, Any]]] = {}
+                if isinstance(raw_repairs, dict):
+                    for k, reps in raw_repairs.items():
+                        if isinstance(reps, list) and reps:
+                            clean_reps = []
+                            for item in reps:
+                                if (
+                                    isinstance(item, dict)
+                                    and item.get("column") in {"observation.state", "action"}
+                                    and "frame" in item
+                                    and isinstance(item.get("dims"), list)
+                                    and item["dims"]
+                                ):
+                                    clean_reps.append({
+                                        "column": str(item["column"]),
+                                        "frame": int(item["frame"]),
+                                        "dims": sorted({int(d) for d in item["dims"] if int(d) >= 0}),
+                                    })
+                            if clean_reps:
+                                spike_repairs[str(k)] = clean_reps
                 return {
                     "schema_version": 2,
                     "session_id": session_id,
@@ -107,6 +159,7 @@ def load_recipe(session_id: str, source_root: Path, cache_root: Path | None = No
                     },
                     "task_overrides": task_overrides,
                     "segments": segments,
+                    "spike_repairs": spike_repairs,
                 }
         except (OSError, ValueError, TypeError):
             pass
@@ -119,6 +172,7 @@ def load_recipe(session_id: str, source_root: Path, cache_root: Path | None = No
         "trims": {},
         "task_overrides": {},
         "segments": {},
+        "spike_repairs": {},
     }
 
 
@@ -172,6 +226,7 @@ def compute_before_after_summary(
     trims = recipe.get("trims") or {}
     task_overrides = recipe.get("task_overrides") or {}
     segments_map = recipe.get("segments") or {}
+    spike_repairs_map = recipe.get("spike_repairs") or {}
 
     total_eps = len(episodes)
     total_frames_before = sum(int(ep.get("row_count", 0)) for ep in episodes)
@@ -183,6 +238,8 @@ def compute_before_after_summary(
     dropped_indices: list[int] = []
     trimmed_episodes = 0
     trimmed_frames = 0
+    repaired_spike_episodes = 0
+    repaired_spike_count = 0
     relabeled_episodes = 0
     segmented_episodes = 0
     subtask_segments_total = 0
@@ -253,9 +310,35 @@ def compute_before_after_summary(
                     short_episode_indices.append(ep_idx)
                 total_frames_after += n_frames
 
+        ep_repairs = spike_repairs_map.get(key) or []
+        spikes_resolved = False
+        if ep_repairs:
+            repaired_spike_episodes += 1
+            repaired_spike_count += len(ep_repairs)
+            repaired_frames = {int(r.get("frame", -1)) for r in ep_repairs if isinstance(r, dict)}
+            ep_spike_frames = set(int(f) for f in (ep.get("metrics") or {}).get("spike_frames") or [])
+            if ep_spike_frames and ep_spike_frames.issubset(repaired_frames):
+                spikes_resolved = True
+                hard_rules = {
+                    str(it.get("rule"))
+                    for it in (ep.get("issues") or [])
+                    if it.get("severity") == "error"
+                }
+                if "signal_step_spike" in hard_rules:
+                    bonus = 35 if len(hard_rules) == 1 else 15
+                    ep_score = min(100, ep_score + bonus)
+
         scores_after.append(ep_score)
         if ep.get("grade") == "error":
-            hard_errors_after += 1
+            if spikes_resolved:
+                other_hard = any(
+                    it.get("severity") == "error" and it.get("rule") != "signal_step_spike"
+                    for it in (ep.get("issues") or [])
+                )
+                if other_hard:
+                    hard_errors_after += 1
+            else:
+                hard_errors_after += 1
 
     avg_score_after = round(sum(scores_after) / max(1, len(scores_after)), 1) if scores_after else 0.0
     removed_frames = max(0, total_frames_before - total_frames_after)
@@ -280,6 +363,8 @@ def compute_before_after_summary(
         "dropped_indices": dropped_sorted,
         "trimmed_episodes": trimmed_episodes,
         "trimmed_frames": trimmed_frames,
+        "repaired_spike_episodes": repaired_spike_episodes,
+        "repaired_spike_count": repaired_spike_count,
         "relabeled_episodes": relabeled_episodes,
         "segmented_episodes": segmented_episodes,
         "subtask_segments_total": subtask_segments_total,
@@ -680,6 +765,7 @@ def export_clean_lerobot_v3(
     trims = recipe.get("trims") or {}
     task_overrides = recipe.get("task_overrides") or {}
     segments_map = recipe.get("segments") or {}
+    spike_repairs_map = recipe.get("spike_repairs") or {}
     info = session_meta["info"]
     fps = float(session_meta["fps"])
     cameras: list[str] = list(session_meta["cameras"])
@@ -876,8 +962,12 @@ def export_clean_lerobot_v3(
                     "episode_index": old_ep_idx,
                 })
             cached = episodes_data[old_ep_idx]
-            state_mat: np.ndarray = cached["state"]
-            action_mat: np.ndarray = cached["action"]
+            ep_repairs = spike_repairs_map.get(str(old_ep_idx))
+            state_mat, action_mat, _ = apply_spike_repairs_to_matrices(
+                cached["state"],
+                cached["action"],
+                ep_repairs,
+            )
             ts_arr: np.ndarray = cached["timestamps"]
 
             seg_len = t_out - t_in + 1
@@ -1167,7 +1257,7 @@ def export_clean_lerobot_v3(
         "",
         f"- **导出模式**：`{effective_mode}` / 子任务模式 `{subtask_mode}`（耗时 `{elapsed_ms} ms`）",
         f"- **轨迹数量**：`{summary['episodes_before']}` → **`{len(new_episode_rows)}`**（剔除 `{summary['dropped_count']}` 条坏片，跳过过短 `{len(skipped_short)}` 条）",
-        f"- **总帧数**：`{summary['frames_before']}` → **`{global_frame}`**（裁剪 `{summary['trimmed_episodes']}` 条轨迹，净省 `{summary['removed_frames']}` 帧 / `{summary['frame_savings_pct']}%`）",
+        f"- **总帧数**：`{summary['frames_before']}` → **`{global_frame}`**（裁剪 `{summary['trimmed_episodes']}` 条轨迹，净省 `{summary['removed_frames']}` 帧 / `{summary['frame_savings_pct']}%`；线性插值修复 `{summary['repaired_spike_count']}` 处孤立单帧飞点）",
         f"- **任务指令**：重标 `{summary['relabeled_episodes']}` 条 · 切分子任务 `{summary['segmented_episodes']}` 条（输出 `{len(tasks_list)}` 个任务指令）",
         f"- **数据集切分**：`{json.dumps(splits, ensure_ascii=False)}`",
         f"- **meta/stats.json 重算**：已生成（含 `q01/q99`；零方差预警 `{len(stats_warnings)}` 项）",
@@ -1193,5 +1283,7 @@ def export_clean_lerobot_v3(
         "timestamp_verification": ts_verify,
         "video_link_modes": sorted(link_modes),
         "cross_device_copy": "copy" in link_modes,
+        "repaired_spike_episodes": summary["repaired_spike_episodes"],
+        "repaired_spike_count": summary["repaired_spike_count"],
         "summary": summary,
     }

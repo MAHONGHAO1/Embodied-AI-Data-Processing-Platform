@@ -59,15 +59,29 @@ class SubtaskSegmentPayload(BaseModel):
     task: str = ""
 
 
+class SpikeRepairPayload(BaseModel):
+    column: Literal["observation.state", "action"]
+    frame: int = Field(ge=1)
+    dims: list[int] = Field(min_length=1)
+
+
 class CurationPatchRequest(BaseModel):
     decisions: dict[str, Literal["keep", "drop", "unreviewed"]] | None = None
     trims: dict[str, list[int] | None] | None = None
     task_overrides: dict[str, str | None] | None = None
     segments: dict[str, list[SubtaskSegmentPayload] | None] | None = None
+    spike_repairs: dict[str, list[SpikeRepairPayload] | None] | None = None
 
 
 class BatchActionRequest(BaseModel):
-    action: Literal["drop_below_score", "drop_hard_errors", "adopt_all_trims", "relabel_tasks", "reset_all"]
+    action: Literal[
+        "drop_below_score",
+        "drop_hard_errors",
+        "adopt_all_trims",
+        "repair_all_spikes",
+        "relabel_tasks",
+        "reset_all",
+    ]
     score_threshold: int = Field(default=60, ge=0, le=100)
     task_text: str | None = None
     find_text: str | None = None
@@ -378,12 +392,19 @@ def patch_curation(session_id: str, request: CurationPatchRequest):
                 k: ([s.model_dump() for s in v] if v is not None else None)
                 for k, v in request.segments.items()
             }
+        repairs_dict = None
+        if request.spike_repairs is not None:
+            repairs_dict = {
+                k: ([r.model_dump() for r in v] if v is not None else None)
+                for k, v in request.spike_repairs.items()
+            }
         return get_studio_manager().update_curation(
             session_id,
             decisions=request.decisions,
             trims=request.trims,
             task_overrides=request.task_overrides,
             segments=segs_dict,
+            spike_repairs=repairs_dict,
         )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

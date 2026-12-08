@@ -238,6 +238,14 @@ export function formatDurationCN(totalSeconds: number): string {
   return `${rem} 秒`;
 }
 
+export interface SystemicHardErrorAlert {
+  rule: string;
+  label: string;
+  count: number;
+  total: number;
+  ratio: number;
+}
+
 export interface DatasetOverviewStats {
   totalEpisodes: number;
   keptEpisodes: number;
@@ -247,6 +255,9 @@ export interface DatasetOverviewStats {
   badCandidateCount: number;
   badUndroppedCount: number;
   trimUnappliedCount: number;
+  spikeRepairCandidateCount: number;
+  spikeRepairUnappliedCount: number;
+  systemicHardError: SystemicHardErrorAlert | null;
   totalDurationS: number;
   uniqueTasksCount: number;
   cameraCount: number;
@@ -262,11 +273,25 @@ export function isEpisodeTrimCandidate(ep: StudioEpisodeSummary): boolean {
   return ep.metrics?.suggested_trim_in !== null && ep.metrics?.suggested_trim_out !== null;
 }
 
+export function isEpisodeSpikeRepairable(ep: StudioEpisodeSummary): boolean {
+  return (ep.metrics?.repairable_spikes?.length ?? 0) > 0;
+}
+
+export function isEpisodeSpikesResolved(ep: StudioEpisodeSummary, recipe: StudioRecipe): boolean {
+  const reps = recipe.spike_repairs?.[String(ep.episode_index)];
+  if (!reps || reps.length === 0) return false;
+  const spikeFrames = ep.metrics?.spike_frames || [];
+  if (spikeFrames.length === 0) return false;
+  const repairedSet = new Set(reps.map((r) => r.frame));
+  return spikeFrames.every((f) => repairedSet.has(f));
+}
+
 export function computeDatasetOverviewStats(session: StudioSessionSnapshot): DatasetOverviewStats {
   const decisions = session.recipe.decisions || {};
   const trims = session.recipe.trims || {};
   const taskOverrides = session.recipe.task_overrides || {};
   const segments = session.recipe.segments || {};
+  const spikeRepairs = session.recipe.spike_repairs || {};
   const fps = Math.max(1, session.fps || 30);
 
   let healthyCount = 0;
@@ -275,6 +300,8 @@ export function computeDatasetOverviewStats(session: StudioSessionSnapshot): Dat
   let badCandidateCount = 0;
   let badUndroppedCount = 0;
   let trimUnappliedCount = 0;
+  let spikeRepairCandidateCount = 0;
+  let spikeRepairUnappliedCount = 0;
   let totalDurationS = 0;
   const tasks = new Set<string>();
   const ruleCounts = new Map<string, { label: string; count: number; severity: 'error' | 'warning' }>();
@@ -284,12 +311,19 @@ export function computeDatasetOverviewStats(session: StudioSessionSnapshot): Dat
     const dec = decisions[key] ?? 'unreviewed';
     const isDropped = dec === 'drop';
     const isTrimmed = Boolean(trims[key]);
+    const isRepaired = (spikeRepairs[key]?.length ?? 0) > 0;
     totalDurationS += ep.duration_s || 0;
     const effectiveTask = (taskOverrides[key] ?? ep.task ?? '').trim();
     if (effectiveTask) tasks.add(effectiveTask);
 
     const bad = isEpisodeBadCandidate(ep);
     const trimCand = isEpisodeTrimCandidate(ep);
+    const spikeCand = isEpisodeSpikeRepairable(ep);
+
+    if (spikeCand) {
+      spikeRepairCandidateCount += 1;
+      if (!isDropped && !isRepaired) spikeRepairUnappliedCount += 1;
+    }
 
     if (bad) {
       badCandidateCount += 1;
@@ -325,14 +359,30 @@ export function computeDatasetOverviewStats(session: StudioSessionSnapshot): Dat
     .map(([rule, info]) => ({ rule, ...info }))
     .sort((a, b) => (a.severity === 'error' ? -1 : 1) - (b.severity === 'error' ? -1 : 1) || b.count - a.count);
 
+  let systemicHardError: SystemicHardErrorAlert | null = null;
+  const totalEps = session.episodes.length;
+  if (totalEps >= 2) {
+    const topHard = issueBreakdown.find((item) => item.severity === 'error');
+    if (topHard && topHard.count / totalEps > 0.5) {
+      systemicHardError = {
+        rule: topHard.rule,
+        label: topHard.label,
+        count: topHard.count,
+        total: totalEps,
+        ratio: topHard.count / totalEps,
+      };
+    }
+  }
+
   const hasAnyEdits =
     Object.keys(decisions).length > 0 ||
     Object.keys(trims).length > 0 ||
     Object.keys(taskOverrides).length > 0 ||
-    Object.keys(segments).length > 0;
+    Object.keys(segments).length > 0 ||
+    Object.keys(spikeRepairs).length > 0;
 
   return {
-    totalEpisodes: session.episodes.length,
+    totalEpisodes: totalEps,
     keptEpisodes: session.summary.episodes_after,
     healthyCount,
     trimCandidateCount,
@@ -340,6 +390,9 @@ export function computeDatasetOverviewStats(session: StudioSessionSnapshot): Dat
     badCandidateCount,
     badUndroppedCount,
     trimUnappliedCount,
+    spikeRepairCandidateCount,
+    spikeRepairUnappliedCount,
+    systemicHardError,
     totalDurationS,
     uniqueTasksCount: tasks.size,
     cameraCount: session.cameras.length,
@@ -376,11 +429,17 @@ export function computeScoreHistogram(
     buckets[bucketIdx(ep.score)].before += 1;
     const key = String(ep.episode_index);
     if (decisions[key] === 'drop') continue;
-    // Reflect score boost when head_tail_idle is resolved by trim
+    // Reflect score boost when head_tail_idle or isolated spikes are resolved
     let effScore = ep.score;
     if (trims[key] && ep.metrics?.head_tail_idle_flagged) {
       const penalty = Math.min(22, Math.max(6, (ep.metrics.idle_ratio ?? 0) * 45));
-      effScore = Math.min(100, Math.round(ep.score + penalty));
+      effScore = Math.min(100, Math.round(effScore + penalty));
+    }
+    if (isEpisodeSpikesResolved(ep, recipe)) {
+      const hardRules = new Set(ep.issues.filter((i) => i.severity === 'error').map((i) => i.rule));
+      if (hardRules.has('signal_step_spike')) {
+        effScore = Math.min(100, effScore + (hardRules.size === 1 ? 35 : 15));
+      }
     }
     buckets[bucketIdx(effScore)].after += 1;
   }
@@ -446,6 +505,7 @@ export function computeRuleBoard(
       const key = String(ep.episode_index);
       if (decisions[key] === 'drop') continue;
       if (def.rule === 'head_tail_idle' && trims[key]) continue;
+      if (def.rule === 'signal_step_spike' && isEpisodeSpikesResolved(ep, recipe)) continue;
       hitAfter += 1;
     }
 

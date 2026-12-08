@@ -155,12 +155,13 @@ def _list_quick_roots() -> list[dict[str, str]]:
 
 
 def _sniff_dir_badge(entry: Path) -> str | None:
-    """Fast O(1) non-recursive check to tag LeRobot / HDF5 / MCAP folders in the picker."""
+    """Fast bounded check to tag LeRobot / HDF5 (incl. per-frame episode subdirs) / MCAP folders."""
     try:
         if (entry / "meta" / "info.json").is_file():
             return "lerobot"
-        # Peek at most 16 direct children to detect ALOHA HDF5 or MCAP folder
+        # Peek at most 16 direct children to detect ALOHA HDF5, MCAP, or per-frame HDF5 subdirs
         checked = 0
+        subdirs: list[Path] = []
         with os.scandir(entry) as it:
             for child in it:
                 checked += 1
@@ -171,6 +172,24 @@ def _sniff_dir_badge(entry: Path) -> str | None:
                     return "hdf5"
                 if name_l.endswith(".mcap"):
                     return "mcap"
+                if len(subdirs) < 4 and not child.name.startswith("."):
+                    try:
+                        if child.is_dir(follow_symlinks=True):
+                            subdirs.append(Path(child.path))
+                    except OSError:
+                        pass
+        for sub in subdirs:
+            sub_checked = 0
+            try:
+                with os.scandir(sub) as sit:
+                    for schild in sit:
+                        sub_checked += 1
+                        if sub_checked > 8:
+                            break
+                        if schild.name.lower().endswith((".hdf5", ".h5")):
+                            return "hdf5"
+            except OSError:
+                continue
     except OSError:
         return None
     return None

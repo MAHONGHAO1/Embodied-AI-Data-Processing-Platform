@@ -9,6 +9,7 @@ import type {
   MergeRunResponse,
   OpenDatasetResponse,
   RecentDatasetEntry,
+  SpikeRepairEntry,
   StudioEpisodeDetail,
   StudioEpisodeSummary,
   StudioHealthResponse,
@@ -99,6 +100,7 @@ export const studioApi = {
       trims?: Record<string, [number, number] | null>;
       task_overrides?: Record<string, string | null>;
       segments?: Record<string, SubtaskSegment[] | null>;
+      spike_repairs?: Record<string, SpikeRepairEntry[] | null>;
     },
   ) =>
     requestJson<{ recipe: StudioRecipe; summary: BeforeAfterSummary }>(
@@ -112,7 +114,13 @@ export const studioApi = {
   batchAction: (
     sessionId: string,
     payload: {
-      action: 'drop_below_score' | 'drop_hard_errors' | 'adopt_all_trims' | 'relabel_tasks' | 'reset_all';
+      action:
+        | 'drop_below_score'
+        | 'drop_hard_errors'
+        | 'adopt_all_trims'
+        | 'repair_all_spikes'
+        | 'relabel_tasks'
+        | 'reset_all';
       score_threshold?: number;
       task_text?: string;
       find_text?: string;
