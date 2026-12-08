@@ -21,6 +21,7 @@ import {
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { cn } from '../../lib/utils';
+import { useI18n } from '../i18n';
 import { generateHtmlQualityReport } from '../quality';
 import type { DatasetInsights, ExportResponse, StudioSessionSnapshot } from '../types';
 import { DirectoryBrowserModal } from './DirectoryBrowserModal';
@@ -53,6 +54,7 @@ export function StepExportPage({
   onOpenExportedDataset,
   onBack,
 }: StepExportPageProps) {
+  const { t } = useI18n();
   const isFrameSource = session.media_kind === 'frames';
   const [outputDir, setOutputDir] = useState('');
   const [mode, setMode] = useState<'logical' | 'physical'>(isFrameSource ? 'physical' : 'logical');
@@ -167,33 +169,33 @@ export function StepExportPage({
           {/* Header Row */}
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
-              <h1 className="text-lg sm:text-xl font-bold text-[var(--fg-primary)]">终检与导出</h1>
+              <h1 className="text-lg sm:text-xl font-bold text-[var(--fg-primary)]">{t('终检与导出', 'Verify & Export')}</h1>
               <span
                 className="hidden sm:inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 py-0.5 text-[11px] text-[var(--fg-secondary)]"
-                title="原始目录 100% 只读，不会被修改"
+                title={t('原始目录 100% 只读，不会被修改', 'Original dataset directory is 100% read-only')}
               >
                 <ShieldCheck className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
-                <span>原文件只读</span>
+                <span>{t('原文件只读', 'Read-Only Source')}</span>
               </span>
             </div>
             <Button variant="ghost" size="sm" onClick={onBack}>
               <ArrowLeft className="h-3.5 w-3.5" />
-              <span>返回</span>
+              <span>{t('返回', 'Back')}</span>
             </Button>
           </div>
 
           {/* Compact 4-Node Pipeline Acceptance Bar (Indigo=Auto / Amber=Human) */}
           <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3.5 shadow-2xs">
             <div className="mb-2.5 flex items-center justify-between text-xs">
-              <span className="font-semibold text-[var(--fg-primary)]">后处理流水线执行总览</span>
+              <span className="font-semibold text-[var(--fg-primary)]">{t('后处理流水线执行总览', 'Post-Processing Pipeline Summary')}</span>
               <div className="flex items-center gap-3 text-[11px] text-[var(--fg-muted)]">
                 <span className="inline-flex items-center gap-1">
                   <span className="h-1.5 w-1.5 rounded-full bg-[var(--auto-blue)]" />
-                  <span>自动</span>
+                  <span>{t('自动', 'Auto')}</span>
                 </span>
                 <span className="inline-flex items-center gap-1">
                   <span className="h-1.5 w-1.5 rounded-full bg-[var(--human-orange)]" />
-                  <span>人工</span>
+                  <span>{t('人工', 'Human')}</span>
                 </span>
               </div>
             </div>
@@ -237,7 +239,7 @@ export function StepExportPage({
             <section className="lg:col-span-5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-4 shadow-2xs space-y-3">
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3 lg:grid-cols-1">
                 <div className="flex items-center justify-between rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-3">
-                  <span className="text-xs font-medium text-[var(--fg-secondary)]">保留条数</span>
+                  <span className="text-xs font-medium text-[var(--fg-secondary)]">{t('保留条数', 'Kept Episodes')}</span>
                   <div className="font-mono text-lg font-bold text-[var(--fg-primary)]">
                     <span className="text-[var(--fg-muted)] font-normal">{s.episodes_before} → </span>
                     <span className="text-indigo-700 dark:text-indigo-400">{plannedEpisodes}</span>
@@ -245,7 +247,7 @@ export function StepExportPage({
                 </div>
 
                 <div className="flex items-center justify-between rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-3">
-                  <span className="text-xs font-medium text-[var(--fg-secondary)]">综合评分</span>
+                  <span className="text-xs font-medium text-[var(--fg-secondary)]">{t('综合评分', 'Overall Score')}</span>
                   <div className="font-mono text-lg font-bold text-[var(--fg-primary)]">
                     <span className="text-[var(--fg-muted)] font-normal">{Math.round(s.avg_score_before)} → </span>
                     <span className="text-emerald-700 dark:text-emerald-400">{Math.round(s.avg_score_after)}</span>
@@ -253,7 +255,7 @@ export function StepExportPage({
                 </div>
 
                 <div className="flex items-center justify-between rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-3">
-                  <span className="text-xs font-medium text-[var(--fg-secondary)]">精简废帧</span>
+                  <span className="text-xs font-medium text-[var(--fg-secondary)]">{t('精简废帧', 'Trimmed Frames')}</span>
                   <div className="font-mono text-lg font-bold text-[var(--fg-primary)]">
                     {s.frame_savings_pct > 0 ? `${s.frame_savings_pct}%` : '0%'}
                     <span className="ml-1.5 text-xs font-normal text-[var(--fg-muted)]">
@@ -284,9 +286,9 @@ export function StepExportPage({
               {/* LeRobot v3.0 Deliverable Structure Self-Check */}
               <div className="border-t border-[var(--border-subtle)] pt-3 space-y-2">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-[var(--fg-primary)]">LeRobot v3.0 交付包结构</span>
+                  <span className="font-semibold text-[var(--fg-primary)]">{t('LeRobot v3.0 交付包结构', 'LeRobot v3.0 Deliverable Structure')}</span>
                   <span className="font-mono text-[11px] text-emerald-700 dark:text-emerald-400">
-                    {exportResult ? '已验证 ✓' : '就绪'}
+                    {exportResult ? t('已验证 ✓', 'Verified ✓') : t('就绪', 'Ready')}
                   </span>
                 </div>
                 <div className="grid grid-cols-2 gap-1.5">
@@ -330,12 +332,12 @@ export function StepExportPage({
               ) : (
                 <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-4 shadow-2xs space-y-3.5">
                   <div className="space-y-1.5">
-                    <label className="text-xs font-semibold text-[var(--fg-secondary)]">导出目录</label>
+                    <label className="text-xs font-semibold text-[var(--fg-secondary)]">{t('导出目录', 'Export Directory')}</label>
                     <div className="flex items-center gap-2">
                       <Input
                         value={outputDir}
                         onChange={(e) => setOutputDir(e.target.value)}
-                        placeholder={`默认自动保存到：${defaultExportRoot}`}
+                        placeholder={t(`默认自动保存到：${defaultExportRoot}`, `Default output: ${defaultExportRoot}`)}
                         className="h-10 text-sm"
                       />
                       <Button
@@ -488,7 +490,7 @@ export function StepExportPage({
                   >
                     {exporting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
                     <span>
-                      {exporting ? '正在打包导出…' : `一键导出 ${plannedEpisodes} 条干净数据集`}
+                      {exporting ? t('正在打包导出…', 'Exporting…') : t(`一键导出 ${plannedEpisodes} 条干净数据集`, `Export ${plannedEpisodes} Clean Episodes`)}
                     </span>
                   </Button>
                 </section>

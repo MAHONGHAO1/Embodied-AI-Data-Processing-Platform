@@ -1,6 +1,7 @@
 import { Check, Moon, SlidersHorizontal, Sun, Zap } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { cn } from '../../lib/utils';
+import { useI18n } from '../i18n';
 import type { WizardStep } from '../quality';
 import type { StudioSessionSnapshot } from '../types';
 
@@ -17,17 +18,20 @@ interface SimpleTopBarProps {
 
 interface StepDef {
   id: WizardStep;
-  title: string;
-  shortTitle: string;
+  titleZh: string;
+  titleEn: string;
+  shortZh: string;
+  shortEn: string;
   roleKind: 'auto' | 'mixed' | 'human';
-  hint: string;
+  hintZh: string;
+  hintEn: string;
 }
 
 const STEPS: StepDef[] = [
-  { id: 1, title: '导入对齐', shortTitle: '导入', roleKind: 'auto', hint: '机器自动：格式识别与对齐' },
-  { id: 2, title: '体检洗片', shortTitle: '洗片', roleKind: 'mixed', hint: '自动体检 + 人工抽查' },
-  { id: 3, title: '标注切段', shortTitle: '标注', roleKind: 'human', hint: '人工介入（选做，可跳过）' },
-  { id: 4, title: '终检导出', shortTitle: '导出', roleKind: 'auto', hint: '机器自动：终检并打包' },
+  { id: 1, titleZh: '导入对齐', titleEn: 'Import', shortZh: '导入', shortEn: 'Import', roleKind: 'auto', hintZh: '机器自动：格式识别与对齐', hintEn: 'Auto: format detection & alignment' },
+  { id: 2, titleZh: '体检洗片', titleEn: 'Inspect', shortZh: '洗片', shortEn: 'Inspect', roleKind: 'mixed', hintZh: '自动体检 + 人工抽查', hintEn: 'Auto triage + visual review' },
+  { id: 3, titleZh: '标注切段', titleEn: 'Relabel', shortZh: '标注', shortEn: 'Relabel', roleKind: 'human', hintZh: '人工介入（选做，可跳过）', hintEn: 'Optional human step (skippable)' },
+  { id: 4, titleZh: '终检导出', titleEn: 'Export', shortZh: '导出', shortEn: 'Export', roleKind: 'auto', hintZh: '机器自动：终检并打包', hintEn: 'Auto: verify & export LeRobot v3' },
 ];
 
 export function SimpleTopBar({
@@ -40,6 +44,7 @@ export function SimpleTopBar({
   onToggleTheme,
   onSwitchToPro,
 }: SimpleTopBarProps) {
+  const { lang, toggleLang, t } = useI18n();
   const summary = session?.summary;
   const cleanedAny = Boolean(
     summary &&
@@ -112,7 +117,7 @@ export function SimpleTopBar({
                   type="button"
                   disabled={!clickable}
                   onClick={() => clickable && onStepChange(item.id)}
-                  title={item.hint}
+                  title={t(item.hintZh, item.hintEn)}
                   aria-current={active ? 'step' : undefined}
                   className={cn(
                     'flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs transition-all select-none',
@@ -136,7 +141,7 @@ export function SimpleTopBar({
                   >
                     {done ? <Check className="h-2.5 w-2.5 stroke-[2.5]" /> : item.id}
                   </span>
-                  <span className="whitespace-nowrap">{item.title}</span>
+                  <span className="whitespace-nowrap">{t(item.titleZh, item.titleEn)}</span>
                   <span
                     className={cn(
                       'h-1.5 w-1.5 rounded-full',
@@ -160,18 +165,29 @@ export function SimpleTopBar({
             variant="outline"
             size="sm"
             onClick={onSwitchToPro}
-            title="切换专业模式（多轨波形图、全量诊断、快捷键）"
+            title={t('切换专业模式（多轨波形图、全量诊断、快捷键）', 'Switch to Pro Mode (uPlot waveforms, full diagnostics, shortcuts)')}
             className="h-8 gap-1.5 px-2.5 text-xs"
           >
             <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--fg-secondary)]" />
-            <span>专业模式</span>
+            <span>{t('专业模式', 'Pro Mode')}</span>
+          </Button>
+
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={toggleLang}
+            title={t('Switch to English UI', '切换中文界面')}
+            aria-label={t('切换语言', 'Switch language')}
+            className="h-8 px-2 font-mono text-xs font-semibold text-[var(--fg-secondary)]"
+          >
+            {lang === 'zh' ? 'EN' : '中文'}
           </Button>
 
           <Button
             variant="ghost"
             size="icon"
             onClick={onToggleTheme}
-            title={theme === 'dark' ? '切换浅色模式' : '切换深色模式'}
+            title={theme === 'dark' ? t('切换浅色模式', 'Switch to light theme') : t('切换深色模式', 'Switch to dark theme')}
             aria-label="切换主题"
           >
             {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
@@ -205,7 +221,7 @@ export function SimpleTopBar({
               )}
             >
               <span>{done ? '✓' : item.id}</span>
-              <span>{item.shortTitle}</span>
+              <span>{t(item.shortZh, item.shortEn)}</span>
             </button>
           );
         })}

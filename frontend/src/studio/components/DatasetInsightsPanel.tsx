@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { cn } from '../../lib/utils';
+import { useI18n } from '../i18n';
 import type { DatasetInsights } from '../types';
 
 interface DatasetInsightsPanelProps {
@@ -35,6 +36,7 @@ export function DatasetInsightsPanel({
   onJumpEpisode,
   onDropDuplicates,
 }: DatasetInsightsPanelProps) {
+  const { t } = useI18n();
   const [showAllChannels, setShowAllChannels] = useState(false);
 
   if (!insights && !loading) {
@@ -56,10 +58,10 @@ export function DatasetInsightsPanel({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Activity className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
-          <h2 className="text-sm font-bold text-[var(--fg-primary)]">数据集分布洞察</h2>
+          <h2 className="text-sm font-bold text-[var(--fg-primary)]">{t('数据集分布洞察', 'Dataset Distribution Insights')}</h2>
           {insights && (
             <span className="rounded-md bg-[var(--bg-muted)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--fg-muted)]">
-              当前有效 {insights.active_episodes} 条 · {insights.elapsed_ms.toFixed(0)}ms
+              {t(`当前有效 ${insights.active_episodes} 条`, `${insights.active_episodes} active`)} · {insights.elapsed_ms.toFixed(0)}ms
             </span>
           )}
         </div>
@@ -67,7 +69,7 @@ export function DatasetInsightsPanel({
         {loading && !insights ? (
           <div className="inline-flex items-center gap-1.5 text-xs text-[var(--fg-muted)]">
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            <span>分析分布中…</span>
+            <span>{t('分析分布中…', 'Analyzing…')}</span>
           </div>
         ) : insights ? (
           <div className="flex items-center gap-2">
@@ -84,7 +86,7 @@ export function DatasetInsightsPanel({
               ) : (
                 <AlertTriangle className="h-3.5 w-3.5" />
               )}
-              <span>分布健康度 {insights.diversity_score}</span>
+              <span>{t(`分布健康度 ${insights.diversity_score}`, `Diversity ${insights.diversity_score}`)}</span>
             </span>
           </div>
         ) : null}
@@ -115,25 +117,25 @@ export function DatasetInsightsPanel({
               <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--fg-primary)]">
                   <Layers className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
-                  <span>任务均衡（{insights.task_balance.unique_tasks} 种）</span>
+                  <span>{t(`任务均衡（${insights.task_balance.unique_tasks} 种）`, `Task Balance (${insights.task_balance.unique_tasks})`)}</span>
                 </span>
                 {insights.task_balance.imbalance_flagged && (
                   <span className="rounded bg-[var(--warn-soft)] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--warn)]">
-                    偏科 {insights.task_balance.imbalance_ratio}×
+                    {t(`偏科 ${insights.task_balance.imbalance_ratio}×`, `Skew ${insights.task_balance.imbalance_ratio}×`)}
                   </span>
                 )}
               </div>
 
               {tasks.length === 0 ? (
-                <div className="py-3 text-center text-xs text-[var(--fg-muted)]">暂无有效轨迹</div>
+                <div className="py-3 text-center text-xs text-[var(--fg-muted)]">{t('暂无有效轨迹', 'No active episodes')}</div>
               ) : (
                 <div className="space-y-1.5">
                   {tasks.slice(0, 5).map((item) => (
-                    <div key={item.task} className="space-y-0.5" title={`${item.task}：${item.episodes} 条 / ${item.frames} 帧`}>
+                    <div key={item.task} className="space-y-0.5" title={`${item.task}: ${item.episodes} eps / ${item.frames}f`}>
                       <div className="flex items-center justify-between gap-2 text-[11px]">
                         <span className="truncate text-[var(--fg-secondary)]">{item.task}</span>
                         <span className="shrink-0 font-mono text-[var(--fg-primary)]">
-                          {item.episodes}条 ({item.pct}%)
+                          {t(`${item.episodes}条`, `${item.episodes} ep`)} ({item.pct}%)
                         </span>
                       </div>
                       <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200/80 dark:bg-slate-800">
@@ -145,7 +147,7 @@ export function DatasetInsightsPanel({
                     </div>
                   ))}
                   {tasks.length > 5 && (
-                    <div className="text-[11px] text-[var(--fg-muted)]">另有 {tasks.length - 5} 项任务</div>
+                    <div className="text-[11px] text-[var(--fg-muted)]">{t(`另有 ${tasks.length - 5} 项任务`, `+${tasks.length - 5} more tasks`)}</div>
                   )}
                 </div>
               )}
@@ -154,15 +156,15 @@ export function DatasetInsightsPanel({
             {dur && (
               <div className="grid grid-cols-3 gap-1.5 border-t border-[var(--border-subtle)] pt-2 text-center">
                 <div className="rounded bg-[var(--bg-panel)] px-1.5 py-1">
-                  <div className="text-[10px] text-[var(--fg-muted)]">最短</div>
+                  <div className="text-[10px] text-[var(--fg-muted)]">{t('最短', 'Min')}</div>
                   <div className="font-mono text-xs font-semibold text-[var(--fg-primary)]">{dur.min_s}s</div>
                 </div>
                 <div className="rounded bg-[var(--bg-panel)] px-1.5 py-1">
-                  <div className="text-[10px] text-[var(--fg-muted)]">中位时长</div>
+                  <div className="text-[10px] text-[var(--fg-muted)]">{t('中位时长', 'Median')}</div>
                   <div className="font-mono text-xs font-semibold text-[var(--fg-primary)]">{dur.p50_s}s</div>
                 </div>
                 <div className="rounded bg-[var(--bg-panel)] px-1.5 py-1">
-                  <div className="text-[10px] text-[var(--fg-muted)]">最长</div>
+                  <div className="text-[10px] text-[var(--fg-muted)]">{t('最长', 'Max')}</div>
                   <div className="font-mono text-xs font-semibold text-[var(--fg-primary)]">{dur.max_s}s</div>
                 </div>
               </div>
@@ -173,7 +175,10 @@ export function DatasetInsightsPanel({
           <div className="lg:col-span-4 flex flex-col justify-between rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 p-3 space-y-2">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold text-[var(--fg-primary)]">
-                动作覆盖分布（{insights.channel_coverage.source_field} · {channels.length} 维）
+                {t(
+                  `动作覆盖分布（${insights.channel_coverage.source_field} · ${channels.length} 维）`,
+                  `Action Coverage (${insights.channel_coverage.source_field} · ${channels.length}D)`,
+                )}
               </span>
               {channels.length > 6 && (
                 <button
@@ -181,13 +186,13 @@ export function DatasetInsightsPanel({
                   onClick={() => setShowAllChannels((v) => !v)}
                   className="text-[11px] font-medium text-indigo-600 hover:underline dark:text-indigo-400 cursor-pointer"
                 >
-                  {showAllChannels ? '收起' : `展开全部 ${channels.length} 维`}
+                  {showAllChannels ? t('收起', 'Collapse') : t(`展开全部 ${channels.length} 维`, `Show all ${channels.length}D`)}
                 </button>
               )}
             </div>
 
             {channels.length === 0 ? (
-              <div className="py-6 text-center text-xs text-[var(--fg-muted)]">无可分析的数值通道</div>
+              <div className="py-6 text-center text-xs text-[var(--fg-muted)]">{t('无可分析的数值通道', 'No numeric channels')}</div>
             ) : (
               <div className="grid grid-cols-2 gap-1.5">
                 {visibleChannels.map((ch) => (
@@ -206,9 +211,9 @@ export function DatasetInsightsPanel({
                     <div className="flex items-center justify-between gap-1 text-[10px]">
                       <span className="truncate font-mono font-semibold text-[var(--fg-primary)]">{ch.name}</span>
                       {ch.is_constant ? (
-                        <span className="shrink-0 font-semibold text-[var(--danger)]">零方差</span>
+                        <span className="shrink-0 font-semibold text-[var(--danger)]">{t('零方差', 'Zero Var')}</span>
                       ) : ch.outlier_squeezed ? (
-                        <span className="shrink-0 font-semibold text-[var(--warn)]">长尾</span>
+                        <span className="shrink-0 font-semibold text-[var(--warn)]">{t('长尾', 'Outlier')}</span>
                       ) : (
                         <span className="shrink-0 font-mono text-[var(--fg-muted)]">
                           {formatNum(ch.q01)}~{formatNum(ch.q99)}
@@ -245,18 +250,18 @@ export function DatasetInsightsPanel({
               <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--fg-primary)]">
                   <CopyCheck className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
-                  <span>相似/重复轨迹</span>
+                  <span>{t('相似/重复轨迹', 'Near-Duplicate Trajectories')}</span>
                 </span>
                 <span className="font-mono text-[11px] text-[var(--fg-muted)]">
-                  已比对 {dup?.checked_episodes ?? 0} 条
+                  {t(`已比对 ${dup?.checked_episodes ?? 0} 条`, `${dup?.checked_episodes ?? 0} checked`)}
                 </span>
               </div>
 
               {!dup || dup.clusters.length === 0 ? (
                 <div className="flex flex-col items-center justify-center rounded-md border border-dashed border-emerald-300/70 bg-[var(--ok-soft)]/50 px-3 py-5 text-center">
                   <CheckCircle2 className="mb-1 h-4 w-4 text-[var(--ok)]" />
-                  <div className="text-xs font-semibold text-[var(--ok)]">未发现重复或高度雷同轨迹</div>
-                  <div className="mt-0.5 text-[11px] text-[var(--fg-muted)]">轨迹动作曲线相互独立</div>
+                  <div className="text-xs font-semibold text-[var(--ok)]">{t('未发现重复或高度雷同轨迹', 'No duplicate trajectories found')}</div>
+                  <div className="mt-0.5 text-[11px] text-[var(--fg-muted)]">{t('轨迹动作曲线相互独立', 'All action trajectories are distinct')}</div>
                 </div>
               ) : (
                 <div className="space-y-1.5 max-h-36 overflow-y-auto pr-0.5">
@@ -267,10 +272,10 @@ export function DatasetInsightsPanel({
                     >
                       <div className="flex items-center justify-between gap-2 text-[11px]">
                         <span className="font-semibold text-[var(--warn)]">
-                          {cluster.kind === 'exact_duplicate' ? '完全重复' : '高度相似'} · 相似度 {cluster.similarity_pct}%
+                          {cluster.kind === 'exact_duplicate' ? t('完全重复', 'Exact dup') : t('高度相似', 'Near dup')} · {t('相似度', 'Sim')} {cluster.similarity_pct}%
                         </span>
                         <span className="font-mono text-[10px] text-[var(--fg-muted)]">
-                          {cluster.episodes.length} 条
+                          {t(`${cluster.episodes.length} 条`, `${cluster.episodes.length} eps`)}
                         </span>
                       </div>
                       <div className="flex flex-wrap gap-1">
@@ -306,7 +311,7 @@ export function DatasetInsightsPanel({
                 className="w-full h-8 text-xs font-semibold"
               >
                 <Trash2 className="h-3.5 w-3.5" />
-                <span>保留每组首条，剔除 {dup.redundant_episode_indices.length} 条重复</span>
+                <span>{t(`保留每组首条，剔除 ${dup.redundant_episode_indices.length} 条重复`, `Keep first, drop ${dup.redundant_episode_indices.length} duplicates`)}</span>
               </Button>
             )}
           </div>

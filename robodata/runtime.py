@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 
 from . import config
-from .config import DEFAULT_DATA_ROOT, EPISODES, PROJECT_ROOT, runtime_home
+from .config import DEFAULT_DATA_ROOT, runtime_home
 
 DEFAULT_RUNS_ROOT = runtime_home() / "runs"
 ACTIVE_STATUSES = frozenset({"queued", "running"})

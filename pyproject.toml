@@ -62,14 +62,11 @@ line-length = 100
 exclude = ["tools/conversion/.venv"]
 
 [tool.ruff.lint]
-# Start with pyflakes (undefined names, unused variables, redefinitions) so the
-# gate is meaningful without a 300-file import-sorting diff. Widen to I/UP/B in
-# a dedicated cleanup PR.
+# Enforce pyflakes (undefined names, unused variables, unused imports, redefinitions)
 select = ["E9", "F"]
-ignore = ["F401"]  # re-exports and side-effect imports
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["F811"]  # a few tests intentionally shadow fixture imports
+"tests/**" = ["F811", "F401"]  # tests may shadow fixture imports or check module importability
 
 [project.scripts]
 robodata = "robodata.cli:main"

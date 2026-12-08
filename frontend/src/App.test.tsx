@@ -628,4 +628,29 @@ describe('RoboData Studio Single-Screen Workbench', () => {
     });
     expect(patchedPayloads[1].decisions).toEqual({ '3': 'drop' });
   });
+
+  it('toggles Studio UI cleanly between Chinese and English and persists choice in localStorage', async () => {
+    render(<App />);
+
+    // Default UI is Chinese
+    expect(await screen.findByText('导入数据')).toBeInTheDocument();
+    const langBtn = screen.getByRole('button', { name: '切换语言' });
+    expect(langBtn).toHaveTextContent('EN');
+
+    // Switch to English in Step 1
+    fireEvent.click(langBtn);
+    expect(await screen.findByText('Import Dataset')).toBeInTheDocument();
+    expect(window.localStorage.getItem('robodata-studio-lang')).toBe('en');
+    expect(screen.getByRole('button', { name: 'Switch language' })).toHaveTextContent('中文');
+
+    // Open built-in demo and verify Step 2 Overview + 17-Rule Board + Dataset Insights render in English
+    fireEvent.click(screen.getByRole('button', { name: /Try Built-in SO-101 Demo/i }));
+    expect(await screen.findByText('Dataset Distribution Insights')).toBeInTheDocument();
+    expect(await screen.findByText('17 Quality Checks Live Board')).toBeInTheDocument();
+
+    // Switch back to Chinese seamlessly
+    fireEvent.click(screen.getByRole('button', { name: 'Switch language' }));
+    expect(await screen.findByText('17 项质检规则实时状态')).toBeInTheDocument();
+    expect(window.localStorage.getItem('robodata-studio-lang')).toBe('zh');
+  });
 });

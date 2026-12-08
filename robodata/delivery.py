@@ -1,8 +1,6 @@
 """Create an allowlisted delivery ZIP, verify extracted bytes, then load officially."""
 from __future__ import annotations
 import argparse
-import json
-import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil

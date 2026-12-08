@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { cn } from '../../lib/utils';
+import { useI18n } from '../i18n';
 import {
   computeDatasetOverviewStats,
   computeDimensionScores,
@@ -62,6 +63,7 @@ export function StepInspectOverview({
   onNextStep,
 }: StepInspectOverviewProps) {
   // Safety gate: lossless repairs default ON; whole-episode deletion defaults OFF to prevent accidental mass drops
+  const { lang, t } = useI18n();
   const [dropBad, setDropBad] = useState(false);
   const [trimIdle, setTrimIdle] = useState(true);
   const [repairSpikes, setRepairSpikes] = useState(true);
@@ -72,16 +74,16 @@ export function StepInspectOverview({
 
   const stats = useMemo(() => computeDatasetOverviewStats(session), [session]);
   const dimensions = useMemo(
-    () => computeDimensionScores(session.episodes, session.recipe),
-    [session.episodes, session.recipe],
+    () => computeDimensionScores(session.episodes, session.recipe, lang),
+    [session.episodes, session.recipe, lang],
   );
   const histogram = useMemo(
     () => computeScoreHistogram(session.episodes, session.recipe),
     [session.episodes, session.recipe],
   );
   const ruleBoard = useMemo(
-    () => computeRuleBoard(session.episodes, session.recipe),
-    [session.episodes, session.recipe],
+    () => computeRuleBoard(session.episodes, session.recipe, lang),
+    [session.episodes, session.recipe, lang],
   );
   const histMax = useMemo(
     () => Math.max(1, ...histogram.map((b) => Math.max(b.before, b.after))),
@@ -161,7 +163,7 @@ export function StepInspectOverview({
           <div className="flex items-center justify-between gap-3 rounded-lg border border-indigo-200 bg-indigo-50/70 px-3.5 py-2 text-xs text-indigo-800 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-200">
             <div className="flex items-center gap-2 font-medium">
               <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
-              <span>视频深度扫描 {deepScan.completed}/{deepScan.total}</span>
+              <span>{t(`视频深度扫描 ${deepScan.completed}/${deepScan.total}`, `Deep Video Scan ${deepScan.completed}/${deepScan.total}`)}</span>
             </div>
             <div className="h-1.5 w-28 sm:w-40 overflow-hidden rounded-full bg-indigo-200/70 dark:bg-indigo-950">
               <div
@@ -181,14 +183,15 @@ export function StepInspectOverview({
             <div className="flex items-center gap-2 font-medium">
               <AlertTriangle className="h-4 w-4 shrink-0" />
               <span>
-                全集 {stats.systemicHardError.count}/{stats.systemicHardError.total} 条（
-                {Math.round(stats.systemicHardError.ratio * 100)}%）均命中同一硬错误「
-                {stats.systemicHardError.label}」——疑似字段映射或目录结构不匹配，建议先检查映射而非直接删除。
+                {t(
+                  `全集 ${stats.systemicHardError.count}/${stats.systemicHardError.total} 条（${Math.round(stats.systemicHardError.ratio * 100)}%）均命中同一硬错误「${stats.systemicHardError.label}」——疑似字段映射或目录结构不匹配，建议先检查映射而非直接删除。`,
+                  `${stats.systemicHardError.count}/${stats.systemicHardError.total} episodes (${Math.round(stats.systemicHardError.ratio * 100)}%) hit the same hard error "${getPlainRuleLabel(stats.systemicHardError.rule, stats.systemicHardError.label, lang)}" — likely a schema mapping or folder layout mismatch. Check mapping before dropping.`,
+                )}
               </span>
             </div>
             {onEditMappingClick && (
               <Button variant="outline" size="xs" onClick={onEditMappingClick}>
-                检查字段映射
+                {t('检查字段映射', 'Inspect Field Mapping')}
               </Button>
             )}
           </div>
@@ -199,7 +202,7 @@ export function StepInspectOverview({
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300/70 bg-[var(--warn-soft)] px-3.5 py-2 text-xs text-[var(--warn)]">
             <div className="flex items-center gap-2 font-medium">
               <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-              <span>视频深检新发现 {newlyFoundAlert} 条故障轨迹</span>
+              <span>{t(`视频深检新发现 ${newlyFoundAlert} 条故障轨迹`, `Deep scan found ${newlyFoundAlert} more faulty episodes`)}</span>
             </div>
             <Button
               variant="warning"
@@ -207,7 +210,7 @@ export function StepInspectOverview({
               disabled={busy}
               onClick={() => void handleDropNewlyFound()}
             >
-              一并剔除
+              {t('一并剔除', 'Drop All')}
             </Button>
           </div>
         )}
@@ -217,7 +220,7 @@ export function StepInspectOverview({
           {/* LEFT COLUMN (5 cols): Health Score Ring + 3 Minimal Quality Dimension Bars */}
           <section className="lg:col-span-5 flex flex-col justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-5 shadow-2xs">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-bold text-[var(--fg-primary)]">三项核心质检评分</h2>
+              <h2 className="text-sm font-bold text-[var(--fg-primary)]">{t('三项核心质检评分', 'Core Quality Dimensions')}</h2>
               <span className="rounded-md bg-[var(--bg-muted)] px-2 py-0.5 font-mono text-[11px] text-[var(--fg-secondary)]">
                 {session.format_version}
               </span>
@@ -252,7 +255,7 @@ export function StepInspectOverview({
                   <span className="font-mono text-4xl font-extrabold tracking-tight leading-none text-[var(--fg-primary)]">
                     {Math.round(scoreDisplay)}
                   </span>
-                  <span className="mt-1 text-[11px] font-medium text-[var(--fg-muted)]">综合评分</span>
+                  <span className="mt-1 text-[11px] font-medium text-[var(--fg-muted)]">{t('综合评分', 'Overall')}</span>
                 </div>
               </div>
 
@@ -303,13 +306,13 @@ export function StepInspectOverview({
                   {stats.keptEpisodes}/{stats.totalEpisodes}
                 </span>
               </div>
-              <div className="flex items-center gap-1.5" title="总时长">
+              <div className="flex items-center gap-1.5" title={t('总时长', 'Total duration')}>
                 <Clock className="h-3.5 w-3.5 text-[var(--fg-muted)] shrink-0" />
-                <span className="font-mono">{formatDurationCN(stats.totalDurationS)}</span>
+                <span className="font-mono">{formatDurationCN(stats.totalDurationS, lang)}</span>
               </div>
-              <div className="flex items-center gap-1.5 justify-end" title="相机数与任务数">
+              <div className="flex items-center gap-1.5 justify-end" title={t('相机数与任务数', 'Cameras & tasks')}>
                 <Video className="h-3.5 w-3.5 text-[var(--fg-muted)] shrink-0" />
-                <span className="font-mono">{stats.cameraCount}机·{stats.uniqueTasksCount}任务</span>
+                <span className="font-mono">{t(`${stats.cameraCount}机·${stats.uniqueTasksCount}任务`, `${stats.cameraCount} cam · ${stats.uniqueTasksCount} task`)}</span>
               </div>
             </div>
           </section>
@@ -326,7 +329,7 @@ export function StepInspectOverview({
               >
                 <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--fg-secondary)]">
                   <span className="h-2 w-2 rounded-full bg-emerald-600 dark:bg-emerald-400" />
-                  <span>健康</span>
+                  <span>{t('健康', 'Healthy')}</span>
                 </div>
                 <div className="mt-2 font-mono text-2xl sm:text-3xl font-bold text-[var(--fg-primary)]">
                   {stats.healthyCount}
@@ -338,21 +341,21 @@ export function StepInspectOverview({
                 onClick={() => onOpenVideoReview('trim')}
                 title={
                   stats.trimSavingsSeconds > 0
-                    ? `首尾发呆可省约 ${stats.trimSavingsSeconds.toFixed(1)} 秒，点击抽查`
-                    : '点击查看可裁剪轨迹'
+                    ? t(`首尾发呆可省约 ${stats.trimSavingsSeconds.toFixed(1)} 秒，点击抽查`, `Trimming idle ends saves ~${stats.trimSavingsSeconds.toFixed(1)}s`)
+                    : t('点击查看可裁剪轨迹', 'Inspect trimmable episodes')
                 }
                 className="flex flex-col justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3.5 sm:p-4 text-left transition-colors hover:border-indigo-300 dark:hover:border-indigo-500/40 cursor-pointer"
               >
                 <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--fg-secondary)]">
                   <span className="h-2 w-2 rounded-full bg-amber-600 dark:bg-amber-400" />
-                  <span>可裁剪</span>
+                  <span>{t('可裁剪', 'Trimmable')}</span>
                 </div>
                 <div className="mt-2 flex items-baseline gap-1.5">
                   <span className="font-mono text-2xl sm:text-3xl font-bold text-[var(--fg-primary)]">
                     {stats.trimCandidateCount}
                   </span>
                   {s.trimmed_episodes > 0 && (
-                    <span className="text-[11px] font-medium text-[var(--ok)]">已剪 {s.trimmed_episodes}</span>
+                    <span className="text-[11px] font-medium text-[var(--ok)]">{t(`已剪 ${s.trimmed_episodes}`, `${s.trimmed_episodes} trimmed`)}</span>
                   )}
                 </div>
               </button>
@@ -360,19 +363,19 @@ export function StepInspectOverview({
               <button
                 type="button"
                 onClick={() => onOpenVideoReview('bad')}
-                title="含黑屏、飞点、不动或低分，点击抽查"
+                title={t('含黑屏、飞点、不动或低分，点击抽查', 'Blackout, spikes, frozen, or low score')}
                 className="flex flex-col justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3.5 sm:p-4 text-left transition-colors hover:border-indigo-300 dark:hover:border-indigo-500/40 cursor-pointer"
               >
                 <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--fg-secondary)]">
                   <span className="h-2 w-2 rounded-full bg-rose-700 dark:bg-rose-400" />
-                  <span>异常</span>
+                  <span>{t('异常', 'Errors')}</span>
                 </div>
                 <div className="mt-2 flex items-baseline gap-1.5">
                   <span className="font-mono text-2xl sm:text-3xl font-bold text-[var(--fg-primary)]">
                     {stats.badCandidateCount}
                   </span>
                   {s.dropped_count > 0 && (
-                    <span className="text-[11px] font-medium text-[var(--fg-muted)]">已删 {s.dropped_count}</span>
+                    <span className="text-[11px] font-medium text-[var(--fg-muted)]">{t(`已删 ${s.dropped_count}`, `${s.dropped_count} dropped`)}</span>
                   )}
                 </div>
               </button>
@@ -381,7 +384,7 @@ export function StepInspectOverview({
             {/* Refined Engineering Matrix Grid (Crisp Hairline Cells + Restrained Dot, ZERO Toy Blocks!) */}
             <section className="flex-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-4 shadow-2xs flex flex-col justify-between gap-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-sm font-bold text-[var(--fg-primary)]">全集健康色块图</h3>
+                <h3 className="text-sm font-bold text-[var(--fg-primary)]">{t('全集健康色块图', 'Episode Health Matrix')}</h3>
                 {stats.issueBreakdown.length > 0 && (
                   <div className="flex flex-wrap items-center gap-1.5">
                     {stats.issueBreakdown.slice(0, 3).map((item) => (
@@ -395,7 +398,7 @@ export function StepInspectOverview({
                             item.severity === 'error' ? 'bg-rose-700' : 'bg-amber-600',
                           )}
                         />
-                        <span>{item.label} {item.count}</span>
+                        <span>{getPlainRuleLabel(item.rule, item.label, lang)} {item.count}</span>
                       </span>
                     ))}
                   </div>
@@ -476,12 +479,12 @@ export function StepInspectOverview({
                       onChange={(e) => setTrimIdle(e.target.checked)}
                       className="h-4 w-4 rounded accent-indigo-700 cursor-pointer"
                     />
-                    <span>裁剪发呆 ({stats.trimUnappliedCount})</span>
+                    <span>{t(`裁剪发呆 (${stats.trimUnappliedCount})`, `Trim Idle (${stats.trimUnappliedCount})`)}</span>
                   </label>
 
                   <label
                     className="inline-flex items-center gap-2 cursor-pointer select-none"
-                    title="仅对前后帧连续的孤立单帧毛刺做线性插值，不改帧数与时间戳"
+                    title={t('仅对前后帧连续的孤立单帧毛刺做线性插值，不改帧数与时间戳', 'Linearly interpolate isolated 1-frame spikes only (preserves frame count & timestamps)')}
                   >
                     <input
                       type="checkbox"
@@ -489,12 +492,12 @@ export function StepInspectOverview({
                       onChange={(e) => setRepairSpikes(e.target.checked)}
                       className="h-4 w-4 rounded accent-indigo-700 cursor-pointer"
                     />
-                    <span>修复飞点 ({stats.spikeRepairUnappliedCount})</span>
+                    <span>{t(`修复飞点 (${stats.spikeRepairUnappliedCount})`, `Repair Spikes (${stats.spikeRepairUnappliedCount})`)}</span>
                   </label>
 
                   <label
                     className="inline-flex items-center gap-2 cursor-pointer select-none"
-                    title="勾选后将整条剔除异常轨迹（非删帧），默认关闭防误删"
+                    title={t('勾选后将整条剔除异常轨迹（非删帧），默认关闭防误删', 'Drops entire flagged episodes (off by default for safety)')}
                   >
                     <input
                       type="checkbox"
@@ -506,7 +509,7 @@ export function StepInspectOverview({
                       className="h-4 w-4 rounded accent-rose-600 cursor-pointer"
                     />
                     <span className={dropBad && stats.badUndroppedCount > 0 ? 'text-rose-700 dark:text-rose-300 font-medium' : ''}>
-                      剔除异常 ({stats.badUndroppedCount})
+                      {t(`剔除异常 (${stats.badUndroppedCount})`, `Drop Errors (${stats.badUndroppedCount})`)}
                     </span>
                   </label>
                 </div>
@@ -520,20 +523,20 @@ export function StepInspectOverview({
                     className="min-w-[136px]"
                   >
                     {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-                    <span>{nothingLeftToAutoFix ? '已自动修好 ✓' : '一键自动修好'}</span>
+                    <span>{nothingLeftToAutoFix ? t('已自动修好 ✓', 'Auto-Cleaned ✓') : t('一键自动修好', '1-Click Auto-Clean')}</span>
                   </Button>
 
                   {canUndo && (
-                    <Button variant="outline" size="md" disabled={busy} onClick={onUndo} title="撤销上一步">
+                    <Button variant="outline" size="md" disabled={busy} onClick={onUndo} title={t('撤销上一步', 'Undo')}>
                       <Undo2 className="h-3.5 w-3.5" />
-                      <span>撤销</span>
+                      <span>{t('撤销', 'Undo')}</span>
                     </Button>
                   )}
 
                   {stats.hasAnyEdits && (
                     <Button variant="ghost" size="md" disabled={busy} onClick={onResetAll}>
                       <RotateCcw className="h-3.5 w-3.5" />
-                      <span>一键还原</span>
+                      <span>{t('一键还原', 'Reset All')}</span>
                     </Button>
                   )}
                 </div>
@@ -548,19 +551,24 @@ export function StepInspectOverview({
                 >
                   <div className="space-y-0.5">
                     <div className="font-semibold">
-                      确认整条剔除 {stats.badUndroppedCount}/{stats.totalEpisodes} 条轨迹（占比{' '}
-                      {Math.round(pendingDropRatio * 100)}%）？
+                      {t(
+                        `确认整条剔除 ${stats.badUndroppedCount}/${stats.totalEpisodes} 条轨迹（占比 ${Math.round(pendingDropRatio * 100)}%）？`,
+                        `Drop ${stats.badUndroppedCount}/${stats.totalEpisodes} episodes (${Math.round(pendingDropRatio * 100)}%)?`,
+                      )}
                     </div>
                     <div className="text-[11px] opacity-85">
-                      该操作会整条剔除命中异常的轨迹（可撤销），并非删除单帧；若误判比例过高，建议先抽查视频或检查字段映射。
+                      {t(
+                        '该操作会整条剔除命中异常的轨迹（可撤销），并非删除单帧；若误判比例过高，建议先抽查视频或检查字段映射。',
+                        'This drops whole flagged episodes (undoable). If the error rate is unexpectedly high, inspect video or field mappings first.',
+                      )}
                     </div>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <Button variant="outline" size="xs" onClick={() => setConfirmMassDrop(false)}>
-                      取消
+                      {t('取消', 'Cancel')}
                     </Button>
                     <Button variant="danger" size="xs" disabled={busy} onClick={() => void executeAutoClean()}>
-                      确认剔除 {stats.badUndroppedCount} 条
+                      {t(`确认剔除 ${stats.badUndroppedCount} 条`, `Confirm Drop ${stats.badUndroppedCount}`)}
                     </Button>
                   </div>
                 </div>
@@ -569,11 +577,11 @@ export function StepInspectOverview({
               <div className="flex items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-3">
                 <Button variant="outline" size="md" onClick={() => onOpenVideoReview('issues')}>
                   <Film className="h-4 w-4 text-amber-600 dark:text-amber-400" />
-                  <span>看视频人工抽查</span>
+                  <span>{t('看视频人工抽查', 'Inspect Video')}</span>
                 </Button>
 
                 <Button variant="default" size="md" onClick={onNextStep}>
-                  <span>下一步：标注与切段</span>
+                  <span>{t('下一步：标注与切段', 'Next: Relabel & Split')}</span>
                   <ArrowRight className="h-4 w-4" />
                 </Button>
               </div>
@@ -588,16 +596,16 @@ export function StepInspectOverview({
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-sm font-bold text-[var(--fg-primary)]">
                 <BarChart3 className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
-                <span>质量分分布</span>
+                <span>{t('质量分分布', 'Score Distribution')}</span>
               </div>
               <div className="flex items-center gap-3 text-[11px] text-[var(--fg-muted)]">
                 <span className="inline-flex items-center gap-1">
                   <span className="h-2 w-2 rounded-xs bg-slate-200 dark:bg-slate-700" />
-                  <span>清洗前</span>
+                  <span>{t('清洗前', 'Before')}</span>
                 </span>
                 <span className="inline-flex items-center gap-1">
                   <span className="h-2 w-2 rounded-xs bg-indigo-700 dark:bg-indigo-400" />
-                  <span>当前</span>
+                  <span>{t('当前', 'Current')}</span>
                 </span>
               </div>
             </div>
@@ -644,10 +652,10 @@ export function StepInspectOverview({
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-sm font-bold text-[var(--fg-primary)]">
                 <ShieldCheck className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
-                <span>17 项质检规则实时状态</span>
+                <span>{t('17 项质检规则实时状态', '17 Quality Checks Live Board')}</span>
               </div>
               <span className="font-mono text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-                {passedRulesCount}/17 通过
+                {t(`${passedRulesCount}/17 通过`, `${passedRulesCount}/17 pass`)}
               </span>
             </div>
 
@@ -667,10 +675,16 @@ export function StepInspectOverview({
                     }
                     title={
                       activeHit
-                        ? `${item.shortLabel}：当前命中 ${item.hitAfter} 条（原 ${item.hitBefore} 条），点击跳至对应轨迹`
+                        ? t(
+                            `${item.shortLabel}：当前命中 ${item.hitAfter} 条（原 ${item.hitBefore} 条），点击跳至对应轨迹`,
+                            `${item.shortLabel}: ${item.hitAfter} active hits (${item.hitBefore} before) — click to inspect`,
+                          )
                         : resolvedHit
-                          ? `${item.shortLabel}：原命中 ${item.hitBefore} 条，已通过清洗解决`
-                          : `${item.shortLabel}：全部通过`
+                          ? t(
+                              `${item.shortLabel}：原命中 ${item.hitBefore} 条，已通过清洗解决`,
+                              `${item.shortLabel}: ${item.hitBefore} resolved by curation`,
+                            )
+                          : t(`${item.shortLabel}：全部通过`, `${item.shortLabel}: all pass`)
                     }
                     className={cn(
                       'flex items-center justify-between gap-1.5 rounded-lg border px-2.5 py-1.5 text-left text-xs transition-colors',
@@ -709,7 +723,7 @@ export function StepInspectOverview({
                             : 'text-[var(--fg-muted)]',
                       )}
                     >
-                      {activeHit ? item.hitAfter : resolvedHit ? '已清' : '0'}
+                      {activeHit ? item.hitAfter : resolvedHit ? t('已清', 'Fixed') : '0'}
                     </span>
                   </button>
                 );

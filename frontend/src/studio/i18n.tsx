@@ -1,0 +1,58 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+
+export type StudioLang = 'zh' | 'en';
+
+interface I18nContextValue {
+  lang: StudioLang;
+  setLang: (next: StudioLang) => void;
+  toggleLang: () => void;
+  t: (zh: string, en: string) => string;
+}
+
+const STORAGE_KEY = 'robodata-studio-lang';
+
+function readInitialLang(): StudioLang {
+  if (typeof window === 'undefined') return 'zh';
+  const saved = window.localStorage.getItem(STORAGE_KEY);
+  return saved === 'en' ? 'en' : 'zh';
+}
+
+const I18nContext = createContext<I18nContextValue>({
+  lang: 'zh',
+  setLang: () => {},
+  toggleLang: () => {},
+  t: (zh) => zh,
+});
+
+export function I18nProvider({ children }: { children: ReactNode }) {
+  const [lang, setLangState] = useState<StudioLang>(readInitialLang);
+
+  useEffect(() => {
+    window.localStorage.setItem(STORAGE_KEY, lang);
+    document.documentElement.lang = lang === 'en' ? 'en' : 'zh-CN';
+  }, [lang]);
+
+  const setLang = useCallback((next: StudioLang) => {
+    setLangState(next);
+  }, []);
+
+  const toggleLang = useCallback(() => {
+    setLangState((prev) => (prev === 'zh' ? 'en' : 'zh'));
+  }, []);
+
+  const t = useCallback(
+    (zh: string, en: string) => (lang === 'en' ? en : zh),
+    [lang],
+  );
+
+  const value = useMemo(
+    () => ({ lang, setLang, toggleLang, t }),
+    [lang, setLang, toggleLang, t],
+  );
+
+  return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
+}
+
+export function useI18n(): I18nContextValue {
+  return useContext(I18nContext);
+}

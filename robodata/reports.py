@@ -6,7 +6,6 @@ import html
 import json
 from pathlib import Path
 
-from .config import APP_VERSION
 from .quality import RULE_LABELS, json_safe
 
 

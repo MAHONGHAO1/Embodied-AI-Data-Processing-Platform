@@ -16,6 +16,7 @@ import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { studioApi } from '../api';
+import { useI18n } from '../i18n';
 import type { RecentDatasetEntry, StudioSessionSnapshot } from '../types';
 import { DirectoryBrowserModal } from './DirectoryBrowserModal';
 
@@ -48,6 +49,7 @@ export function StepImportPage({
   onOpenMergeClick,
   onContinueCurrent,
 }: StepImportPageProps) {
+  const { t } = useI18n();
   const [localPath, setLocalPath] = useState('');
   const [browseOpen, setBrowseOpen] = useState(false);
   const [showHf, setShowHf] = useState(false);
@@ -64,10 +66,10 @@ export function StepImportPage({
 
   const localPlaceholder =
     osFamily === 'windows'
-      ? '选择文件夹或粘贴路径（如 C:\\data\\so100）'
+      ? t('选择文件夹或粘贴路径（如 C:\\data\\so100）', 'Select folder or paste path (e.g. C:\\data\\so100)')
       : osFamily === 'macos'
-        ? '选择文件夹或粘贴路径（如 ~/datasets/so100）'
-        : '选择文件夹或粘贴路径（如 /data/so100）';
+        ? t('选择文件夹或粘贴路径（如 ~/datasets/so100）', 'Select folder or paste path (e.g. ~/datasets/so100)')
+        : t('选择文件夹或粘贴路径（如 /data/so100）', 'Select folder or paste path (e.g. /data/so100)');
 
   return (
     <>
@@ -77,14 +79,14 @@ export function StepImportPage({
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[var(--fg-primary)]">
-                导入数据
+                {t('导入数据', 'Import Dataset')}
               </h1>
               <span
                 className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 py-0.5 text-[11px] font-medium text-[var(--fg-secondary)]"
-                title="源文件夹 100% 只读，任何清洗与导出都不会修改原文件"
+                title={t('源文件夹 100% 只读，任何清洗与导出都不会修改原文件', 'Source directory is 100% read-only; originals are never modified')}
               >
                 <ShieldCheck className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
-                <span>原文件只读</span>
+                <span>{t('原文件只读', 'Read-Only Source')}</span>
               </span>
             </div>
 
@@ -115,7 +117,7 @@ export function StepImportPage({
                   <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
                     <FolderOpen className="h-4 w-4" />
                   </span>
-                  <h2 className="text-base font-bold text-[var(--fg-primary)]">本地数据集</h2>
+                  <h2 className="text-base font-bold text-[var(--fg-primary)]">{t('本地数据集', 'Local Dataset')}</h2>
                 </div>
                 <div className="flex items-center gap-1">
                   <Badge variant="default">LeRobot</Badge>
@@ -153,7 +155,7 @@ export function StepImportPage({
                     title={browseEnabled ? '打开目录选择窗口' : '远程监听默认关闭目录浏览'}
                   >
                     <FolderSearch className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
-                    <span>浏览…</span>
+                    <span>{t('浏览…', 'Browse…')}</span>
                   </Button>
                 </div>
 
@@ -166,7 +168,7 @@ export function StepImportPage({
                     className="flex-1"
                   >
                     {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowRight className="h-4 w-4" />}
-                    <span>{loading ? '正在体检…' : '开始自动体检'}</span>
+                    <span>{loading ? t('正在体检…', 'Scanning…') : t('开始自动体检', 'Start Inspection')}</span>
                   </Button>
                   {localPath.trim() && (
                     <Button
@@ -176,7 +178,7 @@ export function StepImportPage({
                       disabled={loading}
                       onClick={() => onOpenDataset({ kind: 'local', path: localPath.trim(), force_probe: true })}
                     >
-                      手动映射
+                      {t('手动映射', 'Map Fields')}
                     </Button>
                   )}
                 </div>
@@ -191,22 +193,22 @@ export function StepImportPage({
                     <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-700 text-white dark:bg-indigo-500">
                       <Sparkles className="h-4 w-4" />
                     </span>
-                    <h2 className="text-base font-bold text-[var(--fg-primary)]">开源真机演示集</h2>
+                    <h2 className="text-base font-bold text-[var(--fg-primary)]">{t('开源真机演示集', 'Built-in Real Demo')}</h2>
                   </div>
-                  <Badge variant="accent">SO-101 实拍</Badge>
+                  <Badge variant="accent">{t('SO-101 实拍', 'Real SO-101')}</Badge>
                 </div>
 
                 <div className="grid grid-cols-3 gap-2">
                   <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-2 text-center">
                     <div className="text-base font-bold text-[var(--fg-primary)]">8</div>
-                    <div className="text-[11px] text-[var(--fg-muted)]">条真机</div>
+                    <div className="text-[11px] text-[var(--fg-muted)]">{t('条真机', 'Episodes')}</div>
                   </div>
                   <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-2 text-center">
                     <div className="flex items-center justify-center gap-1 text-base font-bold text-[var(--fg-primary)]">
                       <Video className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
                       <span>2</span>
                     </div>
-                    <div className="text-[11px] text-[var(--fg-muted)]">路 4:3</div>
+                    <div className="text-[11px] text-[var(--fg-muted)]">{t('路 4:3', 'Cams 4:3')}</div>
                   </div>
                   <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-2 text-center">
                     <div className="flex items-center justify-center gap-1 text-base font-bold text-[var(--fg-primary)]">
@@ -229,7 +231,7 @@ export function StepImportPage({
                 className="mt-5 w-full"
               >
                 {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
-                <span>一键体验演示数据</span>
+                <span>{t('一键体验演示数据', 'Try Built-in SO-101 Demo')}</span>
               </Button>
             </div>
           </div>
@@ -240,11 +242,11 @@ export function StepImportPage({
               type="button"
               onClick={onOpenMergeClick}
               className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-4 py-3 text-left transition-colors hover:border-indigo-300 dark:hover:border-indigo-500/40 cursor-pointer"
-              title="将多个批次的 LeRobot 数据集合并为一套"
+              title={t('将多个批次的 LeRobot 数据集合并为一套', 'Safely merge multiple LeRobot dataset batches')}
             >
               <div className="flex items-center gap-2.5">
                 <FolderGit2 className="h-4 w-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
-                <span className="text-sm font-semibold text-[var(--fg-primary)]">合并多批次数据</span>
+                <span className="text-sm font-semibold text-[var(--fg-primary)]">{t('合并多批次数据', 'Merge Multiple Batches')}</span>
               </div>
               <ArrowRight className="h-4 w-4 text-[var(--fg-muted)] shrink-0" />
             </button>
@@ -259,7 +261,7 @@ export function StepImportPage({
                 >
                   <div className="flex items-center gap-2.5">
                     <CloudDownload className="h-4 w-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
-                    <span className="text-sm font-semibold text-[var(--fg-primary)]">HuggingFace 在线拉取</span>
+                    <span className="text-sm font-semibold text-[var(--fg-primary)]">{t('HuggingFace 在线拉取', 'Open from HuggingFace Hub')}</span>
                   </div>
                   <ArrowRight className="h-4 w-4 text-[var(--fg-muted)] shrink-0" />
                 </button>
@@ -287,10 +289,10 @@ export function StepImportPage({
                     value={maxEpisodes}
                     onChange={(e) => setMaxEpisodes(e.target.value)}
                     className="h-8 w-16 text-xs"
-                    title="拉取前 N 条"
+                    title={t('拉取前 N 条', 'Max episodes to fetch')}
                   />
                   <Button type="submit" variant="default" size="sm" disabled={loading || !hfRepo.trim()}>
-                    拉取
+                    {t('拉取', 'Fetch')}
                   </Button>
                 </form>
               )}
@@ -302,7 +304,7 @@ export function StepImportPage({
             <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-4">
               <div className="mb-2.5 flex items-center gap-1.5 text-xs font-semibold text-[var(--fg-muted)]">
                 <Clock className="h-3.5 w-3.5" />
-                <span>最近打开</span>
+                <span>{t('最近打开', 'Recent Datasets')}</span>
               </div>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
                 {recent.slice(0, 6).map((item) => (
@@ -324,7 +326,7 @@ export function StepImportPage({
                     <span className="truncate text-xs font-medium text-[var(--fg-primary)]">{item.label}</span>
                     <div className="flex shrink-0 items-center gap-1">
                       {item.format_version && <Badge variant="default">{item.format_version}</Badge>}
-                      {item.exists === false && <Badge variant="error">失效</Badge>}
+                      {item.exists === false && <Badge variant="error">{t('失效', 'Missing')}</Badge>}
                     </div>
                   </button>
                 ))}
@@ -339,7 +341,7 @@ export function StepImportPage({
         onOpenChange={setBrowseOpen}
         mode="open"
         initialPath={localPath}
-        title="选择机器人数据文件夹或文件"
+        title={t('选择机器人数据文件夹或文件', 'Select Robotics Dataset Folder or File')}
         onSelect={(selected) => {
           setLocalPath(selected);
           onClearError();

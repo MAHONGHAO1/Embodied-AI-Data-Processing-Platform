@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Loader2, Maximize2, Minimize2, X } from 'lucide-react';
 import { cn } from '../../lib/utils';
+import { useI18n } from '../i18n';
 import type { StudioEpisodeDetail } from '../types';
 
 interface SimpleVideoPlayerProps {
@@ -28,6 +29,7 @@ export function SimpleVideoPlayer({
   trim,
   onFrameChange,
 }: SimpleVideoPlayerProps) {
+  const { t } = useI18n();
   const [soloCamera, setSoloCamera] = useState<string | null>(null);
   const [fallbackCams, setFallbackCams] = useState<Record<string, boolean>>({});
   const [camErrors, setCamErrors] = useState<Record<string, string>>({});
@@ -171,7 +173,9 @@ export function SimpleVideoPlayer({
   if (visibleCameras.length === 0) {
     return (
       <div className="flex min-h-[240px] flex-1 flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-muted)]/40 text-sm text-[var(--fg-muted)]">
-        <span className="font-semibold text-[var(--fg-secondary)]">纯关节数据（不含相机视频）</span>
+        <span className="font-semibold text-[var(--fg-secondary)]">
+          {t('纯关节数据（不含相机视频）', 'Joint-only trajectory (no camera streams)')}
+        </span>
       </div>
     );
   }
@@ -217,12 +221,12 @@ export function SimpleVideoPlayer({
             {cam.missing ? (
               <div className="flex flex-col items-center gap-1.5 px-4 text-center text-xs text-rose-400">
                 <X className="h-5 w-5" />
-                <span>视频文件缺失：{cam.short_name}</span>
+                <span>{t(`视频文件缺失：${cam.short_name}`, `Missing video: ${cam.short_name}`)}</span>
               </div>
             ) : camErr ? (
               <div className="flex flex-col items-center gap-1.5 px-4 text-center text-xs text-rose-400">
                 <X className="h-5 w-5" />
-                <span className="font-semibold">画面无法解码：{cam.short_name}</span>
+                <span className="font-semibold">{t(`画面无法解码：${cam.short_name}`, `Decode error: ${cam.short_name}`)}</span>
                 <span className="max-w-xs text-[11px] text-slate-300">{camErr}</span>
               </div>
             ) : cam.media_kind === 'frames' || isFallback ? (
@@ -285,7 +289,7 @@ export function SimpleVideoPlayer({
             {!isReady && (
               <div className="pointer-events-none absolute inset-0 flex items-center justify-center gap-1.5 bg-slate-950/70 text-xs text-slate-300 backdrop-blur-[1px]">
                 <Loader2 className="h-4 w-4 animate-spin text-indigo-400" />
-                <span>加载中…</span>
+                <span>{t('加载中…', 'Loading…')}</span>
               </div>
             )}
 
@@ -305,12 +309,12 @@ export function SimpleVideoPlayer({
               )}
               {isFallback && (
                 <span className="rounded bg-amber-500/30 px-1 text-[10px] text-amber-200">
-                  兼容解码 (PyAV)
+                  {t('兼容解码 (PyAV)', 'PyAV Fallback')}
                 </span>
               )}
               {cam.media_kind === 'frames' && (
                 <span className="rounded bg-sky-500/30 px-1 text-[10px] text-sky-200">
-                  {cam.codec === 'jpeg' ? 'JPEG 懒流' : 'RAW 懒流'}
+                  {cam.codec === 'jpeg' ? t('JPEG 懒流', 'JPEG Stream') : t('RAW 懒流', 'RAW Stream')}
                 </span>
               )}
             </div>
@@ -320,18 +324,18 @@ export function SimpleVideoPlayer({
               <button
                 type="button"
                 onClick={toggleSolo}
-                title={soloCamera === cam.name ? '恢复多路视图' : '单路放大查看'}
+                title={soloCamera === cam.name ? t('恢复多路视图', 'Restore multi-camera view') : t('单路放大查看', 'Zoom single camera')}
                 className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-md bg-black/60 px-2 py-1 text-[11px] text-slate-100 backdrop-blur-xs transition-colors hover:bg-black/85 cursor-pointer"
               >
                 {soloCamera === cam.name ? (
                   <>
                     <Minimize2 className="h-3 w-3" />
-                    <span>多路</span>
+                    <span>{t('多路', 'Grid')}</span>
                   </>
                 ) : (
                   <>
                     <Maximize2 className="h-3 w-3" />
-                    <span>放大</span>
+                    <span>{t('放大', 'Zoom')}</span>
                   </>
                 )}
               </button>

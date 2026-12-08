@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
+import { useI18n } from '../i18n';
 import type { StudioSessionSnapshot } from '../types';
 
 interface TopBarProps {
@@ -47,6 +48,7 @@ export function TopBar({
   canUndo,
   onUndo,
 }: TopBarProps) {
+  const { lang, toggleLang, t } = useI18n();
   const deepScan = session?.deep_scan;
   const summary = session?.summary;
 
@@ -68,23 +70,23 @@ export function TopBar({
 
         <Button variant="secondary" size="sm" onClick={onOpenDatasetClick} className="max-w-[260px]">
           <FolderOpen className="h-3.5 w-3.5 text-sky-400 shrink-0" />
-          <span className="truncate">{session ? session.label : '打开数据集 / 体验 Demo'}</span>
+          <span className="truncate">{session ? session.label : t('打开数据集 / 体验 Demo', 'Open Dataset / Demo')}</span>
         </Button>
 
         <Button
           variant="ghost"
           size="sm"
           onClick={onOpenMergeClick}
-          title="多批次安全合并多个 LeRobot 数据集（支持相机重映射、规避 FrameTimestampError）"
+          title={t('多批次安全合并多个 LeRobot 数据集（支持相机重映射、规避 FrameTimestampError）', 'Safely merge multiple LeRobot datasets')}
         >
           <FolderGit2 className="h-3.5 w-3.5 text-sky-400" />
-          <span className="hidden sm:inline">合并批次</span>
+          <span className="hidden sm:inline">{t('合并批次', 'Merge')}</span>
         </Button>
 
         {session?.media_kind === 'frames' && onEditMappingClick && (
-          <Button variant="ghost" size="xs" onClick={onEditMappingClick} title="修改 HDF5 / ROS 2 MCAP 字段与相机映射">
+          <Button variant="ghost" size="xs" onClick={onEditMappingClick} title={t('修改 HDF5 / ROS 2 MCAP 字段与相机映射', 'Edit HDF5 / MCAP field mapping')}>
             <SlidersHorizontal className="h-3 w-3 text-sky-400" />
-            <span>字段映射</span>
+            <span>{t('字段映射', 'Mapping')}</span>
           </Button>
         )}
 
@@ -138,16 +140,16 @@ export function TopBar({
         )}
 
         {canUndo && (
-          <Button variant="ghost" size="sm" onClick={onUndo} title="撤销上一步筛片/裁剪 (Ctrl+Z)">
+          <Button variant="ghost" size="sm" onClick={onUndo} title={t('撤销上一步筛片/裁剪 (Ctrl+Z)', 'Undo last action (Ctrl+Z)')}>
             <Undo2 className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">撤销</span>
+            <span className="hidden sm:inline">{t('撤销', 'Undo')}</span>
           </Button>
         )}
 
         {session && (
           <Button variant="default" size="sm" onClick={onOpenExportClick}>
             <Download className="h-3.5 w-3.5" />
-            <span>导出干净数据集</span>
+            <span>{t('导出干净数据集', 'Export Clean')}</span>
           </Button>
         )}
 
@@ -156,12 +158,23 @@ export function TopBar({
             variant="outline"
             size="sm"
             onClick={onSwitchToSimple}
-            title="切回默认 4 步简洁向导模式"
+            title={t('切回默认 4 步简洁向导模式', 'Switch back to 4-step Guided Mode')}
           >
             <Sparkles className="h-3.5 w-3.5 text-sky-500" />
-            <span className="hidden sm:inline">简洁模式</span>
+            <span className="hidden sm:inline">{t('简洁模式', 'Guided')}</span>
           </Button>
         )}
+
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={toggleLang}
+          title={t('Switch to English UI', '切换中文界面')}
+          aria-label={t('切换语言', 'Switch language')}
+          className="h-8 px-2 font-mono text-xs font-semibold text-[var(--fg-secondary)]"
+        >
+          {lang === 'zh' ? 'EN' : '中文'}
+        </Button>
 
         <Button
           variant="ghost"

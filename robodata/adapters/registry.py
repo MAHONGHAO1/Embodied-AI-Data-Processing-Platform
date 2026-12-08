@@ -8,7 +8,6 @@ on packaging metadata. Third-party adapters can register through the
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Iterable
 
 from .contract import (ADAPTER_CONTRACT_VERSION, AdapterError, Detection, SourceAdapter,
                        UnsupportedSource)

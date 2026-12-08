@@ -116,7 +116,6 @@ class MatchingCableAdapter(SourceAdapter):
                 "episode_indices": [item["episode_index"] for item in preview_manifest["episodes"]]}
 
     def inventory(self, request: dict, managed: Path, run_dir: Path) -> dict:
-        from ...dataset import load_metadata
         from ...quality import RULES
         preview = managed / "preview"
         preview_manifest = read_json(preview / "source_manifest.json")

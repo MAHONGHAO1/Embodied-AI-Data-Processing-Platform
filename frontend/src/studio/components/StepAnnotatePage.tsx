@@ -18,6 +18,7 @@ import {
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { cn } from '../../lib/utils';
+import { useI18n } from '../i18n';
 import type { StudioEpisodeDetail, StudioSessionSnapshot, SubtaskSegment } from '../types';
 import { SimpleVideoPlayer } from './SimpleVideoPlayer';
 import { SmartVideoScrubber } from './SmartVideoScrubber';
@@ -83,6 +84,7 @@ export function StepAnnotatePage({
   onBack,
   onNextStep,
 }: StepAnnotatePageProps) {
+  const { t } = useI18n();
   const decisions = session.recipe.decisions || {};
   const taskOverrides = session.recipe.task_overrides || {};
   const allSegments = session.recipe.segments || {};
@@ -140,11 +142,11 @@ export function StepAnnotatePage({
   const handleRunBatchRelabel = async () => {
     setBatchErr('');
     if (batchMode === 'set' && !batchTask.trim()) {
-      setBatchErr('请输入新指令');
+      setBatchErr(t('请输入新指令', 'Enter a new task instruction'));
       return;
     }
     if (batchMode === 'replace' && !batchFind) {
-      setBatchErr('请输入要查找的词');
+      setBatchErr(t('请输入要查找的词', 'Enter text to find'));
       return;
     }
     setBatchBusy(true);
@@ -159,7 +161,7 @@ export function StepAnnotatePage({
       setBatchReplace('');
       setBatchOpen(false);
     } catch (err) {
-      setBatchErr(err instanceof Error ? err.message : '批量改指令失败');
+      setBatchErr(err instanceof Error ? err.message : t('批量改指令失败', 'Batch relabel failed'));
     } finally {
       setBatchBusy(false);
     }
@@ -173,11 +175,11 @@ export function StepAnnotatePage({
           <div className="flex items-center gap-2 min-w-0">
             <Button variant="ghost" size="sm" onClick={onBack} className="gap-1 px-2">
               <ArrowLeft className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">返回</span>
+              <span className="hidden sm:inline">{t('返回', 'Back')}</span>
             </Button>
             <span className="inline-flex items-center gap-1.5 rounded-md bg-[var(--human-orange-soft)] px-2 py-0.5 text-[11px] font-semibold text-[var(--human-orange)]">
               <span className="h-1.5 w-1.5 rounded-full bg-[var(--human-orange)]" />
-              <span>人工介入 · 选做步骤（任务指令 / 子任务切段）</span>
+              <span>{t('人工介入 · 选做步骤（任务指令 / 子任务切段）', 'Human-in-the-Loop · Optional (Task Labels & Subtask Splits)')}</span>
             </span>
           </div>
 
@@ -185,11 +187,11 @@ export function StepAnnotatePage({
             {canUndo && (
               <Button variant="outline" size="sm" onClick={onUndo} className="h-8 gap-1">
                 <Undo2 className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">撤销</span>
+                <span className="hidden sm:inline">{t('撤销', 'Undo')}</span>
               </Button>
             )}
             <Button variant="default" size="sm" onClick={onNextStep} className="h-8 gap-1">
-              <span>无需修改，直接去导出</span>
+              <span>{t('无需修改，直接去导出', 'Skip & Export')}</span>
               <ArrowRight className="h-3.5 w-3.5" />
             </Button>
           </div>
@@ -208,10 +210,10 @@ export function StepAnnotatePage({
             >
               <div className="flex items-center gap-2 text-xs sm:text-sm font-semibold text-[var(--fg-primary)]">
                 <Tags className="h-4 w-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
-                <span>批量修改指令 ({keptEpisodes.length} 条)</span>
+                <span>{t(`批量修改指令 (${keptEpisodes.length} 条)`, `Batch Relabel Tasks (${keptEpisodes.length} eps)`)}</span>
               </div>
               <span className="inline-flex items-center gap-1 text-xs font-medium text-indigo-700 dark:text-indigo-300">
-                <span>{batchOpen ? '收起' : '展开'}</span>
+                <span>{batchOpen ? t('收起', 'Collapse') : t('展开', 'Expand')}</span>
                 {batchOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
               </span>
             </button>
@@ -224,14 +226,14 @@ export function StepAnnotatePage({
                     size="xs"
                     onClick={() => setBatchMode('set')}
                   >
-                    统一指令
+                    {t('统一指令', 'Set Uniform Task')}
                   </Button>
                   <Button
                     variant={batchMode === 'replace' ? 'default' : 'secondary'}
                     size="xs"
                     onClick={() => setBatchMode('replace')}
                   >
-                    查找替换
+                    {t('查找替换', 'Find & Replace')}
                   </Button>
                 </div>
 
@@ -240,7 +242,7 @@ export function StepAnnotatePage({
                     <Input
                       value={batchTask}
                       onChange={(e) => setBatchTask(e.target.value)}
-                      placeholder="输入统一的新任务指令…"
+                      placeholder={t('输入统一的新任务指令…', 'Enter new task prompt for all kept episodes…')}
                       className="h-9 flex-1 text-xs sm:text-sm"
                     />
                     <Button
@@ -250,7 +252,7 @@ export function StepAnnotatePage({
                       onClick={() => void handleRunBatchRelabel()}
                     >
                       {batchBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                      <span>应用全部</span>
+                      <span>{t('应用全部', 'Apply to All')}</span>
                     </Button>
                   </div>
                 ) : (
@@ -258,13 +260,13 @@ export function StepAnnotatePage({
                     <Input
                       value={batchFind}
                       onChange={(e) => setBatchFind(e.target.value)}
-                      placeholder="旧词"
+                      placeholder={t('旧词', 'Find')}
                       className="h-9 flex-1 text-xs sm:text-sm"
                     />
                     <Input
                       value={batchReplace}
                       onChange={(e) => setBatchReplace(e.target.value)}
-                      placeholder="新词"
+                      placeholder={t('新词', 'Replace')}
                       className="h-9 flex-1 text-xs sm:text-sm"
                     />
                     <Button
@@ -274,7 +276,7 @@ export function StepAnnotatePage({
                       onClick={() => void handleRunBatchRelabel()}
                     >
                       {batchBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                      <span>替换</span>
+                      <span>{t('替换', 'Replace')}</span>
                     </Button>
                   </div>
                 )}
@@ -290,10 +292,10 @@ export function StepAnnotatePage({
 
           {keptEpisodes.length === 0 ? (
             <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-8 text-center space-y-3">
-              <div className="text-sm font-bold text-[var(--fg-primary)]">暂无保留数据</div>
+              <div className="text-sm font-bold text-[var(--fg-primary)]">{t('暂无保留数据', 'No kept episodes')}</div>
               <Button variant="outline" size="md" onClick={onBack}>
                 <ArrowLeft className="h-4 w-4" />
-                <span>返回洗片</span>
+                <span>{t('返回洗片', 'Back to Review')}</span>
               </Button>
             </div>
           ) : (
@@ -318,7 +320,9 @@ export function StepAnnotatePage({
                     >
                       <span>#{ep.episode_index}</span>
                       {segs && segs.length > 0 && (
-                        <span className="text-[10px] text-indigo-600 dark:text-indigo-400">·{segs.length}段</span>
+                        <span className="text-[10px] text-indigo-600 dark:text-indigo-400">
+                          {t(`·${segs.length}段`, `·${segs.length} segs`)}
+                        </span>
                       )}
                     </button>
                   );
@@ -354,11 +358,11 @@ export function StepAnnotatePage({
                             </span>
                             <div className="flex items-center gap-1">
                               {isOverridden && (
-                                <span className="h-1.5 w-1.5 rounded-full bg-amber-600" title="已改指令" />
+                                <span className="h-1.5 w-1.5 rounded-full bg-amber-600" title={t('已改指令', 'Task overridden')} />
                               )}
                               {segs && segs.length > 0 && (
                                 <span className="font-mono text-[10px] font-semibold text-indigo-700 dark:text-indigo-300">
-                                  {segs.length}段
+                                  {t(`${segs.length}段`, `${segs.length}s`)}
                                 </span>
                               )}
                             </div>
@@ -388,7 +392,7 @@ export function StepAnnotatePage({
                               handleSaveTask();
                             }
                           }}
-                          placeholder="输入任务指令…"
+                          placeholder={t('输入任务指令…', 'Enter task instruction…')}
                           className="h-9 flex-1 text-sm"
                         />
                         <Button
@@ -399,7 +403,7 @@ export function StepAnnotatePage({
                           className="h-9 shrink-0"
                         >
                           {taskSavedFlash ? <Check className="h-3.5 w-3.5" /> : null}
-                          <span>{taskSavedFlash ? '已存' : '保存'}</span>
+                          <span>{taskSavedFlash ? t('已存', 'Saved') : t('保存', 'Save')}</span>
                         </Button>
                       </div>
 
@@ -428,7 +432,7 @@ export function StepAnnotatePage({
                         <div className="flex flex-wrap items-center gap-2">
                           <Button variant="default" size="sm" onClick={onTogglePlay} className="h-8 min-w-[76px]">
                             {playing ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-                            <span>{playing ? '暂停' : '播放'}</span>
+                            <span>{playing ? t('暂停', 'Pause') : t('播放', 'Play')}</span>
                           </Button>
                           <div className="flex items-center gap-0.5 rounded-lg bg-[var(--bg-muted)] p-0.5 text-xs">
                             {[0.5, 1, 2, 4, 5].map((spd) => (
@@ -455,12 +459,12 @@ export function StepAnnotatePage({
                         <div className="flex items-center gap-1.5">
                           <Button variant="default" size="sm" onClick={onSplitSubtask} className="h-8">
                             <Scissors className="h-3.5 w-3.5" />
-                            <span>在当前画面切一刀</span>
+                            <span>{t('在当前画面切一刀', 'Split at Current Frame')}</span>
                           </Button>
                           {currentSegments.length > 0 && (
                             <Button variant="ghost" size="sm" onClick={onClearSegments} className="h-8">
                               <X className="h-3.5 w-3.5" />
-                              <span>清空</span>
+                              <span>{t('清空', 'Clear')}</span>
                             </Button>
                           )}
                         </div>
@@ -471,7 +475,7 @@ export function StepAnnotatePage({
                         <div className="space-y-1.5 border-t border-[var(--border-subtle)] pt-3">
                           <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--fg-secondary)]">
                             <Layers className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
-                            <span>已拆出 {currentSegments.length} 段子任务</span>
+                            <span>{t(`已拆出 ${currentSegments.length} 段子任务`, `${currentSegments.length} Subtask Segments`)}</span>
                           </div>
                           <div className="space-y-1.5">
                             {currentSegments.map((seg, idx) => (
@@ -483,7 +487,7 @@ export function StepAnnotatePage({
                                   type="button"
                                   onClick={() => onSeekFrame(seg.start)}
                                   className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-[var(--bg-panel)] border border-[var(--border-subtle)] px-2 py-0.5 font-mono text-[11px] font-semibold text-[var(--fg-primary)] hover:border-indigo-400 cursor-pointer"
-                                  title="跳至该段开头"
+                                  title={t('跳至该段开头', 'Jump to segment start')}
                                 >
                                   <span className={cn('h-2 w-2 rounded-full', SEG_DOT_COLORS[idx % SEG_DOT_COLORS.length])} />
                                   <span>
@@ -507,7 +511,7 @@ export function StepAnnotatePage({
                                   onKeyDown={(e) => {
                                     if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur();
                                   }}
-                                  aria-label={`子任务 ${idx + 1} 指令`}
+                                  aria-label={t(`子任务 ${idx + 1} 指令`, `Subtask ${idx + 1} prompt`)}
                                   className="h-8 flex-1 min-w-[140px] text-xs"
                                 />
                                 {currentSegments.length > 1 && (
@@ -515,7 +519,7 @@ export function StepAnnotatePage({
                                     type="button"
                                     onClick={() => onDeleteSegment(idx)}
                                     className="rounded-md p-1 text-[var(--fg-muted)] hover:text-[var(--danger)] cursor-pointer"
-                                    title="删除该段"
+                                    title={t('删除该段', 'Delete segment')}
                                   >
                                     <Trash2 className="h-3.5 w-3.5" />
                                   </button>
@@ -529,7 +533,7 @@ export function StepAnnotatePage({
                   ) : (
                     <div className="flex h-56 items-center justify-center gap-2 text-xs text-[var(--fg-muted)]">
                       <Loader2 className="h-4 w-4 animate-spin" />
-                      <span>加载中…</span>
+                      <span>{t('加载中…', 'Loading…')}</span>
                     </div>
                   )}
                 </div>

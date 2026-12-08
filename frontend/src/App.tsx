@@ -2,7 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
 import { FolderOpen, Loader2, Sparkles, Zap } from 'lucide-react';
 import { Button } from './components/ui/button';
-import { studioApi, subscribeSessionEvents } from './studio/api';
+import { studioApi } from './studio/api';
+import { I18nProvider, useI18n } from './studio/i18n';
+import { useSessionStream } from './studio/useSessionStream';
+import { useStudioShortcuts } from './studio/useStudioShortcuts';
 import { CameraStage } from './studio/components/CameraStage';
 import { EpisodeListRail } from './studio/components/EpisodeListRail';
 import { ExportModal } from './studio/components/ExportModal';
@@ -60,6 +63,7 @@ const queryClient = new QueryClient({
 
 function StudioWorkbench() {
   const qc = useQueryClient();
+  const { t } = useI18n();
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
     const saved = window.localStorage.getItem('robodata-studio-theme');
     return saved === 'dark' ? 'dark' : 'light';
@@ -177,7 +181,12 @@ function StudioWorkbench() {
         setReviewSubView('overview');
         setOpenModal(false);
         setMappingModal(false);
-        showToast(`体检完成（共 ${snap.episodes.length} 条 · 首屏 ${snap.stage1_ms.toFixed(0)}ms）`);
+        showToast(
+          t(
+            `体检完成（共 ${snap.episodes.length} 条 · 首屏 ${snap.stage1_ms.toFixed(0)}ms）`,
+            `Scan complete (${snap.episodes.length} eps · ${snap.stage1_ms.toFixed(0)}ms)`,
+          ),
+        );
       } catch (err) {
         setOpenError(err instanceof Error ? err.message : '打开数据集失败');
       } finally {
@@ -214,58 +223,7 @@ function StudioWorkbench() {
   }, [handleOpenDataset]);
 
   // Subscribe to Stage-2 SSE deep scan updates for the active session
-  useEffect(() => {
-    if (!session || session.deep_scan.status === 'completed') return;
-    const sessionId = session.session_id;
-    const syncCachedEpisodes = (eps: typeof session.episodes) => {
-      for (const updatedEp of eps) {
-        qc.setQueryData(['studio-ep', sessionId, updatedEp.episode_index], (old: unknown) => {
-          if (!old || typeof old !== 'object') return old;
-          return { ...(old as Record<string, unknown>), ...updatedEp };
-        });
-      }
-    };
-    return subscribeSessionEvents(sessionId, {
-      onSync: ({ completed, total, episodes: syncedEps, summary }) => {
-        setSession((prev) => {
-          if (!prev || prev.session_id !== sessionId) return prev;
-          return {
-            ...prev,
-            episodes: syncedEps.length ? syncedEps : prev.episodes,
-            summary,
-            deep_scan: { ...prev.deep_scan, completed, total },
-          };
-        });
-        syncCachedEpisodes(syncedEps);
-      },
-      onEpisodeUpdate: ({ episode: updatedEp, completed, total }) => {
-        setSession((prev) => {
-          if (!prev || prev.session_id !== sessionId) return prev;
-          const nextEps = prev.episodes.map((item) =>
-            item.episode_index === updatedEp.episode_index ? updatedEp : item,
-          );
-          return {
-            ...prev,
-            episodes: nextEps,
-            deep_scan: { ...prev.deep_scan, completed, total },
-          };
-        });
-        syncCachedEpisodes([updatedEp]);
-      },
-      onScanComplete: ({ elapsed_ms, completed, total, episodes: finalEps, summary }) => {
-        setSession((prev) => {
-          if (!prev || prev.session_id !== sessionId) return prev;
-          return {
-            ...prev,
-            episodes: finalEps && finalEps.length ? finalEps : prev.episodes,
-            summary: summary && Object.keys(summary).length ? summary : prev.summary,
-            deep_scan: { status: 'completed', completed, total, elapsed_ms },
-          };
-        });
-        if (finalEps && finalEps.length) syncCachedEpisodes(finalEps);
-      },
-    });
-  }, [session?.session_id, session?.deep_scan.status, qc]);
+  useSessionStream(session, setSession, qc);
 
   // RAM-cached episode detail query: keepPreviousData ONLY within the SAME session (0 blank flash, 0 cross-session leak!)
   const { data: episodeDetail } = useQuery({
@@ -757,119 +715,26 @@ function StudioWorkbench() {
   );
 
   // Global keyboard-first curation workflow (full shortcuts in Pro Mode; safe Ctrl+Z & Space in Simple video views)
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (!session || openModal || exportModal || mappingModal || mergeModal || relabelModal) return;
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
-        e.preventDefault();
-        handleUndo();
-        return;
-      }
-      // Never hijack browser/OS modifier shortcuts like Ctrl+C, Ctrl+X, Ctrl+A, Ctrl+S, Alt+...
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
-
-      // In Simple Mode, only allow Space play/pause on video views so users never hit surprise shortcuts
-      if (uiMode === 'simple') {
-        if (e.key === ' ' && ((wizardStep === 2 && reviewSubView === 'video') || wizardStep === 3)) {
-          e.preventDefault();
-          setPlaying((p) => !p);
-        }
-        return;
-      }
-
-      switch (e.key) {
-        case 'ArrowUp':
-        case 'w':
-        case 'W':
-          e.preventDefault();
-          stepEpisode(-1);
-          break;
-        case 'ArrowDown':
-        case 's':
-        case 'S':
-          e.preventDefault();
-          stepEpisode(1);
-          break;
-        case ' ':
-          e.preventDefault();
-          setPlaying((p) => !p);
-          break;
-        case 'ArrowLeft':
-          e.preventDefault();
-          setPlaying(false);
-          setCurrentFrame((f) => Math.max(0, f - 1));
-          break;
-        case 'ArrowRight':
-          e.preventDefault();
-          setPlaying(false);
-          setCurrentFrame((f) => Math.min(maxFrame, f + 1));
-          break;
-        case '1':
-          setPlaybackRate(1);
-          break;
-        case '2':
-          setPlaybackRate(2);
-          break;
-        case '4':
-          setPlaybackRate(4);
-          break;
-        case '5':
-          setPlaybackRate(5);
-          break;
-        case '[':
-          e.preventDefault();
-          handleSetTrimIn();
-          break;
-        case ']':
-          e.preventDefault();
-          handleSetTrimOut();
-          break;
-        case 'a':
-        case 'A':
-          e.preventDefault();
-          handleAdoptSuggestedTrim();
-          break;
-        case 'c':
-        case 'C':
-          e.preventDefault();
-          handleSplitSubtaskAtPlayhead();
-          break;
-        case 'k':
-        case 'K':
-          e.preventDefault();
-          handleSetDecision('keep', true);
-          break;
-        case 'x':
-        case 'X':
-          e.preventDefault();
-          handleSetDecision('drop', true);
-          break;
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [
-    session,
+  useStudioShortcuts({
+    enabled: Boolean(session && !openModal && !exportModal && !mappingModal && !mergeModal && !relabelModal),
     uiMode,
     wizardStep,
     reviewSubView,
-    openModal,
-    exportModal,
-    mappingModal,
-    mergeModal,
-    relabelModal,
     maxFrame,
-    stepEpisode,
-    handleUndo,
-    handleSetTrimIn,
-    handleSetTrimOut,
-    handleAdoptSuggestedTrim,
-    handleSplitSubtaskAtPlayhead,
-    handleSetDecision,
-  ]);
+    onStepEpisode: stepEpisode,
+    onTogglePlay: () => setPlaying((p) => !p),
+    onStepFrame: (delta) => {
+      setPlaying(false);
+      setCurrentFrame((f) => Math.max(0, Math.min(maxFrame, f + delta)));
+    },
+    onPlaybackRate: setPlaybackRate,
+    onUndo: handleUndo,
+    onSetTrimIn: handleSetTrimIn,
+    onSetTrimOut: handleSetTrimOut,
+    onAdoptSuggestedTrim: handleAdoptSuggestedTrim,
+    onSplitSubtask: handleSplitSubtaskAtPlayhead,
+    onSetDecision: handleSetDecision,
+  });
 
   const handleOpenVideoReview = useCallback(
     (preset: ReviewPresetFilter, jumpEpisode?: number) => {
@@ -1291,8 +1156,10 @@ function StudioWorkbench() {
 
 export default function App() {
   return (
-    <QueryClientProvider client={queryClient}>
-      <StudioWorkbench />
-    </QueryClientProvider>
+    <I18nProvider>
+      <QueryClientProvider client={queryClient}>
+        <StudioWorkbench />
+      </QueryClientProvider>
+    </I18nProvider>
   );
 }

@@ -59,7 +59,28 @@ const FORMAT_INTEGRITY_RULES = new Set([
   'numeric_finite',
 ]);
 
-export function getPlainRuleLabel(rule: string, fallback?: string): string {
+const PLAIN_RULE_LABELS_EN: Record<string, string> = {
+  required_fields: 'Missing required columns',
+  row_count: 'Row count mismatch',
+  episode_identity: 'Episode ID mismatch',
+  frame_index: 'Frame index gap/duplicate',
+  timestamp_monotonic: 'Non-monotonic timestamps',
+  timestamp_interval: 'Sampling interval drift',
+  vector_shape: 'Joint vector shape mismatch',
+  numeric_finite: 'NaN / Inf values',
+  signal_non_static: 'Frozen / dead teleop',
+  signal_step_spike: 'Single-frame signal spike',
+  video_decode: 'Corrupt or unreadable video',
+  video_frame_count: 'Video/tabular frame mismatch',
+  video_timestamp_mapping: 'Video PTS drift',
+  head_tail_idle: 'Head/tail idle dead-zone',
+  high_action_jerk: 'High action jitter (jerk)',
+  gripper_chatter: 'Gripper hesitation chatter',
+  camera_blackout_or_freeze: 'Camera blackout or freeze',
+};
+
+export function getPlainRuleLabel(rule: string, fallback?: string, lang: 'zh' | 'en' = 'zh'): string {
+  if (lang === 'en') return PLAIN_RULE_LABELS_EN[rule] ?? fallback ?? rule;
   return PLAIN_RULE_LABELS[rule] ?? fallback ?? rule;
 }
 
@@ -102,6 +123,7 @@ function scoreSingleEpisodeDimension(
 export function computeDimensionScores(
   episodes: StudioEpisodeSummary[],
   recipe: StudioRecipe,
+  lang: 'zh' | 'en' = 'zh',
 ): DimensionScoreItem[] {
   const defs: Array<{
     key: DimensionScoreItem['key'];
@@ -111,20 +133,29 @@ export function computeDimensionScores(
   }> = [
     {
       key: 'sync_vision',
-      title: '画面与时间同步',
-      subtitle: '相机黑屏/卡死、音画帧数对齐、时间戳连续性',
+      title: lang === 'en' ? 'Vision & Timing Sync' : '画面与时间同步',
+      subtitle:
+        lang === 'en'
+          ? 'Camera blackout/freeze, frame alignment, PTS & timestamp continuity'
+          : '相机黑屏/卡死、音画帧数对齐、时间戳连续性',
       rules: SYNC_VISION_RULES,
     },
     {
       key: 'action_quality',
-      title: '动作有效度',
-      subtitle: '头尾发呆、整条不动、手抖抖动、夹爪犹豫、数值飞点',
+      title: lang === 'en' ? 'Action Quality' : '动作有效度',
+      subtitle:
+        lang === 'en'
+          ? 'Head/tail idle, frozen teleop, jerk tremor, gripper chatter, spikes'
+          : '头尾发呆、整条不动、手抖抖动、夹爪犹豫、数值飞点',
       rules: ACTION_QUALITY_RULES,
     },
     {
       key: 'format_integrity',
-      title: '格式完整度',
-      subtitle: '必要字段齐全、维度统一、无损坏坏值、可直接喂训练',
+      title: lang === 'en' ? 'Schema Integrity' : '格式完整度',
+      subtitle:
+        lang === 'en'
+          ? 'Required columns, vector dimensions, finite values, ready for training'
+          : '必要字段齐全、维度统一、无损坏坏值、可直接喂训练',
       rules: FORMAT_INTEGRITY_RULES,
     },
   ];
@@ -178,19 +209,19 @@ export function computeDimensionScores(
   });
 }
 
-export function formatDurationCN(totalSeconds: number): string {
+export function formatDurationCN(totalSeconds: number, lang: 'zh' | 'en' = 'zh'): string {
   const s = Math.max(0, Math.round(totalSeconds));
   const mins = Math.floor(s / 60);
   const rem = s % 60;
   if (mins >= 60) {
     const hrs = Math.floor(mins / 60);
     const m = mins % 60;
-    return `${hrs} 小时 ${m} 分`;
+    return lang === 'en' ? `${hrs}h ${m}m` : `${hrs} 小时 ${m} 分`;
   }
   if (mins > 0) {
-    return `${mins} 分 ${rem} 秒`;
+    return lang === 'en' ? `${mins}m ${rem}s` : `${mins} 分 ${rem} 秒`;
   }
-  return `${rem} 秒`;
+  return lang === 'en' ? `${rem}s` : `${rem} 秒`;
 }
 
 export interface SystemicHardErrorAlert {
@@ -477,34 +508,36 @@ export interface RuleBoardItem {
 const RULE_BOARD_DEFS: Array<{
   rule: string;
   shortLabel: string;
+  shortLabelEn: string;
   category: 'sync' | 'action' | 'format';
   severity: 'error' | 'warning';
 }> = [
   // Sync & Vision (7)
-  { rule: 'video_decode', shortLabel: '视频解码', category: 'sync', severity: 'error' },
-  { rule: 'video_frame_count', shortLabel: '音画帧对齐', category: 'sync', severity: 'error' },
-  { rule: 'video_timestamp_mapping', shortLabel: '音画PTS对齐', category: 'sync', severity: 'error' },
-  { rule: 'camera_blackout_or_freeze', shortLabel: '黑屏/冻帧', category: 'sync', severity: 'warning' },
-  { rule: 'timestamp_monotonic', shortLabel: '时间单调性', category: 'sync', severity: 'error' },
-  { rule: 'timestamp_interval', shortLabel: '采样间隔', category: 'sync', severity: 'error' },
-  { rule: 'frame_index', shortLabel: '帧号连续', category: 'sync', severity: 'error' },
+  { rule: 'video_decode', shortLabel: '视频解码', shortLabelEn: 'Video Decode', category: 'sync', severity: 'error' },
+  { rule: 'video_frame_count', shortLabel: '音画帧对齐', shortLabelEn: 'Frame Count', category: 'sync', severity: 'error' },
+  { rule: 'video_timestamp_mapping', shortLabel: '音画PTS对齐', shortLabelEn: 'PTS Mapping', category: 'sync', severity: 'error' },
+  { rule: 'camera_blackout_or_freeze', shortLabel: '黑屏/冻帧', shortLabelEn: 'Blackout/Freeze', category: 'sync', severity: 'warning' },
+  { rule: 'timestamp_monotonic', shortLabel: '时间单调性', shortLabelEn: 'TS Monotonic', category: 'sync', severity: 'error' },
+  { rule: 'timestamp_interval', shortLabel: '采样间隔', shortLabelEn: 'TS Interval', category: 'sync', severity: 'error' },
+  { rule: 'frame_index', shortLabel: '帧号连续', shortLabelEn: 'Frame Index', category: 'sync', severity: 'error' },
   // Action Quality (5)
-  { rule: 'head_tail_idle', shortLabel: '头尾发呆', category: 'action', severity: 'warning' },
-  { rule: 'high_action_jerk', shortLabel: '动作抖动', category: 'action', severity: 'warning' },
-  { rule: 'gripper_chatter', shortLabel: '夹爪犹豫', category: 'action', severity: 'warning' },
-  { rule: 'signal_non_static', shortLabel: '死锁静止', category: 'action', severity: 'error' },
-  { rule: 'signal_step_spike', shortLabel: '单帧飞点', category: 'action', severity: 'error' },
+  { rule: 'head_tail_idle', shortLabel: '头尾发呆', shortLabelEn: 'Head/Tail Idle', category: 'action', severity: 'warning' },
+  { rule: 'high_action_jerk', shortLabel: '动作抖动', shortLabelEn: 'Action Jerk', category: 'action', severity: 'warning' },
+  { rule: 'gripper_chatter', shortLabel: '夹爪犹豫', shortLabelEn: 'Gripper Chatter', category: 'action', severity: 'warning' },
+  { rule: 'signal_non_static', shortLabel: '死锁静止', shortLabelEn: 'Non-Static', category: 'action', severity: 'error' },
+  { rule: 'signal_step_spike', shortLabel: '单帧飞点', shortLabelEn: 'Step Spike', category: 'action', severity: 'error' },
   // Format Integrity (5)
-  { rule: 'required_fields', shortLabel: '必需字段', category: 'format', severity: 'error' },
-  { rule: 'row_count', shortLabel: '行数匹配', category: 'format', severity: 'error' },
-  { rule: 'episode_identity', shortLabel: '编号一致', category: 'format', severity: 'error' },
-  { rule: 'vector_shape', shortLabel: '维度统一', category: 'format', severity: 'error' },
-  { rule: 'numeric_finite', shortLabel: '无NaN坏值', category: 'format', severity: 'error' },
+  { rule: 'required_fields', shortLabel: '必需字段', shortLabelEn: 'Req. Fields', category: 'format', severity: 'error' },
+  { rule: 'row_count', shortLabel: '行数匹配', shortLabelEn: 'Row Count', category: 'format', severity: 'error' },
+  { rule: 'episode_identity', shortLabel: '编号一致', shortLabelEn: 'Episode ID', category: 'format', severity: 'error' },
+  { rule: 'vector_shape', shortLabel: '维度统一', shortLabelEn: 'Vector Shape', category: 'format', severity: 'error' },
+  { rule: 'numeric_finite', shortLabel: '无NaN坏值', shortLabelEn: 'Finite Values', category: 'format', severity: 'error' },
 ];
 
 export function computeRuleBoard(
   episodes: StudioEpisodeSummary[],
   recipe: StudioRecipe,
+  lang: 'zh' | 'en' = 'zh',
 ): RuleBoardItem[] {
   const decisions = recipe.decisions || {};
   const trims = recipe.trims || {};
@@ -528,7 +561,10 @@ export function computeRuleBoard(
     }
 
     return {
-      ...def,
+      rule: def.rule,
+      shortLabel: lang === 'en' ? def.shortLabelEn : def.shortLabel,
+      category: def.category,
+      severity: def.severity,
       hitBefore,
       hitAfter,
       firstEpisodeIndex,

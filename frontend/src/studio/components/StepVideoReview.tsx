@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { cn } from '../../lib/utils';
+import { useI18n } from '../i18n';
 import {
   getPlainRuleLabel,
   isEpisodeBadCandidate,
@@ -76,6 +77,7 @@ export function StepVideoReview({
   onNextStep,
   filteredEpisodesRef,
 }: StepVideoReviewProps) {
+  const { lang, t } = useI18n();
   const [filterMode, setFilterMode] = useState<'issues' | 'all'>(
     initialFilter === 'all' || initialFilter === 'good' ? 'all' : 'issues',
   );
@@ -124,18 +126,18 @@ export function StepVideoReview({
 
   const primaryTag = useMemo(() => {
     if (!episodeDetail) return '';
-    if (curDecision === 'drop') return '已标记剔除';
+    if (curDecision === 'drop') return t('已标记剔除', 'Marked Drop');
     const spikesFixed = isEpisodeSpikesResolved(episodeDetail, session.recipe);
     const remaining = episodeDetail.issues.filter(
       (i) => !(curTrim && i.rule === 'head_tail_idle') && !(spikesFixed && i.rule === 'signal_step_spike'),
     );
     if (remaining.length === 0) {
-      if (spikesFixed && curTrim) return '已修飞点+剪头尾 · 正常';
-      if (spikesFixed) return '已修飞点 · 正常';
-      return curTrim ? '已剪头尾 · 正常' : '检测正常';
+      if (spikesFixed && curTrim) return t('已修飞点+剪头尾 · 正常', 'Spikes Fixed & Trimmed · Clean');
+      if (spikesFixed) return t('已修飞点 · 正常', 'Spikes Fixed · Clean');
+      return curTrim ? t('已剪头尾 · 正常', 'Trimmed · Clean') : t('检测正常', 'Clean');
     }
-    return getPlainRuleLabel(remaining[0].rule, remaining[0].label);
-  }, [episodeDetail, curDecision, curTrim, session.recipe]);
+    return getPlainRuleLabel(remaining[0].rule, remaining[0].label, lang);
+  }, [episodeDetail, curDecision, curTrim, session.recipe, lang, t]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -144,10 +146,10 @@ export function StepVideoReview({
         <div className="flex items-center gap-2 min-w-0">
           <Button variant="ghost" size="sm" onClick={onBackToOverview} className="gap-1 px-2">
             <ArrowLeft className="h-3.5 w-3.5" />
-            <span>总览</span>
+            <span>{t('总览', 'Overview')}</span>
           </Button>
           <span className="font-mono text-xs text-[var(--fg-muted)] truncate">
-            保留 {session.summary.episodes_after}/{session.summary.episodes_before}
+            {t('保留', 'Kept')} {session.summary.episodes_after}/{session.summary.episodes_before}
           </span>
         </div>
 
@@ -155,11 +157,11 @@ export function StepVideoReview({
           {canUndo && (
             <Button variant="outline" size="sm" onClick={onUndo} className="h-8 gap-1">
               <Undo2 className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">撤销</span>
+              <span className="hidden sm:inline">{t('撤销', 'Undo')}</span>
             </Button>
           )}
           <Button variant="default" size="sm" onClick={onNextStep} className="h-8 gap-1">
-            <span>下一步：标注与切段</span>
+            <span>{t('下一步：标注与切段', 'Next: Annotate & Split')}</span>
             <ArrowRight className="h-3.5 w-3.5" />
           </Button>
         </div>
@@ -172,7 +174,9 @@ export function StepVideoReview({
           onClick={() => setFilterMode((m) => (m === 'issues' ? 'all' : 'issues'))}
           className="shrink-0 rounded-md border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2 py-1 text-[11px] font-medium text-[var(--fg-primary)] cursor-pointer"
         >
-          {filterMode === 'issues' ? `异常(${issueEpisodes.length})` : `全部(${session.episodes.length})`}
+          {filterMode === 'issues'
+            ? t(`异常(${issueEpisodes.length})`, `Issues(${issueEpisodes.length})`)
+            : t(`全部(${session.episodes.length})`, `All(${session.episodes.length})`)}
         </button>
         <div className="flex flex-1 items-center gap-1.5 overflow-x-auto">
           {visibleEpisodes.map((ep) => {
@@ -224,7 +228,7 @@ export function StepVideoReview({
                     : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]',
                 )}
               >
-                异常 ({issueEpisodes.length})
+                {t(`异常 (${issueEpisodes.length})`, `Issues (${issueEpisodes.length})`)}
               </button>
               <button
                 type="button"
@@ -236,7 +240,7 @@ export function StepVideoReview({
                     : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]',
                 )}
               >
-                全部 ({session.episodes.length})
+                {t(`全部 (${session.episodes.length})`, `All (${session.episodes.length})`)}
               </button>
             </div>
           </div>
@@ -294,11 +298,17 @@ export function StepVideoReview({
                           </span>
                         </div>
                         <span className="font-mono text-[11px] text-[var(--fg-muted)]">
-                          {dec === 'drop' ? '已删' : dec === 'keep' ? '已留' : isTrimmed ? '已剪' : `${ep.score}`}
+                          {dec === 'drop'
+                            ? t('已删', 'Drop')
+                            : dec === 'keep'
+                              ? t('已留', 'Keep')
+                              : isTrimmed
+                                ? t('已剪', 'Trim')
+                                : `${ep.score}`}
                         </span>
                       </div>
                       <div className="truncate text-[11px] text-[var(--fg-secondary)]">
-                        {firstIssue ? getPlainRuleLabel(firstIssue.rule, firstIssue.label) : '正常'}
+                        {firstIssue ? getPlainRuleLabel(firstIssue.rule, firstIssue.label, lang) : t('正常', 'Clean')}
                       </div>
                     </button>
                   </div>
@@ -322,7 +332,7 @@ export function StepVideoReview({
                   <span className="truncate font-medium text-[var(--fg-secondary)]">{primaryTag}</span>
                 </div>
                 <span className="shrink-0 font-mono font-bold text-[var(--fg-primary)]">
-                  {episodeDetail.score} 分
+                  {episodeDetail.score} {t('分', 'pts')}
                 </span>
               </div>
 
@@ -350,7 +360,7 @@ export function StepVideoReview({
                   <div className="flex items-center gap-2">
                     <Button variant="default" size="sm" onClick={onTogglePlay} className="h-8 min-w-[76px]">
                       {playing ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-                      <span>{playing ? '暂停' : '播放'}</span>
+                      <span>{playing ? t('暂停', 'Pause') : t('播放', 'Play')}</span>
                     </Button>
                     <div className="flex items-center gap-0.5 rounded-lg bg-[var(--bg-muted)] p-0.5 text-xs">
                       {[0.5, 1, 2, 4, 5].map((spd) => (
@@ -375,16 +385,16 @@ export function StepVideoReview({
                   </div>
 
                   <div className="flex items-center gap-1">
-                    <Button variant="ghost" size="xs" onClick={onSetTrimIn} title="设为起点">
-                      设起点
+                    <Button variant="ghost" size="xs" onClick={onSetTrimIn} title={t('设为起点', 'Set Trim In')}>
+                      {t('设起点', 'Set In')}
                     </Button>
-                    <Button variant="ghost" size="xs" onClick={onSetTrimOut} title="设为终点">
-                      设终点
+                    <Button variant="ghost" size="xs" onClick={onSetTrimOut} title={t('设为终点', 'Set Trim Out')}>
+                      {t('设终点', 'Set Out')}
                     </Button>
                     {curTrim && (
-                      <Button variant="ghost" size="xs" onClick={onClearTrim} title="取消裁剪">
+                      <Button variant="ghost" size="xs" onClick={onClearTrim} title={t('取消裁剪', 'Reset Trim')}>
                         <RotateCcw className="h-3 w-3" />
-                        <span>还原</span>
+                        <span>{t('还原', 'Reset')}</span>
                       </Button>
                     )}
                   </div>
@@ -400,7 +410,7 @@ export function StepVideoReview({
                   className="h-11 font-semibold"
                 >
                   <Check className="h-4 w-4" />
-                  <span>{curDecision === 'keep' ? '已保留' : '保留'}</span>
+                  <span>{curDecision === 'keep' ? t('已保留', 'Kept') : t('保留', 'Keep')}</span>
                 </Button>
 
                 <Button
@@ -411,7 +421,13 @@ export function StepVideoReview({
                   className="h-11 font-semibold"
                 >
                   <Scissors className="h-4 w-4" />
-                  <span>{curTrim ? '已剪头尾' : hasSuggestedTrim ? '剪头尾' : '无需裁剪'}</span>
+                  <span>
+                    {curTrim
+                      ? t('已剪头尾', 'Trimmed')
+                      : hasSuggestedTrim
+                        ? t('剪头尾', 'Trim Idle')
+                        : t('无需裁剪', 'No Trim')}
+                  </span>
                 </Button>
 
                 <Button
@@ -421,14 +437,14 @@ export function StepVideoReview({
                   className="h-11 font-semibold"
                 >
                   <Trash2 className="h-4 w-4" />
-                  <span>{curDecision === 'drop' ? '已剔除' : '剔除'}</span>
+                  <span>{curDecision === 'drop' ? t('已剔除', 'Dropped') : t('剔除', 'Drop')}</span>
                 </Button>
               </div>
             </>
           ) : (
             <div className="flex flex-1 items-center justify-center gap-2 text-xs text-[var(--fg-muted)]">
               <Loader2 className="h-4 w-4 animate-spin" />
-              <span>加载中…</span>
+              <span>{t('加载中…', 'Loading…')}</span>
             </div>
           )}
         </main>
