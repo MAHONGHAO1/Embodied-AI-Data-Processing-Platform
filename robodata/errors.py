@@ -59,8 +59,8 @@ def explain_error(exc: BaseException, context: str = "") -> str:
         message = "视频无法解码，文件可能损坏、内容不完整或编码不受支持。请重新获取该视频，再执行检查。"
     elif isinstance(exc, pa.ArrowException):
         message = "数据表无法读取，Parquet 文件可能损坏或格式不符合要求。请检查该文件或重新获取样本。"
-    elif isinstance(exc, (ValueError, TypeError)) and re.search(r"[\u4e00-\u9fff]", str(exc)):
-        # Validation errors authored by this project already describe the cause.
+    elif isinstance(exc, (ValueError, TypeError, RuntimeError)) and re.search(r"[\u4e00-\u9fff]", str(exc)):
+        # Validation and runtime errors authored by this project already describe the cause in Chinese.
         message = str(exc)
     elif isinstance(exc, KeyError):
         message = "缺少操作所需的字段。请先运行基础质检，并在报告中查看缺失字段。"

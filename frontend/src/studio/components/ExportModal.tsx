@@ -33,6 +33,7 @@ interface ExportModalProps {
     min_frames: number;
     skip_short: boolean;
     val_ratio: number;
+    accel_mode?: 'auto' | 'compat';
   }) => Promise<ExportResponse>;
 }
 
@@ -45,6 +46,7 @@ export function ExportModal({
 }: ExportModalProps) {
   const isFrameSource = session.media_kind === 'frames';
   const [mode, setMode] = useState<'logical' | 'physical'>(isFrameSource ? 'physical' : 'logical');
+  const [accelMode, setAccelMode] = useState<'auto' | 'compat'>('auto');
   const [subtaskMode, setSubtaskMode] = useState<'split_episodes' | 'dense_task_index'>('split_episodes');
   const [minFrames, setMinFrames] = useState('16');
   const [skipShort, setSkipShort] = useState(true);
@@ -82,6 +84,7 @@ export function ExportModal({
         min_frames: Math.max(1, Math.min(10000, Number(minFrames) || 1)),
         skip_short: skipShort,
         val_ratio: Math.max(0, Math.min(0.45, Number(valRatio) || 0)),
+        accel_mode: accelMode,
       });
       setResult(res);
     } catch (err) {
@@ -272,6 +275,45 @@ export function ExportModal({
           </div>
         )}
 
+        {(isFrameSource || mode === 'physical') && (
+          <div className="mb-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-2.5 text-xs space-y-1.5">
+            <div className="flex items-center justify-between text-[11px] text-[var(--fg-muted)]">
+              <span>加速引擎</span>
+              <span>
+                {accelMode === 'auto'
+                  ? '按本机 CPU/内存/显卡自动择优，异常无缝回退'
+                  : '强制单进程 CPU 线程编码（最高兼容性）'}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setAccelMode('auto')}
+                className={cn(
+                  'rounded-md border px-2.5 py-1.5 text-left font-medium cursor-pointer',
+                  accelMode === 'auto'
+                    ? 'border-sky-500/60 bg-sky-500/10 text-[var(--fg-primary)]'
+                    : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--fg-secondary)]',
+                )}
+              >
+                自动自适应（推荐）
+              </button>
+              <button
+                type="button"
+                onClick={() => setAccelMode('compat')}
+                className={cn(
+                  'rounded-md border px-2.5 py-1.5 text-left font-medium cursor-pointer',
+                  accelMode === 'compat'
+                    ? 'border-sky-500/60 bg-sky-500/10 text-[var(--fg-primary)]'
+                    : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--fg-secondary)]',
+                )}
+              >
+                纯 CPU 兼容模式
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Zero-Crash Training Guardrails */}
         {(s.short_episodes_count ?? 0) > 0 && (
           <div className="mb-3 flex items-center gap-2 rounded-md border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-300">
@@ -377,6 +419,12 @@ export function ExportModal({
             <div className="font-mono text-[11px] text-[var(--fg-primary)] break-all">
               {result.output_dir}
             </div>
+            {result.acceleration && (
+              <div className="inline-flex items-center gap-1.5 rounded border border-emerald-500/25 bg-[var(--bg-elevated)] px-2 py-0.5 font-mono text-[10px] text-[var(--fg-secondary)]">
+                <Zap className="h-3 w-3 text-sky-400" />
+                <span>{result.acceleration.label_zh}</span>
+              </div>
+            )}
             <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--fg-secondary)]">
               <span>
                 已写出 {result.episodes_exported} 条轨迹 / {result.frames_exported} 帧 / {result.tasks_exported ?? 1} 个任务

@@ -81,11 +81,16 @@ export function StepExportPage({
       return;
     }
     let alive = true;
+    let sawActive = false;
     const poll = () => {
       studioApi
         .exportProgress(session.session_id)
         .then((p) => {
-          if (alive && p && typeof p.active === 'boolean') setExportProg(p);
+          if (!alive || !p || typeof p.active !== 'boolean') return;
+          // Ignore stale inactive snapshot from a previous completed export before new POST /export starts
+          if (!p.active && !sawActive) return;
+          if (p.active) sawActive = true;
+          setExportProg(p);
         })
         .catch(() => {});
     };

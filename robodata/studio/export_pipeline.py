@@ -4,74 +4,57 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 import multiprocessing as mp
-import os
 from pathlib import Path
 import queue
 import threading
+import time
 from typing import Any, Callable
 
 import av
 import numpy as np
-import pyarrow as pa
 
-from .export_accel import open_h264_output_stream
+from .export_accel import (
+    format_export_progress,
+    idle_export_progress,
+    numpy_2d_to_arrow_list,
+    open_h264_output_stream,
+    resolve_video_preset,
+)
 from .formats_common import _bytes_to_rgb, _get_h5py, _normalize_rgb_frame
 from .hdf5_loader import Hdf5FrameProvider, decode_hdf5_raw_frame
 from .hdf5_per_frame import PerFrameHdf5FrameProvider, _extract_compressed_bytes
 from .lerobot_stats import OnlineRgbStatsAccumulator
 
-_VALID_X264_PRESETS = {"ultrafast", "superfast", "veryfast", "faster", "fast", "medium"}
+__all__ = [
+    "CameraEncoderWorker",
+    "ProcessCameraEncoderWorker",
+    "dispatch_episode_frames",
+    "finalize_frame_encoder_workers",
+    "format_export_progress",
+    "has_compressed_hdf5_providers",
+    "idle_export_progress",
+    "numpy_2d_to_arrow_list",
+    "resolve_video_preset",
+    "resolve_worker_error",
+    "start_frame_encoder_workers",
+]
 
 
-def idle_export_progress() -> dict[str, Any]:
-    return {
-        "active": False,
-        "stage": "idle",
-        "completed": 0,
-        "total": 0,
-        "completed_frames": 0,
-        "total_frames": 0,
-        "fps": 0.0,
-        "eta_seconds": 0.0,
-        "detail": "",
-        "accel_label": "",
-        "accel_label_en": "",
-    }
-
-
-def format_export_progress(prog: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "active": prog.get("stage") != "done",
-        "stage": str(prog.get("stage") or "exporting"),
-        "completed": int(prog.get("completed") or 0),
-        "total": int(prog.get("total") or 0),
-        "completed_frames": int(prog.get("completed_frames") or 0),
-        "total_frames": int(prog.get("total_frames") or 0),
-        "fps": float(prog.get("fps") or 0.0),
-        "eta_seconds": float(prog.get("eta_seconds") or 0.0),
-        "detail": str(prog.get("detail") or ""),
-        "accel_label": str(prog.get("accel_label") or ""),
-        "accel_label_en": str(prog.get("accel_label_en") or ""),
-    }
-
-
-def resolve_video_preset() -> str:
-    """Resolve H.264 x264 preset from ROBODATA_VIDEO_PRESET (default: veryfast)."""
-    raw = os.getenv("ROBODATA_VIDEO_PRESET", "veryfast").strip().lower()
-    return raw if raw in _VALID_X264_PRESETS else "veryfast"
-
-
-def numpy_2d_to_arrow_list(mat: np.ndarray) -> pa.Array:
-    """Zero-Python-loop conversion of (N, D) float32 ndarray to Arrow list<float32>."""
-    arr = np.ascontiguousarray(mat, dtype=np.float32)
-    if arr.ndim != 2:
-        arr = arr.reshape(arr.shape[0], -1) if arr.ndim >= 1 else np.zeros((0, 0), dtype=np.float32)
-    n_rows, dim = int(arr.shape[0]), int(arr.shape[1])
-    if n_rows == 0:
-        return pa.array([], type=pa.list_(pa.float32()))
-    offsets = np.arange(n_rows + 1, dtype=np.int32) * dim
-    values = pa.array(arr.reshape(-1), type=pa.float32())
-    return pa.ListArray.from_arrays(pa.array(offsets, type=pa.int32()), values)
+def has_compressed_hdf5_providers(
+    episodes_data: dict[int, dict[str, Any]],
+    kept_plan: list[tuple[int, int, int, list[str], dict[str, Any]]],
+    cameras: list[str],
+) -> bool:
+    """True when frame providers are compressed HDF5 streams (where child processes offload GIL JPEG decode)."""
+    if not kept_plan or not cameras:
+        return False
+    first_ep = episodes_data.get(kept_plan[0][0]) or {}
+    providers = first_ep.get("frame_providers") or {}
+    return any(
+        isinstance(providers.get(cam), (PerFrameHdf5FrameProvider, Hdf5FrameProvider))
+        and bool(getattr(providers.get(cam), "compressed", False))
+        for cam in cameras
+    )
 
 
 def _decode_queued_payload(kind: str, payload: Any, *, dataset_path: str = "", frame_label: str = "") -> np.ndarray:
@@ -108,6 +91,14 @@ def _compact_ipc_payload(kind: str, payload: Any) -> Any:
     return payload
 
 
+def _make_encoded_frame(rgb: np.ndarray, width: int, height: int, *, force_yuv: bool, pts: int) -> av.VideoFrame:
+    out_frame = av.VideoFrame.from_ndarray(rgb, format="rgb24")
+    if out_frame.width != width or out_frame.height != height or force_yuv:
+        out_frame = out_frame.reformat(width=width, height=height, format="yuv420p")
+    out_frame.pts = pts
+    return out_frame
+
+
 def _encode_loop_core(
     *,
     out_mp4: Path,
@@ -117,14 +108,16 @@ def _encode_loop_core(
     preset: str,
     x264_threads: int,
     preferred_codec: str,
+    preferred_opts: dict[str, str] | None,
     total_expected_frames: int,
     in_queue: Any,
     abort_event: Any,
 ) -> tuple[str, dict[str, Any] | None]:
-    """Shared decode + online RGB stats + H.264 encode/mux loop for both thread and process workers."""
+    """Shared decode + online RGB stats + H.264 encode/mux loop with first-frame HW fallback."""
     stats_acc = OnlineRgbStatsAccumulator(max_samples=48, total_expected_frames=total_expected_frames)
     container: av.container.OutputContainer | None = None
     actual_codec = "libx264"
+    encoded_frames = 0
     try:
         container, stream, actual_codec = open_h264_output_stream(
             out_mp4,
@@ -134,6 +127,7 @@ def _encode_loop_core(
             preset=preset,
             x264_threads=x264_threads,
             preferred_codec=preferred_codec,
+            preferred_opts=preferred_opts,
         )
         while True:
             if abort_event.is_set():
@@ -151,12 +145,38 @@ def _encode_loop_core(
                 rgb = _decode_queued_payload(kind, payload, dataset_path=dpath, frame_label=flabel)
                 if stats_acc.should_sample(pts):
                     stats_acc.add_rgb(rgb)
-                out_frame = av.VideoFrame.from_ndarray(rgb, format="rgb24")
-                if out_frame.width != width or out_frame.height != height or actual_codec != "libx264":
-                    out_frame = out_frame.reformat(width=width, height=height, format="yuv420p")
-                out_frame.pts = pts
-                for pkt in stream.encode(out_frame):
-                    container.mux(pkt)
+                out_frame = _make_encoded_frame(rgb, width, height, force_yuv=(actual_codec != "libx264"), pts=pts)
+                if encoded_frames == 0 and actual_codec != "libx264":
+                    # Some NVENC/VideoToolbox drivers open lazily and fail only on frame 0 encode()
+                    try:
+                        for pkt in stream.encode(out_frame):
+                            container.mux(pkt)
+                    except Exception:
+                        try:
+                            container.close()
+                        except Exception:
+                            pass
+                        container = None
+                        try:
+                            out_mp4.unlink(missing_ok=True)
+                        except OSError:
+                            pass
+                        container, stream, actual_codec = open_h264_output_stream(
+                            out_mp4,
+                            width=width,
+                            height=height,
+                            export_fps=export_fps,
+                            preset=preset,
+                            x264_threads=x264_threads,
+                            preferred_codec="libx264",
+                        )
+                        retry_frame = _make_encoded_frame(rgb, width, height, force_yuv=False, pts=pts)
+                        for pkt in stream.encode(retry_frame):
+                            container.mux(pkt)
+                else:
+                    for pkt in stream.encode(out_frame):
+                        container.mux(pkt)
+                encoded_frames += 1
         if not abort_event.is_set():
             for pkt in stream.encode():
                 container.mux(pkt)
@@ -177,6 +197,7 @@ def _camera_process_entry(
     preset: str,
     x264_threads: int,
     preferred_codec: str,
+    preferred_opts: dict[str, str] | None,
     total_expected_frames: int,
     in_queue: Any,
     result_queue: Any,
@@ -192,6 +213,7 @@ def _camera_process_entry(
             preset=preset,
             x264_threads=x264_threads,
             preferred_codec=preferred_codec,
+            preferred_opts=preferred_opts,
             total_expected_frames=total_expected_frames,
             in_queue=in_queue,
             abort_event=abort_event,
@@ -221,6 +243,7 @@ class CameraEncoderWorker:
         preset: str,
         x264_threads: int,
         preferred_codec: str = "libx264",
+        preferred_opts: dict[str, str] | None = None,
         total_expected_frames: int,
         abort_event: Any,
         queue_size: int = 32,
@@ -233,6 +256,7 @@ class CameraEncoderWorker:
         self.preset = preset
         self.x264_threads = max(1, int(x264_threads))
         self.preferred_codec = preferred_codec
+        self.preferred_opts = preferred_opts
         self.total_expected_frames = total_expected_frames
         self.abort_event = abort_event
         self.actual_codec = "libx264"
@@ -243,6 +267,9 @@ class CameraEncoderWorker:
 
     def start(self) -> None:
         self._thread.start()
+
+    def poll_error(self) -> BaseException | None:
+        return self.error
 
     def submit(self, pts: int, payload: Any, *, kind: str = "rgb", dataset_path: str = "", frame_label: str = "") -> None:
         while True:
@@ -284,6 +311,7 @@ class CameraEncoderWorker:
                 preset=self.preset,
                 x264_threads=self.x264_threads,
                 preferred_codec=self.preferred_codec,
+                preferred_opts=self.preferred_opts,
                 total_expected_frames=self.total_expected_frames,
                 in_queue=self._queue,
                 abort_event=self.abort_event,
@@ -291,6 +319,23 @@ class CameraEncoderWorker:
         except BaseException as exc:
             self.error = exc
             self.abort_event.set()
+
+
+def _terminate_then_kill(proc: Any) -> None:
+    """Reliably terminate a hung child process across Windows & POSIX (SIGTERM -> SIGKILL)."""
+    if not proc.is_alive():
+        return
+    try:
+        proc.terminate()
+        proc.join(timeout=2.0)
+    except Exception:
+        pass
+    if proc.is_alive():
+        try:
+            proc.kill()
+            proc.join(timeout=1.0)
+        except Exception:
+            pass
 
 
 class ProcessCameraEncoderWorker:
@@ -310,6 +355,7 @@ class ProcessCameraEncoderWorker:
         preset: str,
         x264_threads: int,
         preferred_codec: str = "libx264",
+        preferred_opts: dict[str, str] | None = None,
         total_expected_frames: int,
         abort_event: Any,
         queue_size: int = 4,
@@ -320,6 +366,7 @@ class ProcessCameraEncoderWorker:
         self.abort_event = abort_event
         self.actual_codec = preferred_codec
         self._final_stats: dict[str, Any] | None = None
+        self._result_received = False
         self.error: BaseException | None = None
         self._ipc_batch_size = max(1, int(ipc_batch_size))
         self._pending: list[tuple[int, str, Any, str, str]] = []
@@ -328,17 +375,9 @@ class ProcessCameraEncoderWorker:
         self._proc = mp_ctx.Process(
             target=_camera_process_entry,
             args=(
-                str(out_mp4),
-                width,
-                height,
-                export_fps,
-                preset,
-                max(1, int(x264_threads)),
-                preferred_codec,
-                total_expected_frames,
-                self._queue,
-                self._result_queue,
-                abort_event,
+                str(out_mp4), width, height, export_fps, preset,
+                max(1, int(x264_threads)), preferred_codec, preferred_opts,
+                total_expected_frames, self._queue, self._result_queue, abort_event,
             ),
             name=f"robodata-mp-{cam}",
             daemon=True,
@@ -347,11 +386,14 @@ class ProcessCameraEncoderWorker:
     def start(self) -> None:
         self._proc.start()
 
-    def _poll_result(self) -> None:
+    def _poll_result(self, timeout: float = 0.0) -> bool:
+        if self._result_received:
+            return True
         try:
-            res = self._result_queue.get_nowait()
-        except queue.Empty:
-            return
+            res = self._result_queue.get(timeout=timeout) if timeout > 0 else self._result_queue.get_nowait()
+        except (queue.Empty, ValueError, OSError):
+            return False
+        self._result_received = True
         if isinstance(res, dict):
             if res.get("ok"):
                 self.actual_codec = str(res.get("actual_codec") or self.actual_codec)
@@ -359,6 +401,11 @@ class ProcessCameraEncoderWorker:
             else:
                 self.error = RuntimeError(f"相机 {self.cam} 子进程编码失败：{res.get('error', 'unknown error')}")
                 self.abort_event.set()
+        return True
+
+    def poll_error(self) -> BaseException | None:
+        self._poll_result()
+        return self.error
 
     def _put_checked(self, item: Any) -> None:
         while True:
@@ -380,7 +427,16 @@ class ProcessCameraEncoderWorker:
 
     def submit(self, pts: int, payload: Any, *, kind: str = "rgb", dataset_path: str = "", frame_label: str = "") -> None:
         compact = _compact_ipc_payload(kind, payload)
-        self._pending.append((pts, kind, compact, dataset_path, frame_label))
+        entry = (pts, kind, compact, dataset_path, frame_label)
+        # Never accumulate 16 large uncompressed ndarrays in RAM; flush immediately for non-bytes payloads
+        if not isinstance(compact, bytes):
+            if self._pending:
+                prev = self._pending
+                self._pending = []
+                self._put_checked(prev)
+            self._put_checked([entry])
+            return
+        self._pending.append(entry)
         if len(self._pending) >= self._ipc_batch_size:
             batch = self._pending
             self._pending = []
@@ -392,7 +448,9 @@ class ProcessCameraEncoderWorker:
             self._pending = []
             try:
                 self._put_checked(batch)
-            except Exception:
+            except BaseException as exc:
+                self.error = self.error or exc
+                self.abort_event.set()
                 return
         while not self.abort_event.is_set() and self._proc.is_alive():
             try:
@@ -400,24 +458,33 @@ class ProcessCameraEncoderWorker:
                 return
             except queue.Full:
                 continue
+            except BaseException as exc:
+                self.error = self.error or exc
+                self.abort_event.set()
+                return
 
     def join(self, timeout: float | None = None) -> None:
+        # Drain _result_queue BEFORE waiting on proc.join() to prevent mp.Queue pipe deadlock
+        deadline = (time.perf_counter() + timeout) if timeout is not None else None
+        while not self._result_received and self._proc.is_alive():
+            wait_s = 0.1
+            if deadline is not None:
+                rem = deadline - time.perf_counter()
+                if rem <= 0:
+                    break
+                wait_s = min(0.1, rem)
+            self._poll_result(timeout=wait_s)
+        rem_join = max(0.0, deadline - time.perf_counter()) if deadline is not None else None
         if self._proc.is_alive():
-            self._proc.join(timeout=timeout)
+            self._proc.join(timeout=rem_join)
         if self._proc.is_alive():
-            self._proc.terminate()
-            self._proc.join(timeout=2.0)
+            _terminate_then_kill(self._proc)
         self._poll_result()
         if self.error is None and not self.abort_event.is_set() and self._proc.exitcode not in (None, 0):
             self.error = RuntimeError(f"相机 {self.cam} 编码子进程异常退出 (exitcode={self._proc.exitcode})")
 
     def cleanup(self) -> None:
-        if self._proc.is_alive():
-            try:
-                self._proc.terminate()
-                self._proc.join(timeout=2.0)
-            except Exception:
-                pass
+        _terminate_then_kill(self._proc)
         for q in (self._queue, self._result_queue):
             try:
                 q.cancel_join_thread()
@@ -432,6 +499,15 @@ class ProcessCameraEncoderWorker:
         return self._final_stats
 
 
+def resolve_worker_error(workers: dict[str, Any], fallback_exc: BaseException | None = None) -> BaseException | None:
+    """Poll all workers so root-cause child errors are never masked by a sibling's abort_event error."""
+    for worker in workers.values():
+        err = worker.poll_error()
+        if err is not None:
+            return err
+    return fallback_exc
+
+
 def start_frame_encoder_workers(
     *,
     cameras: list[str],
@@ -443,8 +519,10 @@ def start_frame_encoder_workers(
     total_planned_frames: int,
     plan: dict[str, Any],
 ) -> tuple[dict[str, Any], Any, str | None]:
-    """Start adaptive multiprocess (or thread) camera workers, falling back seamlessly to threads on spawn error."""
-    preferred_codec = str(plan.get("preferred_codec") or "libx264")
+    """Start adaptive multiprocess (or thread) camera workers, falling back cleanly to threads on spawn error."""
+    pref_codecs = plan.get("preferred_codecs") or {}
+    pref_opts_map = plan.get("preferred_opts") or {}
+    default_codec = str(plan.get("preferred_codec") or "libx264")
     use_mp = bool(plan.get("use_multiprocess"))
     max_procs = int(plan.get("max_process_workers") or 0)
 
@@ -456,40 +534,33 @@ def start_frame_encoder_workers(
             for idx, cam in enumerate(cameras):
                 w, h = phys_dims[cam]
                 out_mp4 = target / "videos" / cam / "chunk-000" / "file-000.mp4"
+                cam_codec = str(pref_codecs.get(cam) or default_codec)
+                cam_opts = pref_opts_map.get(cam)
                 if idx < max_procs:
                     worker: Any = ProcessCameraEncoderWorker(
-                        cam,
-                        out_mp4,
-                        mp_ctx=mp_ctx,
-                        width=w,
-                        height=h,
-                        export_fps=export_fps,
-                        preset=video_preset,
-                        x264_threads=x264_threads,
-                        preferred_codec=preferred_codec,
-                        total_expected_frames=total_planned_frames,
+                        cam, out_mp4, mp_ctx=mp_ctx, width=w, height=h, export_fps=export_fps,
+                        preset=video_preset, x264_threads=x264_threads, preferred_codec=cam_codec,
+                        preferred_opts=cam_opts, total_expected_frames=total_planned_frames,
                         abort_event=mp_abort,
                     )
                 else:
                     worker = CameraEncoderWorker(
-                        cam,
-                        out_mp4,
-                        width=w,
-                        height=h,
-                        export_fps=export_fps,
-                        preset=video_preset,
-                        x264_threads=x264_threads,
-                        preferred_codec=preferred_codec,
-                        total_expected_frames=total_planned_frames,
+                        cam, out_mp4, width=w, height=h, export_fps=export_fps,
+                        preset=video_preset, x264_threads=x264_threads, preferred_codec=cam_codec,
+                        preferred_opts=cam_opts, total_expected_frames=total_planned_frames,
                         abort_event=mp_abort,
                     )
-                worker.start()
+                # Register BEFORE start() so partial start failure always cleans up allocated mp.Queues
                 workers[cam] = worker
+                worker.start()
             return workers, mp_abort, None
         except Exception:
             mp_abort.set()
             for w_obj in workers.values():
-                w_obj.join(timeout=2.0)
+                try:
+                    w_obj.join(timeout=2.0)
+                except Exception:
+                    pass
                 w_obj.cleanup()
             workers.clear()
             runtime_fallback = "multiprocess_spawn_failed"
@@ -498,24 +569,49 @@ def start_frame_encoder_workers(
 
     thread_abort = threading.Event()
     workers = {}
-    for cam in cameras:
-        w, h = phys_dims[cam]
-        out_mp4 = target / "videos" / cam / "chunk-000" / "file-000.mp4"
-        worker = CameraEncoderWorker(
-            cam,
-            out_mp4,
-            width=w,
-            height=h,
-            export_fps=export_fps,
-            preset=video_preset,
-            x264_threads=x264_threads,
-            preferred_codec=preferred_codec,
-            total_expected_frames=total_planned_frames,
-            abort_event=thread_abort,
-        )
-        worker.start()
-        workers[cam] = worker
+    try:
+        for cam in cameras:
+            w, h = phys_dims[cam]
+            out_mp4 = target / "videos" / cam / "chunk-000" / "file-000.mp4"
+            worker = CameraEncoderWorker(
+                cam, out_mp4, width=w, height=h, export_fps=export_fps,
+                preset=video_preset, x264_threads=x264_threads,
+                preferred_codec=str(pref_codecs.get(cam) or default_codec),
+                preferred_opts=pref_opts_map.get(cam),
+                total_expected_frames=total_planned_frames,
+                abort_event=thread_abort,
+            )
+            workers[cam] = worker
+            worker.start()
+    except Exception:
+        thread_abort.set()
+        for w_obj in workers.values():
+            w_obj.join(timeout=2.0)
+        raise
     return workers, thread_abort, runtime_fallback
+
+
+def finalize_frame_encoder_workers(
+    workers: dict[str, Any],
+) -> tuple[dict[str, str], dict[str, dict[str, Any]]]:
+    """Signal EOF, join all frame workers cleanly, raise root-cause error if any, and collect codecs+stats."""
+    for worker in workers.values():
+        worker.finish_signal()
+    for worker in workers.values():
+        worker.join()
+    root_err = resolve_worker_error(workers)
+    if root_err is not None:
+        raise root_err
+    actual_codecs: dict[str, str] = {}
+    precomputed_stats: dict[str, dict[str, Any]] = {}
+    for cam, worker in workers.items():
+        actual_codecs[cam] = str(getattr(worker, "actual_codec", "libx264"))
+        st = worker.finalized_stats()
+        if st is not None:
+            precomputed_stats[cam] = st
+        worker.cleanup()
+    workers.clear()
+    return actual_codecs, precomputed_stats
 
 
 def _can_use_per_frame_batch(providers: dict[str, Any], cameras: list[str]) -> bool:
@@ -630,11 +726,7 @@ def dispatch_episode_frames(
     for b_start in range(0, seg_len, batch_size):
         check_errors()
         b_end = min(seg_len, b_start + batch_size)
-        read_tasks = [
-            (cam, t_in + local_f)
-            for local_f in range(b_start, b_end)
-            for cam in cameras
-        ]
+        read_tasks = [(cam, t_in + local_f) for local_f in range(b_start, b_end) for cam in cameras]
         decoded_flat = (
             list(io_pool.map(_read_generic, read_tasks))
             if (io_pool is not None and len(read_tasks) > 1)

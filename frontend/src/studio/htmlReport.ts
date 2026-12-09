@@ -208,7 +208,7 @@ export function generateHtmlQualityReport(
         ? `<div class="export-box">
             <div><strong>${tx('导出结果已验证通过', 'Export Verified')}</strong>${tx('（原目录 100% 只读未改动，已重算完整统计参数）', ' (100% read-only source; meta/stats.json recomputed)')}</div>
             <div class="mono" style="margin-top:6px;">${tx('输出位置：', 'Output: ')}${escapeHtml(exportResult.output_dir)}</div>
-            <div style="margin-top:4px;color:#475569;">${tx(`导出条数：${exportResult.episodes_exported} 条 · 导出帧数：${exportResult.frames_exported} 帧 · 耗时：${exportResult.elapsed_ms} ms`, `Episodes: ${exportResult.episodes_exported} · Frames: ${exportResult.frames_exported} · Time: ${exportResult.elapsed_ms} ms`)}</div>
+            <div style="margin-top:4px;color:#475569;">${tx(`导出条数：${exportResult.episodes_exported} 条 · 导出帧数：${exportResult.frames_exported} 帧 · 耗时：${exportResult.elapsed_ms} ms`, `Episodes: ${exportResult.episodes_exported} · Frames: ${exportResult.frames_exported} · Time: ${exportResult.elapsed_ms} ms`)}${exportResult.acceleration ? ` · ${escapeHtml(lang === 'en' ? exportResult.acceleration.label_en : exportResult.acceleration.label_zh)}` : ''}</div>
           </div>`
         : ''
     }

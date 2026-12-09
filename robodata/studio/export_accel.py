@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import ctypes
 import io
+import json
 import os
 from pathlib import Path
 import sys
@@ -12,9 +14,109 @@ from typing import Any
 
 import av
 import numpy as np
+import pyarrow as pa
+
+from ..config import APP_VERSION, RULE_VERSION
+
+_VALID_X264_PRESETS = {"ultrafast", "superfast", "veryfast", "faster", "fast", "medium"}
+
+
+def idle_export_progress() -> dict[str, Any]:
+    return {
+        "active": False, "stage": "idle", "completed": 0, "total": 0,
+        "completed_frames": 0, "total_frames": 0, "fps": 0.0, "eta_seconds": 0.0,
+        "detail": "", "accel_label": "", "accel_label_en": "",
+    }
+
+
+def format_export_progress(prog: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "active": prog.get("stage") not in {"done", "error"},
+        "stage": str(prog.get("stage") or "exporting"),
+        "completed": int(prog.get("completed") or 0),
+        "total": int(prog.get("total") or 0),
+        "completed_frames": int(prog.get("completed_frames") or 0),
+        "total_frames": int(prog.get("total_frames") or 0),
+        "fps": float(prog.get("fps") or 0.0),
+        "eta_seconds": float(prog.get("eta_seconds") or 0.0),
+        "detail": str(prog.get("detail") or ""),
+        "accel_label": str(prog.get("accel_label") or ""),
+        "accel_label_en": str(prog.get("accel_label_en") or ""),
+    }
+
+
+def resolve_video_preset() -> str:
+    """Resolve H.264 x264 preset from ROBODATA_VIDEO_PRESET (default: veryfast)."""
+    raw = os.getenv("ROBODATA_VIDEO_PRESET", "veryfast").strip().lower()
+    return raw if raw in _VALID_X264_PRESETS else "veryfast"
+
+
+def numpy_2d_to_arrow_list(mat: np.ndarray) -> pa.Array:
+    """Zero-Python-loop conversion of (N, D) float32 ndarray to Arrow list<float32>."""
+    arr = np.ascontiguousarray(mat, dtype=np.float32)
+    if arr.ndim != 2:
+        arr = arr.reshape(arr.shape[0], -1) if arr.ndim >= 1 else np.zeros((0, 0), dtype=np.float32)
+    n_rows, dim = int(arr.shape[0]), int(arr.shape[1])
+    if n_rows == 0:
+        return pa.array([], type=pa.list_(pa.float32()))
+    offsets = np.arange(n_rows + 1, dtype=np.int32) * dim
+    values = pa.array(arr.reshape(-1), type=pa.float32())
+    return pa.ListArray.from_arrays(pa.array(offsets, type=pa.int32()), values)
+
+
+def write_export_quality_reports(
+    target: Path,
+    *,
+    effective_mode: str,
+    subtask_mode: str,
+    accel_summary: dict[str, Any],
+    min_frames: int,
+    skipped_short: list[str],
+    splits: dict[str, str],
+    link_modes: set[str],
+    elapsed_ms: float,
+    stats_warnings: list[dict[str, Any]],
+    ts_verify: dict[str, Any],
+    summary: dict[str, Any],
+    recipe: dict[str, Any],
+    exported_episodes: int,
+    global_frame: int,
+    tasks_count: int,
+) -> None:
+    """Write QUALITY_REPORT.json and QUALITY_REPORT.md for a completed LeRobot v3.0 export."""
+    report_payload = {
+        "generator": f"robodata-studio {APP_VERSION} (rules {RULE_VERSION})",
+        "exported_at": datetime.now(timezone.utc).isoformat(),
+        "export_mode": effective_mode,
+        "subtask_mode": subtask_mode,
+        "acceleration": accel_summary,
+        "min_frames": min_frames,
+        "skipped_short": skipped_short,
+        "splits": splits,
+        "video_link_modes": sorted(link_modes),
+        "elapsed_ms": elapsed_ms,
+        "stats_warnings": stats_warnings,
+        "timestamp_verification": ts_verify,
+        "before_after": summary,
+        "recipe": recipe,
+    }
+    (target / "QUALITY_REPORT.json").write_text(json.dumps(report_payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    md_lines = [
+        "# RoboData Studio 清洗导出报告",
+        "",
+        f"- **导出模式**：`{effective_mode}` / 子任务模式 `{subtask_mode}` / 加速引擎 `{accel_summary['label_zh']}`（耗时 `{elapsed_ms} ms`）",
+        f"- **轨迹数量**：`{summary['episodes_before']}` → **`{exported_episodes}`**（剔除 `{summary['dropped_count']}` 条坏片，跳过过短 `{len(skipped_short)}` 条）",
+        f"- **总帧数**：`{summary['frames_before']}` → **`{global_frame}`**（裁剪 `{summary['trimmed_episodes']}` 条轨迹，净省 `{summary['removed_frames']}` 帧 / `{summary['frame_savings_pct']}%`；线性插值修复 `{summary['repaired_spike_count']}` 处孤立单帧飞点）",
+        f"- **任务指令**：重标 `{summary['relabeled_episodes']}` 条 · 切分子任务 `{summary['segmented_episodes']}` 条（输出 `{tasks_count}` 个任务指令）",
+        f"- **数据集切分**：`{json.dumps(splits, ensure_ascii=False)}`",
+        f"- **meta/stats.json 重算**：已生成（含 `q01/q99`；零方差预警 `{len(stats_warnings)}` 项）",
+        f"- **视频时间戳容差自检**：`{'PASS' if ts_verify['ok'] else 'WARN'}`（校验 `{ts_verify['checked_segments']}` 段，最大漂移 `{ts_verify['max_duration_drift_s']} s`）",
+        "",
+    ]
+    (target / "QUALITY_REPORT.md").write_text("\n".join(md_lines), encoding="utf-8")
 
 _HW_PROBE_LOCK = threading.Lock()
-_HW_PROBE_CACHE: dict[tuple[str, int, int, int], str | None] = {}
+_HW_PROBE_CACHE: dict[tuple[str, int, int, int], tuple[str, dict[str, str]] | None] = {}
 
 _DEFAULT_MP_MIN_FRAMES_WIN = 1200
 _DEFAULT_MP_MIN_FRAMES_POSIX = 400
@@ -23,8 +125,33 @@ _DEFAULT_MP_MIN_RAM_GB = 4.0
 _MAX_CAMERA_PROCESSES = 4
 
 
+def _linux_cgroup_avail_gb() -> float | None:
+    """Return available RAM within Linux cgroup v2/v1 limits if constrained."""
+    try:
+        v2_max = Path("/sys/fs/cgroup/memory.max")
+        v2_cur = Path("/sys/fs/cgroup/memory.current")
+        if v2_max.is_file() and v2_cur.is_file():
+            raw_max = v2_max.read_text(encoding="utf-8").strip()
+            if raw_max.isdigit():
+                limit_b = int(raw_max)
+                cur_b = int(v2_cur.read_text(encoding="utf-8").strip())
+                if limit_b > 0:
+                    return round(max(0, limit_b - cur_b) / (1024.0 ** 3), 2)
+        v1_max = Path("/sys/fs/cgroup/memory/memory.limit_in_bytes")
+        v1_cur = Path("/sys/fs/cgroup/memory/memory.usage_in_bytes")
+        if v1_max.is_file() and v1_cur.is_file():
+            limit_b = int(v1_max.read_text(encoding="utf-8").strip())
+            cur_b = int(v1_cur.read_text(encoding="utf-8").strip())
+            # Ignore effectively unlimited cgroup v1 values (>= 1 PiB)
+            if 0 < limit_b < (1 << 50):
+                return round(max(0, limit_b - cur_b) / (1024.0 ** 3), 2)
+    except Exception:
+        return None
+    return None
+
+
 def available_memory_gb() -> float | None:
-    """Return currently available physical RAM in GiB using stdlib only, or None if unavailable."""
+    """Return currently available physical RAM in GiB using stdlib only (Windows/Linux+cgroup/macOS)."""
     try:
         if sys.platform == "win32":
             class _MemoryStatusEx(ctypes.Structure):
@@ -47,6 +174,7 @@ def available_memory_gb() -> float | None:
             return None
 
         if sys.platform.startswith("linux"):
+            host_gb: float | None = None
             meminfo = Path("/proc/meminfo")
             if meminfo.is_file():
                 avail_kb: int | None = None
@@ -59,16 +187,20 @@ def available_memory_gb() -> float | None:
                         free_kb = int(line.split()[1])
                 kb = avail_kb if avail_kb is not None else free_kb
                 if kb is not None and kb > 0:
-                    return round(kb / (1024.0 ** 2), 2)
-            return None
+                    host_gb = round(kb / (1024.0 ** 2), 2)
+            cg_gb = _linux_cgroup_avail_gb()
+            if host_gb is not None and cg_gb is not None:
+                return min(host_gb, cg_gb)
+            return cg_gb if cg_gb is not None else host_gb
 
         if sys.platform == "darwin":
-            if hasattr(os, "sysconf"):
-                pages = int(os.sysconf("SC_PHYS_PAGES"))
-                page_size = int(os.sysconf("SC_PAGE_SIZE"))
-                if pages > 0 and page_size > 0:
-                    # Conservative estimate when exact purgeable/free pages aren't queried
-                    return round((pages * page_size * 0.5) / (1024.0 ** 3), 2)
+            libc = ctypes.CDLL("/usr/lib/libc.dylib")
+            mem_bytes = ctypes.c_uint64(0)
+            size = ctypes.c_size_t(ctypes.sizeof(mem_bytes))
+            rc = libc.sysctlbyname(b"hw.memsize", ctypes.byref(mem_bytes), ctypes.byref(size), None, 0)
+            if rc == 0 and mem_bytes.value > 0:
+                # Conservative 50% available estimate from total physical RAM without spawning subprocesses
+                return round((float(mem_bytes.value) * 0.5) / (1024.0 ** 3), 2)
     except Exception:
         return None
     return None
@@ -96,10 +228,12 @@ def _hw_codec_option_variants(codec: str, export_fps: float) -> list[dict[str, s
     return [{}]
 
 
-def _dry_run_hw_codec(codec: str, width: int, height: int, export_fps: float) -> bool:
-    """Verify a hardware H.264 encoder can truly open, encode 1 frame, and mux in-memory."""
-    w = max(16, int(width) - (int(width) % 2))
-    h = max(16, int(height) - (int(height) % 2))
+def _dry_run_hw_codec(codec: str, width: int, height: int, export_fps: float) -> dict[str, str] | None:
+    """Verify a hardware H.264 encoder can open, encode 1 frame, and mux; return winning options."""
+    if width < 16 or height < 16:
+        return None
+    w = int(width) - (int(width) % 2)
+    h = int(height) - (int(height) % 2)
     rate = max(1, int(round(export_fps)))
     sample = av.VideoFrame.from_ndarray(np.zeros((h, w, 3), dtype=np.uint8), format="rgb24").reformat(format="yuv420p")
     sample.pts = 0
@@ -123,7 +257,7 @@ def _dry_run_hw_codec(codec: str, width: int, height: int, export_fps: float) ->
             container.close()
             container = None
             if buf.tell() > 0:
-                return True
+                return dict(opts)
         except Exception:
             if container is not None:
                 try:
@@ -131,30 +265,40 @@ def _dry_run_hw_codec(codec: str, width: int, height: int, export_fps: float) ->
                 except Exception:
                     pass
             continue
-    return False
+    return None
 
 
-def probe_hardware_h264_encoder(width: int, height: int, export_fps: float) -> str | None:
-    """Probe and cache the best first-tier hardware H.264 encoder for (width, height, fps)."""
+def probe_hardware_h264_config(width: int, height: int, export_fps: float) -> tuple[str, dict[str, str]] | None:
+    """Probe and cache the winning (codec, options) pair for (width, height, fps)."""
     if os.getenv("ROBODATA_DISABLE_HW_ENCODER", "").strip().lower() in {"1", "true", "yes"}:
         return None
-    w = max(16, int(width) - (int(width) % 2))
-    h = max(16, int(height) - (int(height) % 2))
+    if width < 16 or height < 16:
+        return None
+    w = int(width) - (int(width) % 2)
+    h = int(height) - (int(height) % 2)
     rate = max(1, int(round(export_fps)))
     cache_key = (sys.platform, w, h, rate)
     with _HW_PROBE_LOCK:
         if cache_key in _HW_PROBE_CACHE:
-            return _HW_PROBE_CACHE[cache_key]
+            cached = _HW_PROBE_CACHE[cache_key]
+            return (cached[0], dict(cached[1])) if cached is not None else None
 
-    found: str | None = None
+    found: tuple[str, dict[str, str]] | None = None
     for cand in _first_tier_hw_candidates():
-        if _dry_run_hw_codec(cand, w, h, export_fps):
-            found = cand
+        winning_opts = _dry_run_hw_codec(cand, w, h, export_fps)
+        if winning_opts is not None:
+            found = (cand, winning_opts)
             break
 
     with _HW_PROBE_LOCK:
         _HW_PROBE_CACHE[cache_key] = found
-    return found
+    return (found[0], dict(found[1])) if found is not None else None
+
+
+def probe_hardware_h264_encoder(width: int, height: int, export_fps: float) -> str | None:
+    """Probe and cache the best first-tier hardware H.264 encoder name for (width, height, fps)."""
+    cfg = probe_hardware_h264_config(width, height, export_fps)
+    return cfg[0] if cfg is not None else None
 
 
 def open_h264_output_stream(
@@ -166,11 +310,18 @@ def open_h264_output_stream(
     preset: str,
     x264_threads: int,
     preferred_codec: str = "libx264",
+    preferred_opts: dict[str, str] | None = None,
 ) -> tuple[av.container.OutputContainer, av.video.stream.VideoStream, str]:
     """Open an H.264 MP4 output stream, seamlessly falling back to libx264 if HW session fails."""
     rate = max(1, int(round(export_fps)))
-    if preferred_codec in {"h264_nvenc", "h264_videotoolbox"}:
-        for opts in _hw_codec_option_variants(preferred_codec, export_fps):
+    if preferred_codec in {"h264_nvenc", "h264_videotoolbox"} and width >= 16 and height >= 16:
+        variants: list[dict[str, str]] = []
+        if preferred_opts is not None:
+            variants.append(dict(preferred_opts))
+        for cand_opts in _hw_codec_option_variants(preferred_codec, export_fps):
+            if cand_opts not in variants:
+                variants.append(cand_opts)
+        for opts in variants:
             container: av.container.OutputContainer | None = None
             try:
                 container = av.open(str(out_mp4), mode="w")
@@ -189,6 +340,10 @@ def open_h264_output_stream(
                         container.close()
                     except Exception:
                         pass
+                try:
+                    out_mp4.unlink(missing_ok=True)
+                except OSError:
+                    pass
                 continue
 
     container = av.open(str(out_mp4), mode="w")
@@ -236,6 +391,54 @@ def resolve_physical_camera_dims(
     return dims
 
 
+def format_accel_labels(
+    *,
+    accel_mode: str,
+    effective_mode: str,
+    codecs: dict[str, str],
+    process_worker_count: int,
+    fallback_suffix: bool = False,
+) -> tuple[str, str, bool, bool]:
+    """Unified bilingual acceleration label formatter for live progress and final reports."""
+    if effective_mode == "logical":
+        return "零拷贝硬链接", "Zero-copy hardlink", False, False
+    if not codecs:
+        return "纯表格导出", "Tabular only", False, False
+
+    codec_values = list(codecs.values())
+    hw_codecs = sorted({c for c in codec_values if c in {"h264_nvenc", "h264_videotoolbox"}})
+    hw_used = len(hw_codecs) > 0
+    partial_hw = hw_used and ("libx264" in codec_values)
+
+    if hw_used:
+        hw_name = hw_codecs[0]
+        if partial_hw:
+            n_hw = sum(1 for c in codec_values if c == hw_name)
+            n_cpu = sum(1 for c in codec_values if c == "libx264")
+            zh = f"GPU 混合加速 ({hw_name}×{n_hw} + libx264×{n_cpu})"
+            en = f"Hybrid GPU ({hw_name}×{n_hw} + libx264×{n_cpu})"
+        elif process_worker_count > 0:
+            zh = f"GPU 硬编 ({hw_name}) · {process_worker_count} 进程"
+            en = f"GPU ({hw_name}) · {process_worker_count} procs"
+        else:
+            zh = f"GPU 硬编 ({hw_name}) · 多线程"
+            en = f"GPU ({hw_name}) · threads"
+    elif process_worker_count > 0:
+        zh = f"CPU 多进程 (libx264 · {process_worker_count} 进程)"
+        en = f"CPU Multiprocess (libx264 · {process_worker_count} procs)"
+    elif accel_mode == "compat":
+        zh = "CPU 兼容线程 (libx264)"
+        en = "CPU Compat Threads (libx264)"
+    else:
+        zh = "CPU 多线程 (libx264)"
+        en = "CPU Multithread (libx264)"
+
+    if fallback_suffix:
+        zh = f"{zh} · 自动降级"
+        en = f"{en} · fallback"
+    return zh, en, hw_used, partial_hw
+
+
 def select_export_execution_plan(
     *,
     accel_mode: str,
@@ -245,8 +448,9 @@ def select_export_execution_plan(
     total_frames: int,
     dims_by_cam: dict[str, tuple[int, int]],
     export_fps: float,
+    has_compressed_hdf5_frames: bool = True,
 ) -> dict[str, Any]:
-    """Select adaptive execution plan (multiprocess vs multithread, GPU vs libx264) safely."""
+    """Select adaptive execution plan (multiprocess vs multithread, per-camera GPU vs libx264)."""
     if accel_mode not in {"auto", "compat"}:
         raise ValueError("加速模式 accel_mode 必须是 auto 或 compat")
 
@@ -254,35 +458,59 @@ def select_export_execution_plan(
     avail_ram = available_memory_gb()
 
     if effective_mode == "logical" or not cameras:
+        zh, en, _, _ = format_accel_labels(
+            accel_mode=accel_mode,
+            effective_mode=effective_mode,
+            codecs={},
+            process_worker_count=0,
+        )
         return {
             "accel_mode": accel_mode,
             "use_multiprocess": False,
             "max_process_workers": 0,
             "preferred_codec": "copy" if effective_mode == "logical" else "none",
+            "preferred_codecs": {},
+            "preferred_opts": {},
             "cpu_count": cpu_count,
             "available_mem_gb": avail_ram,
             "fallback_reason": None,
-            "preview_label_zh": "零拷贝硬链接" if effective_mode == "logical" else "纯表格导出",
-            "preview_label_en": "Zero-copy hardlink" if effective_mode == "logical" else "Tabular only",
+            "preview_label_zh": zh,
+            "preview_label_en": en,
         }
 
     if accel_mode == "compat":
+        codecs = {cam: "libx264" for cam in cameras}
+        zh, en, _, _ = format_accel_labels(
+            accel_mode="compat",
+            effective_mode=effective_mode,
+            codecs=codecs,
+            process_worker_count=0,
+        )
         return {
             "accel_mode": "compat",
             "use_multiprocess": False,
             "max_process_workers": 0,
             "preferred_codec": "libx264",
+            "preferred_codecs": codecs,
+            "preferred_opts": {},
             "cpu_count": cpu_count,
             "available_mem_gb": avail_ram,
             "fallback_reason": "user_compat_mode",
-            "preview_label_zh": "CPU 兼容线程 (libx264)",
-            "preview_label_en": "CPU Compat Threads (libx264)",
+            "preview_label_zh": zh,
+            "preview_label_en": en,
         }
 
-    # Auto mode: probe first-tier GPU encoder on primary camera resolution
-    first_w, first_h = dims_by_cam.get(cameras[0], (640, 480))
-    hw_codec = probe_hardware_h264_encoder(first_w, first_h, export_fps)
-    preferred_codec = hw_codec or "libx264"
+    # Auto mode: probe first-tier GPU encoder per unique camera resolution
+    preferred_codecs: dict[str, str] = {}
+    preferred_opts: dict[str, dict[str, str]] = {}
+    for cam in cameras:
+        w, h = dims_by_cam.get(cam, (640, 480))
+        cfg = probe_hardware_h264_config(w, h, export_fps)
+        if cfg is not None:
+            preferred_codecs[cam] = cfg[0]
+            preferred_opts[cam] = cfg[1]
+        else:
+            preferred_codecs[cam] = "libx264"
 
     mp_min_frames = _mp_min_frames_threshold()
     use_mp = False
@@ -290,7 +518,9 @@ def select_export_execution_plan(
     mp_skip_reason: str | None = None
 
     if media_kind == "frames":
-        if len(cameras) < 2:
+        if not has_compressed_hdf5_frames:
+            mp_skip_reason = "uncompressed_or_predecoded"
+        elif len(cameras) < 2:
             mp_skip_reason = "single_camera"
         elif cpu_count < _DEFAULT_MP_MIN_CORES:
             mp_skip_reason = "low_cpu_cores"
@@ -304,26 +534,20 @@ def select_export_execution_plan(
     else:
         mp_skip_reason = "video_source_threads"
 
-    if hw_codec:
-        if use_mp:
-            zh = f"GPU 硬编 ({hw_codec}) · {max_procs} 进程并行"
-            en = f"GPU ({hw_codec}) · {max_procs} processes"
-        else:
-            zh = f"GPU 硬编 ({hw_codec}) · 多线程"
-            en = f"GPU ({hw_codec}) · threads"
-    else:
-        if use_mp:
-            zh = f"CPU 多进程并行 (libx264 · {max_procs} 进程)"
-            en = f"CPU Multiprocess (libx264 · {max_procs} procs)"
-        else:
-            zh = "CPU 多线程 (libx264)"
-            en = "CPU Multithread (libx264)"
-
+    zh, en, _, _ = format_accel_labels(
+        accel_mode="auto",
+        effective_mode=effective_mode,
+        codecs=preferred_codecs,
+        process_worker_count=max_procs if use_mp else 0,
+    )
+    primary_codec = preferred_codecs.get(cameras[0], "libx264")
     return {
         "accel_mode": "auto",
         "use_multiprocess": use_mp,
         "max_process_workers": max_procs,
-        "preferred_codec": preferred_codec,
+        "preferred_codec": primary_codec,
+        "preferred_codecs": preferred_codecs,
+        "preferred_opts": preferred_opts,
         "cpu_count": cpu_count,
         "available_mem_gb": avail_ram,
         "fallback_reason": mp_skip_reason,
@@ -341,55 +565,29 @@ def build_acceleration_summary(
     runtime_fallback: str | None = None,
 ) -> dict[str, Any]:
     """Summarize actual runtime acceleration engine used for UI display and QUALITY_REPORT."""
+    zh, en, hw_used, partial_hw = format_accel_labels(
+        accel_mode=plan["accel_mode"],
+        effective_mode=effective_mode,
+        codecs=actual_codecs,
+        process_worker_count=process_worker_count,
+        fallback_suffix=bool(runtime_fallback),
+    )
     if effective_mode == "logical":
-        return {
-            "accel_mode": plan["accel_mode"],
-            "backend": "logical",
-            "hw_accelerated": False,
-            "hw_partial_fallback": False,
-            "process_workers": 0,
-            "codecs": {},
-            "cpu_count": plan["cpu_count"],
-            "available_mem_gb": plan["available_mem_gb"],
-            "fallback_reason": None,
-            "label_zh": "零拷贝硬链接",
-            "label_en": "Zero-copy hardlink",
-        }
-
-    codec_values = list(actual_codecs.values())
-    hw_codecs = sorted({c for c in codec_values if c in {"h264_nvenc", "h264_videotoolbox"}})
-    hw_used = len(hw_codecs) > 0
-    partial_hw_fallback = hw_used and ("libx264" in codec_values)
-    backend = "multiprocess" if process_worker_count > 0 else ("compat_thread" if plan["accel_mode"] == "compat" else "multithread")
-
-    if hw_used:
-        hw_name = hw_codecs[0]
-        if partial_hw_fallback:
-            n_hw = sum(1 for c in codec_values if c == hw_name)
-            n_cpu = sum(1 for c in codec_values if c == "libx264")
-            zh = f"GPU 混合加速 ({hw_name}×{n_hw} + libx264×{n_cpu})"
-            en = f"Hybrid GPU ({hw_name}×{n_hw} + libx264×{n_cpu})"
-        elif process_worker_count > 0:
-            zh = f"GPU 硬编 ({hw_name}) · {process_worker_count} 进程"
-            en = f"GPU ({hw_name}) · {process_worker_count} procs"
-        else:
-            zh = f"GPU 硬编 ({hw_name})"
-            en = f"GPU ({hw_name})"
+        backend = "logical"
+    elif not actual_codecs:
+        backend = "tabular"
     elif process_worker_count > 0:
-        zh = f"CPU 多进程 (libx264 · {process_worker_count} 进程)"
-        en = f"CPU Multiprocess (libx264 · {process_worker_count} procs)"
+        backend = "multiprocess"
     elif plan["accel_mode"] == "compat":
-        zh = "CPU 兼容线程 (libx264)"
-        en = "CPU Compat Threads (libx264)"
+        backend = "compat_thread"
     else:
-        zh = "CPU 多线程 (libx264)"
-        en = "CPU Multithread (libx264)"
+        backend = "multithread"
 
     return {
         "accel_mode": plan["accel_mode"],
         "backend": backend,
         "hw_accelerated": hw_used,
-        "hw_partial_fallback": partial_hw_fallback,
+        "hw_partial_fallback": partial_hw,
         "process_workers": process_worker_count,
         "codecs": dict(actual_codecs),
         "cpu_count": plan["cpu_count"],

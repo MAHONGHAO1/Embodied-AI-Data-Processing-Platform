@@ -143,6 +143,8 @@ class StudioManager:
                 evicted.append(self._sessions.pop(oldest_id))
         for old in evicted:
             old._cancelled = True
+            with self._progress_lock:
+                self._export_progress.pop(old.session_id, None)
             old.broadcast("scan_complete", {
                 "elapsed_ms": old.deep_scan_ms or 0.0,
                 "completed": old.deep_scan_completed,
@@ -711,16 +713,9 @@ class StudioManager:
         )
 
     def export_session(
-        self,
-        session_id: str,
-        *,
-        output_dir: Path,
-        mode: str = "logical",
-        subtask_mode: str = "split_episodes",
-        min_frames: int = 1,
-        skip_short: bool = False,
-        val_ratio: float = 0.0,
-        accel_mode: str = "auto",
+        self, session_id: str, *, output_dir: Path, mode: str = "logical",
+        subtask_mode: str = "split_episodes", min_frames: int = 1,
+        skip_short: bool = False, val_ratio: float = 0.0, accel_mode: str = "auto",
     ) -> dict[str, Any]:
         session = self.get_session(session_id)
         session_meta, ep_cache, ep_list, recipe_copy = session.export_inputs()
@@ -732,11 +727,14 @@ class StudioManager:
         _on_progress({"stage": "preparing", "total": len(ep_list)})
         try:
             return export_clean_lerobot_v3(
-                session_meta, ep_cache, ep_list, recipe_copy,
-                output_dir=output_dir, mode=mode, subtask_mode=subtask_mode,
-                min_frames=min_frames, skip_short=skip_short, val_ratio=val_ratio,
-                accel_mode=accel_mode, progress_cb=_on_progress,
+                session_meta, ep_cache, ep_list, recipe_copy, output_dir=output_dir,
+                mode=mode, subtask_mode=subtask_mode, min_frames=min_frames,
+                skip_short=skip_short, val_ratio=val_ratio, accel_mode=accel_mode,
+                progress_cb=_on_progress,
             )
+        except BaseException:
+            _on_progress({"stage": "error", "total": len(ep_list)})
+            raise
         finally:
             with self._progress_lock:
                 if session_id in self._export_progress:
