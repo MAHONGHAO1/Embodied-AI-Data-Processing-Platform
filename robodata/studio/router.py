@@ -97,6 +97,7 @@ class ExportRequest(BaseModel):
     min_frames: int = Field(default=1, ge=1, le=10000)
     skip_short: bool = False
     val_ratio: float = Field(default=0.0, ge=0.0, lt=0.5)
+    accel_mode: Literal["auto", "compat"] = "auto"
 
 
 class MergeProbeRequest(BaseModel):
@@ -469,6 +470,7 @@ async def export_dataset(session_id: str, request: ExportRequest):
             min_frames=request.min_frames,
             skip_short=request.skip_short,
             val_ratio=request.val_ratio,
+            accel_mode=request.accel_mode,
         )
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=explain_error(exc)) from exc

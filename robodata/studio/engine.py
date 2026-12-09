@@ -720,6 +720,7 @@ class StudioManager:
         min_frames: int = 1,
         skip_short: bool = False,
         val_ratio: float = 0.0,
+        accel_mode: str = "auto",
     ) -> dict[str, Any]:
         session = self.get_session(session_id)
         session_meta, ep_cache, ep_list, recipe_copy = session.export_inputs()
@@ -734,7 +735,7 @@ class StudioManager:
                 session_meta, ep_cache, ep_list, recipe_copy,
                 output_dir=output_dir, mode=mode, subtask_mode=subtask_mode,
                 min_frames=min_frames, skip_short=skip_short, val_ratio=val_ratio,
-                progress_cb=_on_progress,
+                accel_mode=accel_mode, progress_cb=_on_progress,
             )
         finally:
             with self._progress_lock:

@@ -19,11 +19,17 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from ..config import APP_VERSION, RULE_VERSION
+from .export_accel import (
+    build_acceleration_summary,
+    open_h264_output_stream,
+    resolve_physical_camera_dims,
+    select_export_execution_plan,
+)
 from .export_pipeline import (
-    CameraEncoderWorker,
     dispatch_episode_frames,
     numpy_2d_to_arrow_list,
     resolve_video_preset,
+    start_frame_encoder_workers,
 )
 from .fs import normalize_user_path
 from .lerobot_stats import (
@@ -52,6 +58,7 @@ def export_clean_lerobot_v3(
     min_frames: int = 1,
     skip_short: bool = False,
     val_ratio: float = 0.0,
+    accel_mode: str = "auto",
     progress_cb: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     """Export curated, relabeled, trimmed & segmented dataset into clean LeRobot v3.0."""
@@ -61,6 +68,8 @@ def export_clean_lerobot_v3(
         raise ValueError("导出模式必须是 logical 或 physical")
     if subtask_mode not in {"split_episodes", "dense_task_index"}:
         raise ValueError("子任务导出模式必须是 split_episodes 或 dense_task_index")
+    if accel_mode not in {"auto", "compat"}:
+        raise ValueError("加速模式 accel_mode 必须是 auto 或 compat")
     if val_ratio < 0.0 or val_ratio >= 0.5:
         raise ValueError("验证集比例 val_ratio 必须在 [0.0, 0.5) 之间")
     min_frames = max(1, int(min_frames))
@@ -212,8 +221,11 @@ def export_clean_lerobot_v3(
     phys_streams: dict[str, av.video.stream.VideoStream] = {}
     phys_dims: dict[str, tuple[int, int]] = {}
     phys_video_stats: dict[str, OnlineRgbStatsAccumulator] = {}
-    frame_enc_workers: dict[str, CameraEncoderWorker] = {}
-    abort_event = threading.Event()
+    actual_codecs: dict[str, str] = {}
+    frame_enc_workers: dict[str, Any] = {}
+    abort_event: Any = threading.Event()
+    runtime_fallback: str | None = None
+    process_worker_count = 0
 
     export_fps = float(max(1, int(round(fps)))) if effective_mode == "physical" else fps
     video_preset = resolve_video_preset()
@@ -223,6 +235,21 @@ def export_clean_lerobot_v3(
     global_frame = 0
     export_failed = False
     last_progress_emit = 0.0
+
+    if effective_mode == "physical" and cameras:
+        phys_dims = resolve_physical_camera_dims(info, episodes_data[kept_plan[0][0]], cameras)
+
+    exec_plan = select_export_execution_plan(
+        accel_mode=accel_mode,
+        effective_mode=effective_mode,
+        media_kind=media_kind,
+        cameras=cameras,
+        total_frames=total_planned_frames,
+        dims_by_cam=phys_dims,
+        export_fps=export_fps,
+    )
+    active_accel_zh = str(exec_plan["preview_label_zh"])
+    active_accel_en = str(exec_plan["preview_label_en"])
 
     def _emit_progress(
         stage: str,
@@ -253,6 +280,8 @@ def export_clean_lerobot_v3(
             "fps": cur_fps,
             "eta_seconds": eta_s,
             "detail": detail,
+            "accel_label": active_accel_zh,
+            "accel_label_en": active_accel_en,
         }
         if episode_index is not None:
             payload["episode_index"] = episode_index
@@ -271,45 +300,38 @@ def export_clean_lerobot_v3(
 
         if effective_mode == "physical" and cameras:
             x264_threads = max(1, cpu_count // max(1, len(cameras)))
-            first_ep_meta = episodes_data[kept_plan[0][0]]
-            for cam in cameras:
-                feat = (info.get("features") or {}).get(cam) or {}
-                shape = feat.get("shape") or [240, 320, 3]
-                h = int(shape[0]) if len(shape) >= 2 else 240
-                w = int(shape[1]) if len(shape) >= 2 else 320
-                cam_info = (first_ep_meta.get("camera_meta") or {}).get(cam) or {}
-                if cam_info.get("width") and cam_info.get("height"):
-                    w, h = int(cam_info["width"]), int(cam_info["height"])
-                w, h = max(2, w - (w % 2)), max(2, h - (h % 2))
-                phys_dims[cam] = (w, h)
-                out_mp4 = target / "videos" / cam / "chunk-000" / "file-000.mp4"
-
-                if media_kind == "frames":
-                    worker = CameraEncoderWorker(
-                        cam,
+            if media_kind == "frames":
+                frame_enc_workers, abort_event, runtime_fallback = start_frame_encoder_workers(
+                    cameras=cameras,
+                    phys_dims=phys_dims,
+                    target=target,
+                    export_fps=export_fps,
+                    video_preset=video_preset,
+                    x264_threads=x264_threads,
+                    total_planned_frames=total_planned_frames,
+                    plan=exec_plan,
+                )
+                process_worker_count = sum(1 for w in frame_enc_workers.values() if getattr(w, "is_process", False))
+                if runtime_fallback:
+                    active_accel_zh = "CPU 多线程 (libx264 · 子进程自动降级)"
+                    active_accel_en = "CPU Multithread (libx264 · fallback)"
+            else:
+                preferred_codec = str(exec_plan.get("preferred_codec") or "libx264")
+                for cam in cameras:
+                    w, h = phys_dims[cam]
+                    out_mp4 = target / "videos" / cam / "chunk-000" / "file-000.mp4"
+                    container, stream, used_codec = open_h264_output_stream(
                         out_mp4,
                         width=w,
                         height=h,
                         export_fps=export_fps,
                         preset=video_preset,
                         x264_threads=x264_threads,
-                        total_expected_frames=total_planned_frames,
-                        abort_event=abort_event,
+                        preferred_codec=preferred_codec,
                     )
-                    worker.start()
-                    frame_enc_workers[cam] = worker
-                else:
-                    container = av.open(str(out_mp4), mode="w")
-                    stream = container.add_stream("h264", rate=int(export_fps))
-                    stream.width, stream.height, stream.pix_fmt = w, h, "yuv420p"
-                    stream.options = {
-                        "preset": video_preset,
-                        "crf": "23",
-                        "g": str(int(export_fps)),
-                        "threads": str(x264_threads),
-                    }
                     phys_containers[cam] = container
                     phys_streams[cam] = stream
+                    actual_codecs[cam] = used_codec
                     phys_video_stats[cam] = OnlineRgbStatsAccumulator(
                         max_samples=48,
                         total_expected_frames=total_planned_frames,
@@ -494,8 +516,11 @@ def export_clean_lerobot_v3(
                     worker.join()
                 _check_encoder_errors()
                 for cam, worker in frame_enc_workers.items():
-                    if worker.stats_acc.sampled > 0:
-                        precomputed_cam_stats[cam] = worker.stats_acc.finalize()
+                    actual_codecs[cam] = str(getattr(worker, "actual_codec", "libx264"))
+                    st = worker.finalized_stats()
+                    if st is not None:
+                        precomputed_cam_stats[cam] = st
+                    worker.cleanup()
                 frame_enc_workers.clear()
             else:
                 for cam in cameras:
@@ -507,6 +532,16 @@ def export_clean_lerobot_v3(
                 for cam, acc in phys_video_stats.items():
                     if acc.sampled > 0:
                         precomputed_cam_stats[cam] = acc.finalize()
+
+        accel_summary = build_acceleration_summary(
+            plan=exec_plan,
+            effective_mode=effective_mode,
+            actual_codecs=actual_codecs,
+            process_worker_count=process_worker_count,
+            runtime_fallback=runtime_fallback,
+        )
+        active_accel_zh = str(accel_summary["label_zh"])
+        active_accel_en = str(accel_summary["label_en"])
 
         _emit_progress("writing_parquet", completed_eps=total_steps, completed_frames=global_frame, detail="Parquet", force=True)
 
@@ -613,28 +648,19 @@ def export_clean_lerobot_v3(
         if cameras:
             new_info["video_path"] = "videos/{video_key}/chunk-{chunk_index:03d}/file-{file_index:03d}.mp4"
         (target / "meta" / "info.json").write_text(
-            json.dumps(new_info, ensure_ascii=False, indent=2, allow_nan=False),
-            encoding="utf-8",
+            json.dumps(new_info, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8"
         )
-
         _emit_progress("computing_stats", completed_eps=total_steps, completed_frames=global_frame, detail="stats.json", force=True)
         stats_payload, stats_warnings = compute_lerobot_stats(
-            target_root=target,
-            cameras=cameras,
-            all_state=state_all,
-            all_action=action_all,
-            all_ts=all_ts_arr,
-            all_frame_idx=all_frame_arr,
-            all_ep_idx=all_ep_arr,
-            all_index=all_index_arr,
-            all_task_idx=all_task_arr,
+            target_root=target, cameras=cameras, all_state=state_all, all_action=action_all,
+            all_ts=all_ts_arr, all_frame_idx=all_frame_arr, all_ep_idx=all_ep_arr,
+            all_index=all_index_arr, all_task_idx=all_task_arr,
             state_names=_extract_channel_names(src_features, "observation.state"),
             action_names=_extract_channel_names(src_features, "action"),
             precomputed_camera_stats=precomputed_cam_stats,
         )
         (target / "meta" / "stats.json").write_text(
-            json.dumps(stats_payload, ensure_ascii=False, indent=2, allow_nan=False),
-            encoding="utf-8",
+            json.dumps(stats_payload, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8"
         )
 
         _emit_progress("verifying", completed_eps=total_steps, completed_frames=global_frame, detail="PTS", force=True)
@@ -648,6 +674,7 @@ def export_clean_lerobot_v3(
             abort_event.set()
             for worker in frame_enc_workers.values():
                 worker.join(timeout=5.0)
+                worker.cleanup()
             frame_enc_workers.clear()
         for container in phys_containers.values():
             try:
@@ -672,6 +699,7 @@ def export_clean_lerobot_v3(
         "exported_at": datetime.now(timezone.utc).isoformat(),
         "export_mode": effective_mode,
         "subtask_mode": subtask_mode,
+        "acceleration": accel_summary,
         "min_frames": min_frames,
         "skipped_short": skipped_short,
         "splits": splits,
@@ -686,7 +714,7 @@ def export_clean_lerobot_v3(
     md_lines = [
         "# RoboData Studio 清洗导出报告",
         "",
-        f"- **导出模式**：`{effective_mode}` / 子任务模式 `{subtask_mode}`（耗时 `{elapsed_ms} ms`）",
+        f"- **导出模式**：`{effective_mode}` / 子任务模式 `{subtask_mode}` / 加速引擎 `{accel_summary['label_zh']}`（耗时 `{elapsed_ms} ms`）",
         f"- **轨迹数量**：`{summary['episodes_before']}` → **`{len(new_episode_rows)}`**（剔除 `{summary['dropped_count']}` 条坏片，跳过过短 `{len(skipped_short)}` 条）",
         f"- **总帧数**：`{summary['frames_before']}` → **`{global_frame}`**（裁剪 `{summary['trimmed_episodes']}` 条轨迹，净省 `{summary['removed_frames']}` 帧 / `{summary['frame_savings_pct']}%`；线性插值修复 `{summary['repaired_spike_count']}` 处孤立单帧飞点）",
         f"- **任务指令**：重标 `{summary['relabeled_episodes']}` 条 · 切分子任务 `{summary['segmented_episodes']}` 条（输出 `{len(tasks_list)}` 个任务指令）",
@@ -702,6 +730,7 @@ def export_clean_lerobot_v3(
         "output_dir": str(target),
         "mode": effective_mode,
         "subtask_mode": subtask_mode,
+        "acceleration": accel_summary,
         "elapsed_ms": elapsed_ms,
         "episodes_exported": len(new_episode_rows),
         "frames_exported": global_frame,

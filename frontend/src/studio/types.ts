@@ -215,6 +215,8 @@ export interface ExportProgressResponse {
   fps: number;
   eta_seconds: number;
   detail: string;
+  accel_label?: string;
+  accel_label_en?: string;
 }
 
 export interface StudioHealthResponse {
@@ -272,10 +274,25 @@ export interface TimestampVerification {
   issues: string[];
 }
 
+export interface ExportAccelerationInfo {
+  accel_mode: 'auto' | 'compat';
+  backend: string;
+  hw_accelerated: boolean;
+  hw_partial_fallback?: boolean;
+  process_workers: number;
+  codecs?: Record<string, string>;
+  cpu_count?: number;
+  available_mem_gb?: number | null;
+  fallback_reason?: string | null;
+  label_zh: string;
+  label_en: string;
+}
+
 export interface ExportResponse {
   output_dir: string;
   mode: 'logical' | 'physical';
   subtask_mode?: 'split_episodes' | 'dense_task_index';
+  acceleration?: ExportAccelerationInfo;
   elapsed_ms: number;
   episodes_exported: number;
   frames_exported: number;

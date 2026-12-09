@@ -39,6 +39,7 @@ interface StepExportPageProps {
     min_frames: number;
     skip_short: boolean;
     val_ratio: number;
+    accel_mode?: 'auto' | 'compat';
   }) => Promise<ExportResponse>;
   onAlignTailMismatches?: () => Promise<number>;
   onResetAll: () => void;
@@ -61,6 +62,7 @@ export function StepExportPage({
   const isFrameSource = session.media_kind === 'frames';
   const [outputDir, setOutputDir] = useState('');
   const [mode, setMode] = useState<'logical' | 'physical'>(isFrameSource ? 'physical' : 'logical');
+  const [accelMode, setAccelMode] = useState<'auto' | 'compat'>('auto');
   const [subtaskMode, setSubtaskMode] = useState<'split_episodes' | 'dense_task_index'>('split_episodes');
   const [minFrames, setMinFrames] = useState('16');
   const [skipShort, setSkipShort] = useState(true);
@@ -139,6 +141,7 @@ export function StepExportPage({
         min_frames: Math.max(1, Math.min(10000, Number(minFrames) || 1)),
         skip_short: skipShort,
         val_ratio: Math.max(0, Math.min(0.45, Number(valRatio) || 0)),
+        accel_mode: accelMode,
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : t('导出失败', 'Export failed'));
@@ -453,6 +456,45 @@ export function StepExportPage({
                           </button>
                         </div>
 
+                        {(isFrameSource || mode === 'physical') && (
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between text-[11px] text-[var(--fg-muted)]">
+                              <span>{t('加速引擎', 'Acceleration Engine')}</span>
+                              <span>
+                                {accelMode === 'auto'
+                                  ? t('按本机多核/显卡自动择优，失败无缝回退', 'Auto-adapt CPU/GPU, safe fallback')
+                                  : t('强制单进程 CPU 线程编码（最高兼容性）', 'Force CPU threads (max compatibility)')}
+                              </span>
+                            </div>
+                            <div className="grid grid-cols-2 gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setAccelMode('auto')}
+                                className={cn(
+                                  'rounded-lg border px-3 py-1.5 text-left font-medium cursor-pointer',
+                                  accelMode === 'auto'
+                                    ? 'border-indigo-500 bg-indigo-50/70 text-indigo-800 dark:bg-indigo-500/15 dark:text-indigo-200'
+                                    : 'border-[var(--border-subtle)] bg-[var(--bg-panel)]',
+                                )}
+                              >
+                                {t('自动自适应（推荐）', 'Auto Adaptive (Recommended)')}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setAccelMode('compat')}
+                                className={cn(
+                                  'rounded-lg border px-3 py-1.5 text-left font-medium cursor-pointer',
+                                  accelMode === 'compat'
+                                    ? 'border-indigo-500 bg-indigo-50/70 text-indigo-800 dark:bg-indigo-500/15 dark:text-indigo-200'
+                                    : 'border-[var(--border-subtle)] bg-[var(--bg-panel)]',
+                                )}
+                              >
+                                {t('纯 CPU 兼容模式', 'CPU Compat Mode')}
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
                         <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
                           <div className="space-y-1">
                             <label className="text-[11px] text-[var(--fg-muted)]">{t('最短帧数', 'Min Frames')}</label>
@@ -603,10 +645,17 @@ export function StepExportPage({
 
                   {exporting && (
                     <div className="rounded-lg border border-indigo-200/80 bg-indigo-50/40 dark:border-indigo-500/30 dark:bg-indigo-500/10 px-3.5 py-2.5 space-y-1.5">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-medium text-[var(--fg-primary)]">
-                          {formatExportStage(exportProg?.stage || 'preparing')}
-                        </span>
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="font-medium text-[var(--fg-primary)] truncate">
+                            {formatExportStage(exportProg?.stage || 'preparing')}
+                          </span>
+                          {(exportProg?.accel_label || exportProg?.accel_label_en) && (
+                            <span className="shrink-0 rounded bg-indigo-100/80 dark:bg-indigo-500/20 px-1.5 py-0.5 font-mono text-[10px] text-indigo-700 dark:text-indigo-200">
+                              {lang === 'en' ? exportProg.accel_label_en || exportProg.accel_label : exportProg.accel_label}
+                            </span>
+                          )}
+                        </div>
                         <span className="font-mono text-[11px] text-indigo-700 dark:text-indigo-300">
                           {exportPct}%
                         </span>
@@ -655,6 +704,16 @@ export function StepExportPage({
                       <div className="font-mono text-[11px] text-[var(--fg-primary)] break-all">
                         {exportResult.output_dir}
                       </div>
+                      {exportResult.acceleration && (
+                        <div className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/25 bg-[var(--bg-panel)] px-2 py-0.5 font-mono text-[10px] text-[var(--fg-secondary)]">
+                          <Zap className="h-3 w-3 text-indigo-600 dark:text-indigo-400" />
+                          <span>
+                            {lang === 'en'
+                              ? exportResult.acceleration.label_en
+                              : exportResult.acceleration.label_zh}
+                          </span>
+                        </div>
+                      )}
                       {exportResult.cross_device_copy && (
                         <div className="text-[11px] text-[var(--warn)]">
                           {t('跨盘导出已自动切换为安全文件拷贝', 'Cross-drive export automatically fell back to safe file copy')}

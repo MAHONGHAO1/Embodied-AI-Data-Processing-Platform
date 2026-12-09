@@ -151,6 +151,7 @@ export const studioApi = {
       min_frames?: number;
       skip_short?: boolean;
       val_ratio?: number;
+      accel_mode?: 'auto' | 'compat';
     },
   ) =>
     requestJson<ExportResponse>(
