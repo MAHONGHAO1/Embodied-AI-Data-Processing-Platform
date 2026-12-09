@@ -98,6 +98,10 @@ def test_cache_clear_preserves_exports_and_settings(tmp_path: Path, monkeypatch:
     monkeypatch.setenv("ROBODATA_HOME", str(tmp_path))
     monkeypatch.setenv("ROBODATA_NO_OS_OPEN", "1")
     monkeypatch.setenv("ROBODATA_DISABLE_HW_ENCODER", "1")
+    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.delenv("SSH_CONNECTION", raising=False)
+    monkeypatch.delenv("SSH_CLIENT", raising=False)
+    monkeypatch.delenv("SSH_TTY", raising=False)
 
     studio_settings.update_settings({"video_preset": "fast"})
     (tmp_path / "exports" / "precious_run").mkdir(parents=True)
@@ -180,8 +184,11 @@ def test_settings_security_hardening_ssrf_unc_remote_and_bool(tmp_path: Path, mo
     monkeypatch.setenv("ROBODATA_HOME", str(tmp_path / "home"))
     monkeypatch.setenv("ROBODATA_NO_OS_OPEN", "TRUE")
     monkeypatch.setenv("ROBODATA_DISABLE_HW_ENCODER", "1")
+    monkeypatch.setenv("DISPLAY", ":0")
     monkeypatch.delenv("HF_ENDPOINT", raising=False)
     monkeypatch.delenv("SSH_CONNECTION", raising=False)
+    monkeypatch.delenv("SSH_CLIENT", raising=False)
+    monkeypatch.delenv("SSH_TTY", raising=False)
 
     # Reject cleartext http, cloud metadata IP, loopback, userinfo, query/fragment
     for bad_ep in (
