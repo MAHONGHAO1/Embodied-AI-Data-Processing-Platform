@@ -1,4 +1,4 @@
-import { Check, Layers, Moon, Settings, SlidersHorizontal, Sun, Zap } from 'lucide-react';
+import { Check, Database, Layers, Moon, Settings, SlidersHorizontal, Sun, Zap } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { cn } from '../../lib/utils';
 import { useI18n } from '../i18n';
@@ -15,6 +15,7 @@ interface SimpleTopBarProps {
   onToggleTheme: () => void;
   onSwitchToPro: () => void;
   onOpenBatchClick?: () => void;
+  onOpenCatalogClick?: () => void;
   onOpenSettingsClick?: () => void;
 }
 
@@ -46,6 +47,7 @@ export function SimpleTopBar({
   onToggleTheme,
   onSwitchToPro,
   onOpenBatchClick,
+  onOpenCatalogClick,
   onOpenSettingsClick,
 }: SimpleTopBarProps) {
   const { lang, toggleLang, t } = useI18n();
@@ -165,6 +167,19 @@ export function SimpleTopBar({
 
         {/* Right Controls */}
         <div className="flex shrink-0 items-center gap-1.5">
+          {onOpenCatalogClick && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={onOpenCatalogClick}
+              title={t('多数据集资产库与数据血缘追踪', 'Dataset Asset Library & Lineage')}
+              className="h-8 gap-1.5 px-2 text-xs"
+            >
+              <Database className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+              <span className="hidden lg:inline">{t('资产库', 'Catalog')}</span>
+            </Button>
+          )}
+
           {onOpenBatchClick && (
             <Button
               variant="ghost"

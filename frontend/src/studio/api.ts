@@ -4,6 +4,8 @@ import type {
   BatchTemplate,
   BeforeAfterSummary,
   CacheUsageSummary,
+  CatalogAsset,
+  CatalogResponse,
   DatasetInsights,
   DecisionState,
   ExportFormatOption,
@@ -23,6 +25,7 @@ import type {
   StudioRecipe,
   StudioSettingsResponse,
   SubtaskSegment,
+  Trajectory3DResponse,
   TransformSpec,
 } from './types';
 
@@ -226,6 +229,56 @@ export const studioApi = {
   cancelBatchQueueJob: (jobId: string) =>
     requestJson<BatchQueueJob>(`/api/studio/batch-queue/${encodeURIComponent(jobId)}/cancel`, {
       method: 'POST',
+    }),
+
+  getTrajectory3D: (
+    sessionId: string,
+    episodeIndex: number,
+    opts?: { source?: 'state' | 'action'; dims?: [number, number, number] },
+  ) => {
+    const qs = new URLSearchParams();
+    if (opts?.source) qs.set('source', opts.source);
+    if (opts?.dims) qs.set('dims', opts.dims.join(','));
+    const q = qs.toString();
+    return requestJson<Trajectory3DResponse>(
+      `/api/studio/sessions/${encodeURIComponent(sessionId)}/episodes/${episodeIndex}/trajectory3d${q ? `?${q}` : ''}`,
+    );
+  },
+
+  colormapFrameUrl: (
+    sessionId: string,
+    episodeIndex: number,
+    camera: string,
+    frame: number,
+    colormap: 'none' | 'turbo' | 'inferno' = 'turbo',
+  ) =>
+    `/api/studio/sessions/${encodeURIComponent(sessionId)}/episodes/${episodeIndex}/frame-colormap?camera=${encodeURIComponent(camera)}&frame=${Math.max(0, Math.round(frame))}&colormap=${colormap}`,
+
+  scanCatalog: (payload: { root_path: string; max_depth?: number }) =>
+    requestJson<CatalogResponse>('/api/studio/catalog/scan', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  listCatalog: (params?: { q?: string; fmt?: string; kind?: string; tag?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.q) qs.set('q', params.q);
+    if (params?.fmt) qs.set('fmt', params.fmt);
+    if (params?.kind) qs.set('kind', params.kind);
+    if (params?.tag) qs.set('tag', params.tag);
+    const q = qs.toString();
+    return requestJson<CatalogResponse>(`/api/studio/catalog${q ? `?${q}` : ''}`);
+  },
+
+  updateCatalogTags: (assetId: string, tags: string[]) =>
+    requestJson<CatalogAsset>(`/api/studio/catalog/${encodeURIComponent(assetId)}/tags`, {
+      method: 'PATCH',
+      body: JSON.stringify({ tags }),
+    }),
+
+  deleteCatalogAsset: (assetId: string) =>
+    requestJson<{ removed: string; path: string }>(`/api/studio/catalog/${encodeURIComponent(assetId)}`, {
+      method: 'DELETE',
     }),
 
   probeMerge: (sources: string[]) =>

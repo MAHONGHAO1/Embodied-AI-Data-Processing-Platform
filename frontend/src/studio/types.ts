@@ -564,3 +564,64 @@ export interface BatchQueueJob {
   cancelled: boolean;
   items: BatchQueueItem[];
 }
+
+export interface Trajectory3DResponse {
+  source: 'state' | 'action';
+  mode: 'xyz' | 'pca' | 'custom' | 'empty';
+  total_frames: number;
+  dims: number[];
+  channel_names: string[];
+  gripper_dim: number | null;
+  frame_indices: number[];
+  points: Array<[number, number, number]>;
+  gripper: number[];
+  jump_frames: number[];
+  bounds: { min: [number, number, number]; max: [number, number, number] };
+}
+
+export interface CatalogAsset {
+  asset_id: string;
+  path: string;
+  name: string;
+  format: string;
+  kind: 'raw' | 'curated';
+  robot_type: string;
+  episodes: number;
+  frames: number;
+  fps: number;
+  disk_mb: number;
+  avg_score: number | null;
+  avg_score_before: number | null;
+  episodes_before: number | null;
+  source_root: string;
+  parent_id: string | null;
+  parent_name: string | null;
+  children_ids: string[];
+  tags: string[];
+  scanned_at: string;
+}
+
+export interface CatalogLineageEdge {
+  parent_id: string;
+  parent_name: string;
+  child_id: string;
+  child_name: string;
+  episodes_before: number | null;
+  episodes_after: number | null;
+  avg_score_before: number | null;
+  avg_score_after: number | null;
+}
+
+export interface CatalogResponse {
+  assets: CatalogAsset[];
+  edges: CatalogLineageEdge[];
+  stats: {
+    total_assets: number;
+    raw_count: number;
+    curated_count: number;
+    total_episodes: number;
+    total_disk_mb: number;
+  };
+  scanned_root?: string;
+  discovered_count?: number;
+}

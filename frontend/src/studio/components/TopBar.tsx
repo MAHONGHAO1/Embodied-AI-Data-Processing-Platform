@@ -1,4 +1,5 @@
 import {
+  Database,
   Download,
   FolderGit2,
   FolderOpen,
@@ -29,6 +30,7 @@ interface TopBarProps {
   onOpenDatasetClick: () => void;
   onOpenMergeClick: () => void;
   onOpenBatchClick?: () => void;
+  onOpenCatalogClick?: () => void;
   onEditMappingClick?: () => void;
   onOpenExportClick: () => void;
   onOpenSettingsClick?: () => void;
@@ -47,6 +49,7 @@ export function TopBar({
   onOpenDatasetClick,
   onOpenMergeClick,
   onOpenBatchClick,
+  onOpenCatalogClick,
   onEditMappingClick,
   onOpenExportClick,
   onOpenSettingsClick,
@@ -89,6 +92,18 @@ export function TopBar({
           <FolderGit2 className="h-3.5 w-3.5 text-sky-400" />
           <span className="hidden sm:inline">{t('合并批次', 'Merge')}</span>
         </Button>
+
+        {onOpenCatalogClick && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={onOpenCatalogClick}
+            title={t('多数据集资产库与数据血缘追踪', 'Dataset Asset Library & Lineage')}
+          >
+            <Database className="h-3.5 w-3.5 text-sky-400" />
+            <span className="hidden sm:inline">{t('资产库', 'Catalog')}</span>
+          </Button>
+        )}
 
         {onOpenBatchClick && (
           <Button

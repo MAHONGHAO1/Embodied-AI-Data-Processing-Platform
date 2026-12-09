@@ -1,5 +1,14 @@
 # 变更记录
 
+## v1.9.0（2026-12-09）· 3D 空间轨迹与深度伪彩联动、多数据集资产库与自动血缘追踪
+
+- **轻量级 3D 末端轨迹与深度伪彩渲染（`spatial_viz.py` + `SpatialTrajectory3D.tsx`，零 Three.js 重包依赖）**：
+  - 新增 `GET /api/studio/sessions/{id}/episodes/{ep}/trajectory3d`：自动识别 `eef_x/y/z` 末端 XYZ 通道，对纯关节空间自动降维 3D SVD/PCA 投影，支持自定义通道、夹爪开合色彩映射（蓝→橙）、跳变毛刺红点标注以及与视频播放头实时联动的 HTML5 Canvas 3D 拖拽旋转/滚轮缩放视口；
+  - 新增 `GET /api/studio/sessions/{id}/episodes/{ep}/frame-colormap`：纯 NumPy 256 级感知均匀 **Turbo / Inferno** 伪彩查找表（支持视频型 LeRobot 与帧型 HDF5/MCAP/RLDS 双源），让深度相机或灰度红外帧清晰可读。
+- **本地/NAS 多数据集资产库与自动血缘追踪（`asset_catalog.py` + `AssetLibraryModal.tsx`）**：
+  - 新增 `/api/studio/catalog/scan`、`/api/studio/catalog`、`/tags`、`/DELETE`：一键递归扫描本地盘或 NAS 根目录下的 LeRobot v3/v2.1、ALOHA HDF5、逐帧 HDF5、MCAP、ROS 1 bag 与 RLDS 数据集，持久化索引至 `runtime_home()/studio_catalog.json`（不随清缓存丢失，移除索引绝不删磁盘文件）；
+  - 自动解析导出产物中的 `QUALITY_REPORT.json`，自动建立 `原始数据 → 清洗衍生集` 血缘边（附带清洗前后轨迹数与质量分跃升），支持按名称/路径/机器人/标签筛选并一键打开。
+
 ## v1.8.0（2026-12-09）· 数据后处理变换工具箱、多格式导出与批量处理队列流水线
 
 - **非破坏性数据后处理变换工具箱（`transforms.py` + `TransformToolboxPanel.tsx`）**：

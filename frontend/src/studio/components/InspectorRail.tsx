@@ -1,10 +1,18 @@
-import { AlertTriangle, CheckCircle2, Crosshair, Keyboard, Scissors, ShieldAlert } from 'lucide-react';
+import { Suspense, lazy, useState } from 'react';
+import { AlertTriangle, Box, CheckCircle2, Crosshair, Keyboard, Scissors, ShieldAlert } from 'lucide-react';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { cn } from '../../lib/utils';
 import type { StudioEpisodeDetail } from '../types';
 
+const SpatialTrajectory3D = lazy(() =>
+  import('./SpatialTrajectory3D').then((m) => ({ default: m.SpatialTrajectory3D })),
+);
+
 interface InspectorRailProps {
+  sessionId?: string;
+  currentFrame?: number;
+  cameras?: string[];
   episode: StudioEpisodeDetail;
   onJumpToFrame: (frame: number) => void;
   onAdoptSuggestedTrim: () => void;
@@ -25,7 +33,8 @@ const SHORTCUTS: Array<[string, string]> = [
   [IS_MAC ? '⌘ + Z' : 'Ctrl + Z', '撤销上一步操作'],
 ];
 
-export function InspectorRail({ episode, onJumpToFrame, onAdoptSuggestedTrim }: InspectorRailProps) {
+export function InspectorRail({ sessionId, currentFrame = 0, cameras = [], episode, onJumpToFrame, onAdoptSuggestedTrim }: InspectorRailProps) {
+  const [show3D, setShow3D] = useState(false);
   const m = episode.metrics;
   const idleRatio = m?.idle_ratio ?? 0;
   const idleHead = m?.idle_head_frames ?? 0;
@@ -45,6 +54,33 @@ export function InspectorRail({ episode, onJumpToFrame, onAdoptSuggestedTrim }: 
 
   return (
     <aside className="flex h-full w-[300px] shrink-0 flex-col overflow-y-auto border-l border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3 space-y-4">
+      {/* Optional 3D Trajectory & Depth Colormap Drawer */}
+      {sessionId && (
+        <div className="space-y-2">
+          <Button
+            type="button"
+            variant={show3D ? 'default' : 'outline'}
+            size="sm"
+            onClick={() => setShow3D((v) => !v)}
+            className="w-full justify-center gap-1.5 text-xs"
+          >
+            <Box className="h-3.5 w-3.5" />
+            <span>{show3D ? '收起 3D 空间轨迹 / 深度伪彩' : '展开 3D 空间轨迹 / 深度伪彩'}</span>
+          </Button>
+          {show3D && (
+            <Suspense fallback={null}>
+              <SpatialTrajectory3D
+                sessionId={sessionId}
+                episodeIndex={episode.episode_index}
+                currentFrame={currentFrame}
+                cameras={cameras}
+                onJumpToFrame={onJumpToFrame}
+              />
+            </Suspense>
+          )}
+        </div>
+      )}
+
       {/* Quality Score Hero Card */}
       <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3">
         <div className="flex items-center justify-between">
