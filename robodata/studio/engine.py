@@ -21,6 +21,7 @@ from .curation import (
 )
 from .deep_scan import _SCAN_POOL, decode_video_frame_jpeg, start_stage2_scan
 from .demo_data import ensure_studio_demo
+from .export_pipeline import format_export_progress, idle_export_progress
 from .formats import (
     FRAME_NATIVE_FORMATS,
     detect_local_format,
@@ -80,12 +81,14 @@ class StudioManager:
         self._video_frame_lock = threading.Lock()
         self._progress_lock = threading.Lock()
         self._open_progress: dict[str, Any] = {
-            "active": False,
-            "stage": "idle",
-            "completed": 0,
-            "total": 0,
-            "detail": "",
+            "active": False, "stage": "idle", "completed": 0, "total": 0, "detail": "",
         }
+        self._export_progress: dict[str, dict[str, Any]] = {}
+
+    def get_export_progress(self, session_id: str) -> dict[str, Any]:
+        with self._progress_lock:
+            snap = self._export_progress.get(session_id)
+            return dict(snap) if snap is not None else idle_export_progress()
 
     def _set_open_progress(
         self,
@@ -720,18 +723,23 @@ class StudioManager:
     ) -> dict[str, Any]:
         session = self.get_session(session_id)
         session_meta, ep_cache, ep_list, recipe_copy = session.export_inputs()
-        return export_clean_lerobot_v3(
-            session_meta,
-            ep_cache,
-            ep_list,
-            recipe_copy,
-            output_dir=output_dir,
-            mode=mode,
-            subtask_mode=subtask_mode,
-            min_frames=min_frames,
-            skip_short=skip_short,
-            val_ratio=val_ratio,
-        )
+
+        def _on_progress(prog: dict[str, Any]) -> None:
+            with self._progress_lock:
+                self._export_progress[session_id] = format_export_progress(prog)
+
+        _on_progress({"stage": "preparing", "total": len(ep_list)})
+        try:
+            return export_clean_lerobot_v3(
+                session_meta, ep_cache, ep_list, recipe_copy,
+                output_dir=output_dir, mode=mode, subtask_mode=subtask_mode,
+                min_frames=min_frames, skip_short=skip_short, val_ratio=val_ratio,
+                progress_cb=_on_progress,
+            )
+        finally:
+            with self._progress_lock:
+                if session_id in self._export_progress:
+                    self._export_progress[session_id]["active"] = False
 
 
 _GLOBAL_MANAGER = StudioManager()

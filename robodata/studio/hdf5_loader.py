@@ -29,6 +29,18 @@ from .hdf5_per_frame import (
 )
 
 
+def decode_hdf5_raw_frame(item: Any, *, compressed: bool) -> np.ndarray:
+    """Decode one raw item fetched from a standard multi-frame HDF5 image dataset."""
+    if compressed:
+        raw = (
+            bytes(item)
+            if isinstance(item, (bytes, bytearray, memoryview))
+            else np.asarray(item, dtype=np.uint8).tobytes()
+        )
+        return _bytes_to_rgb(raw)
+    return _normalize_rgb_frame(item)
+
+
 class Hdf5FrameProvider:
     """Thread-safe lazy single-frame reader for an HDF5 image dataset (zero full-array RAM copy)."""
 
@@ -62,10 +74,7 @@ class Hdf5FrameProvider:
 
     def get_rgb(self, frame_index: int) -> np.ndarray:
         item = self._read_raw_item(frame_index)
-        if self.compressed:
-            raw = bytes(item) if isinstance(item, (bytes, bytearray, memoryview)) else np.asarray(item, dtype=np.uint8).tobytes()
-            return _bytes_to_rgb(raw)
-        return _normalize_rgb_frame(item)
+        return decode_hdf5_raw_frame(item, compressed=self.compressed)
 
     def get_jpeg(self, frame_index: int) -> bytes:
         idx = max(0, min(self.frame_count - 1, int(frame_index)))

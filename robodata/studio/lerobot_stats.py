@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from fractions import Fraction
 import math
 import os
 from pathlib import Path
@@ -67,8 +68,8 @@ def _compute_vector_stats(mat: np.ndarray) -> tuple[dict[str, Any], list[int]]:
     }, zero_var_dims
 
 
-def _compute_scalar_stats(values: list[float] | list[int]) -> dict[str, Any]:
-    if not values:
+def _compute_scalar_stats(values: list[float] | list[int] | np.ndarray) -> dict[str, Any]:
+    if len(values) == 0:
         return {"min": [0.0], "max": [0.0], "mean": [0.0], "std": [0.0], "q01": [0.0], "q99": [0.0], "count": [0]}
     arr = np.asarray(values, dtype=np.float64)
     finite = arr[np.isfinite(arr)]
@@ -85,89 +86,149 @@ def _compute_scalar_stats(values: list[float] | list[int]) -> dict[str, Any]:
     }
 
 
-def _sample_video_rgb_stats(video_paths: list[Path], max_frames_total: int = 48) -> dict[str, Any]:
-    """Compute LeRobot v3.0 (3, 1, 1) RGB stats in [0, 1] via fast sparse sampling across exported MP4s."""
-    unique_paths = [p for p in dict.fromkeys(video_paths) if p.is_file()]
-    if not unique_paths:
+class OnlineRgbStatsAccumulator:
+    """Accumulate LeRobot v3.0 (3, 1, 1) RGB stats in [0, 1] online during encoding (<5ms total)."""
+
+    def __init__(self, *, max_samples: int = 48, total_expected_frames: int = 0):
+        self.max_samples = max(1, int(max_samples))
+        self.stride = max(1, int(total_expected_frames) // self.max_samples) if total_expected_frames > self.max_samples else 1
+        self._min = np.array([1.0, 1.0, 1.0], dtype=np.float64)
+        self._max = np.array([0.0, 0.0, 0.0], dtype=np.float64)
+        self._sum = np.zeros(3, dtype=np.float64)
+        self._sq_sum = np.zeros(3, dtype=np.float64)
+        self.sampled = 0
+
+    def should_sample(self, frame_index: int) -> bool:
+        return self.sampled < self.max_samples and (frame_index % self.stride == 0)
+
+    def add_rgb(self, rgb: np.ndarray) -> None:
+        if self.sampled >= self.max_samples:
+            return
+        arr = np.asarray(rgb, dtype=np.float64) / 255.0
+        if arr.ndim != 3 or arr.shape[2] < 3:
+            return
+        if arr.shape[2] > 3:
+            arr = arr[:, :, :3]
+        self._min = np.minimum(self._min, arr.min(axis=(0, 1)))
+        self._max = np.maximum(self._max, arr.max(axis=(0, 1)))
+        self._sum += arr.mean(axis=(0, 1))
+        self._sq_sum += (arr * arr).mean(axis=(0, 1))
+        self.sampled += 1
+
+    def finalize(self) -> dict[str, Any]:
+        if self.sampled == 0:
+            return {
+                "min": [[[0.0]], [[0.0]], [[0.0]]],
+                "max": [[[1.0]], [[1.0]], [[1.0]]],
+                "mean": [[[0.5]], [[0.5]], [[0.5]]],
+                "std": [[[0.25]], [[0.25]], [[0.25]]],
+                "count": [0],
+            }
+        mean = self._sum / self.sampled
+        var = np.maximum(0.0, (self._sq_sum / self.sampled) - (mean * mean))
+        std = np.sqrt(var)
+
+        def _nest(v: np.ndarray) -> list[list[list[float]]]:
+            return [[[round(float(x), 6)]] for x in v]
+
         return {
-            "min": [[[0.0]], [[0.0]], [[0.0]]],
-            "max": [[[1.0]], [[1.0]], [[1.0]]],
-            "mean": [[[0.5]], [[0.5]], [[0.5]]],
-            "std": [[[0.25]], [[0.25]], [[0.25]]],
-            "count": [0],
+            "min": _nest(self._min),
+            "max": _nest(self._max),
+            "mean": _nest(mean),
+            "std": _nest(std),
+            "count": [self.sampled],
         }
+
+
+def _sample_video_rgb_stats(video_paths: list[Path], max_frames_total: int = 48) -> dict[str, Any]:
+    """Compute LeRobot v3.0 (3, 1, 1) RGB stats in [0, 1] via keyframe-seek sparse sampling."""
+    unique_paths = [p for p in dict.fromkeys(video_paths) if p.is_file()]
+    acc = OnlineRgbStatsAccumulator(max_samples=max_frames_total, total_expected_frames=max_frames_total)
+    if not unique_paths:
+        return acc.finalize()
     per_file = max(2, max_frames_total // max(1, len(unique_paths)))
-    c_min = np.array([1.0, 1.0, 1.0], dtype=np.float64)
-    c_max = np.array([0.0, 0.0, 0.0], dtype=np.float64)
-    c_sum = np.zeros(3, dtype=np.float64)
-    c_sq_sum = np.zeros(3, dtype=np.float64)
-    sampled = 0
 
     for vp in unique_paths[:16]:
         try:
             with av.open(str(vp)) as container:
+                if not container.streams.video:
+                    continue
                 stream = container.streams.video[0]
                 total_f = int(stream.frames or 0)
-                stride = max(1, total_f // per_file) if total_f > per_file else 1
+                tb = float(stream.time_base) if stream.time_base else 0.0
+                dur = 0.0
+                if stream.duration and tb > 0:
+                    dur = float(stream.duration) * tb
+                elif container.duration:
+                    dur = float(container.duration) / 1_000_000.0
+
                 taken = 0
-                for idx, frame in enumerate(container.decode(stream)):
-                    if idx % stride != 0:
-                        continue
-                    arr = frame.to_ndarray(format="rgb24").astype(np.float64) / 255.0
-                    c_min = np.minimum(c_min, arr.min(axis=(0, 1)))
-                    c_max = np.maximum(c_max, arr.max(axis=(0, 1)))
-                    c_sum += arr.mean(axis=(0, 1))
-                    c_sq_sum += (arr * arr).mean(axis=(0, 1))
-                    sampled += 1
-                    taken += 1
-                    if taken >= per_file or sampled >= max_frames_total:
-                        break
+                use_seek = dur > 1.0 and tb > 0 and (total_f == 0 or total_f > per_file * 4)
+                if use_seek:
+                    seen_pts: set[int] = set()
+                    for k in range(per_file):
+                        if acc.sampled >= max_frames_total:
+                            break
+                        target_ts = (dur * k) / max(1, per_file)
+                        try:
+                            container.seek(int(target_ts / tb), stream=stream, backward=True, any_frame=False)
+                        except av.error.FFmpegError:
+                            break
+                        for frame in container.decode(stream):
+                            if frame.pts is not None and int(frame.pts) in seen_pts:
+                                break
+                            if frame.pts is not None:
+                                seen_pts.add(int(frame.pts))
+                            acc.add_rgb(frame.to_ndarray(format="rgb24"))
+                            taken += 1
+                            break
+
+                # Fallback to sequential strided scan for very short videos or unseekable streams
+                if taken == 0 and acc.sampled < max_frames_total:
+                    try:
+                        container.seek(0, stream=stream)
+                    except av.error.FFmpegError:
+                        pass
+                    stride = max(1, total_f // per_file) if total_f > per_file else 1
+                    for idx, frame in enumerate(container.decode(stream)):
+                        if idx % stride != 0:
+                            continue
+                        acc.add_rgb(frame.to_ndarray(format="rgb24"))
+                        taken += 1
+                        if taken >= per_file or acc.sampled >= max_frames_total:
+                            break
         except Exception:
             continue
-        if sampled >= max_frames_total:
+        if acc.sampled >= max_frames_total:
             break
 
-    if sampled == 0:
-        return {
-            "min": [[[0.0]], [[0.0]], [[0.0]]],
-            "max": [[[1.0]], [[1.0]], [[1.0]]],
-            "mean": [[[0.5]], [[0.5]], [[0.5]]],
-            "std": [[[0.25]], [[0.25]], [[0.25]]],
-            "count": [0],
-        }
-    mean = c_sum / sampled
-    var = np.maximum(0.0, (c_sq_sum / sampled) - (mean * mean))
-    std = np.sqrt(var)
-
-    def _nest(v: np.ndarray) -> list[list[list[float]]]:
-        return [[[round(float(x), 6)]] for x in v]
-
-    return {
-        "min": _nest(c_min),
-        "max": _nest(c_max),
-        "mean": _nest(mean),
-        "std": _nest(std),
-        "count": [sampled],
-    }
+    return acc.finalize()
 
 
 def compute_lerobot_stats(
     *,
     target_root: Path,
     cameras: list[str],
-    all_state: list[list[float]],
-    all_action: list[list[float]],
-    all_ts: list[float],
-    all_frame_idx: list[int],
-    all_ep_idx: list[int],
-    all_index: list[int],
-    all_task_idx: list[int],
+    all_state: list[list[float]] | np.ndarray,
+    all_action: list[list[float]] | np.ndarray,
+    all_ts: list[float] | np.ndarray,
+    all_frame_idx: list[int] | np.ndarray,
+    all_ep_idx: list[int] | np.ndarray,
+    all_index: list[int] | np.ndarray,
+    all_task_idx: list[int] | np.ndarray,
     state_names: list[str] | None = None,
     action_names: list[str] | None = None,
+    precomputed_camera_stats: dict[str, dict[str, Any]] | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Compute complete LeRobot v3.0 / OpenPI meta/stats.json plus zero-variance NaN warnings."""
-    state_mat = np.asarray(all_state, dtype=np.float32) if all_state else np.zeros((0, 0), dtype=np.float32)
-    action_mat = np.asarray(all_action, dtype=np.float32) if all_action else np.zeros((0, 0), dtype=np.float32)
+    if isinstance(all_state, np.ndarray):
+        state_mat = all_state.astype(np.float32, copy=False)
+    else:
+        state_mat = np.asarray(all_state, dtype=np.float32) if all_state else np.zeros((0, 0), dtype=np.float32)
+    if isinstance(all_action, np.ndarray):
+        action_mat = all_action.astype(np.float32, copy=False)
+    else:
+        action_mat = np.asarray(all_action, dtype=np.float32) if all_action else np.zeros((0, 0), dtype=np.float32)
 
     state_stats, state_zero = _compute_vector_stats(state_mat)
     action_stats, action_zero = _compute_vector_stats(action_mat)
@@ -206,7 +267,11 @@ def compute_lerobot_stats(
         "task_index": _compute_scalar_stats(all_task_idx),
     }
 
+    precomputed = precomputed_camera_stats or {}
     for cam in cameras:
+        if cam in precomputed:
+            stats[cam] = precomputed[cam]
+            continue
         cam_dir = target_root / "videos" / cam / "chunk-000"
         mp4s = sorted(cam_dir.glob("file-*.mp4")) if cam_dir.is_dir() else []
         stats[cam] = _sample_video_rgb_stats(mp4s)
@@ -301,6 +366,7 @@ def _encode_trimmed_video_segment(
     global_frame_offset: int,
     target_width: int,
     target_height: int,
+    stats_acc: OnlineRgbStatsAccumulator | None = None,
 ) -> int:
     """Decode [trim_in..trim_out] frames from src_path and mux into physical output MP4."""
     needed_count = trim_out - trim_in + 1
@@ -317,6 +383,7 @@ def _encode_trimmed_video_segment(
             except av.error.FFmpegError:
                 in_container.seek(0, stream=in_stream)
 
+        out_tb = out_stream.codec_context.time_base or Fraction(1, max(1, int(round(fps))))
         eps_tol = 1e-4
         win_start_ts = seg_start + (trim_in / max(fps, 1.0))
         for frame in in_container.decode(in_stream):
@@ -329,11 +396,12 @@ def _encode_trimmed_video_segment(
                 break
             if written >= needed_count:
                 break
-            rgb = frame.to_ndarray(format="rgb24")
-            out_frame = av.VideoFrame.from_ndarray(rgb, format="rgb24")
-            if out_frame.width != target_width or out_frame.height != target_height:
-                out_frame = out_frame.reformat(width=target_width, height=target_height, format="yuv420p")
+            out_frame = frame.reformat(width=target_width, height=target_height, format="yuv420p")
+            out_frame.pict_type = 0
+            out_frame.time_base = out_tb
             out_frame.pts = global_frame_offset + written
+            if stats_acc is not None and stats_acc.should_sample(global_frame_offset + written):
+                stats_acc.add_rgb(out_frame.to_ndarray(format="rgb24"))
             for pkt in out_stream.encode(out_frame):
                 container.mux(pkt)
             written += 1

@@ -197,7 +197,9 @@ def _rgb_to_jpeg(rgb: np.ndarray, quality: int = 85) -> bytes:
 
 def _bytes_to_rgb(raw: bytes) -> np.ndarray:
     with Image.open(io.BytesIO(raw)) as img:
-        return np.asarray(img.convert("RGB"), dtype=np.uint8)
+        if img.mode != "RGB":
+            img = img.convert("RGB")
+        return np.asarray(img, dtype=np.uint8)
 
 
 def _normalize_rgb_frame(arr: np.ndarray) -> np.ndarray:

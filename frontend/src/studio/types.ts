@@ -205,6 +205,18 @@ export interface OpenProgressResponse {
   detail: string;
 }
 
+export interface ExportProgressResponse {
+  active: boolean;
+  stage: string;
+  completed: number;
+  total: number;
+  completed_frames: number;
+  total_frames: number;
+  fps: number;
+  eta_seconds: number;
+  detail: string;
+}
+
 export interface StudioHealthResponse {
   ok: boolean;
   version: string;

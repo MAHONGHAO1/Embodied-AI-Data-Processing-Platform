@@ -1,5 +1,15 @@
 # 变更记录
 
+## v1.6.1（2026-12-09）· 多相机并行导出流水线、在线 RGB 统计加速与实时导出进度条
+
+- **帧型/视频源导出算子全链路提速（零新增第三方依赖，`export_pipeline.py` + `exporter.py` + `lerobot_stats.py`）**：
+  - **消除导出后全量重解码算 `stats.json`**：新增 `OnlineRgbStatsAccumulator`，在物理编码循环内顺手按步长抽样累计 RGB 均值/方差/极值（耗时从数秒~数分钟降至 `< 15 ms`）；逻辑导出与合并场景 `_sample_video_rgb_stats` 改用 keyframe `seek()` 稀疏跳采，彻底告别长视频 $O(N)$ 全量顺序解码；
+  - **单次打开 HDF5 零锁争抢 + 多相机并行解码与 H.264 编码**：逐帧 HDF5 每帧仅 open/close 1 次读取全路相机，多帧 HDF5 每轨迹仅 open 1 次；主线程零 `libhdf5` 锁争抢将紧凑原始载荷直接送入每路相机独立后台线程（有界队列 `maxsize=32`）并行完成零冗余 JPEG 解码（仅非 RGB 时 `convert("RGB")`）+ `libx264`（默认 `preset=veryfast`，支持 `ROBODATA_VIDEO_PRESET` 覆盖）编码，实测 4×100×4 路 640×480 逐帧 HDF5 端到端导出提速 **2.9×–3.5×**（`15.7 s → 4.45 s` / `359` 相机帧/秒），且缓冲内存降低 25 倍；
+  - **物理重切零 `YUV→RGB→YUV` 往返 + Parquet 向量化写盘**：`_encode_trimmed_video_segment` 直接 `frame.reformat(..., format="yuv420p")` 并重置 `out_frame.time_base` 对齐输出流，视频源物理重切同步多相机并行；`observation.state` / `action` 改用 `pa.ListArray.from_arrays` 零 Python 循环写入。
+- **实时导出进度条与跨盘拷贝预警（`GET /api/studio/sessions/{id}/export-progress` + `StepExportPage`）**：
+  - 后端正式接通 `progress_cb` 节流回调，实时汇报阶段、已完成轨迹/帧数、当前编码帧率（帧/秒）与预计剩余时间（ETA）；
+  - 前端导出页每 400 ms 轮询展示实时进度条，并在 Windows 逻辑导出源/目标盘符不同时提前提示跨盘将退化为文件拷贝。
+
 ## v1.6.0（2026-12-09）· 纯 Python RLDS / ROS 1 Bag 免依赖直读、第 3 层任务成败语义初筛与 3D 双臂/真机策略闭环消融
 
 - **六大主流具身格式大满贯：新增纯 Python RLDS（Open X-Embodiment TFRecord）与 ROS 1 `.bag` 只读导入器**：

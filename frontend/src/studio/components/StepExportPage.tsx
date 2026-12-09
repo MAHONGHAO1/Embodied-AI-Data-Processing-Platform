@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -21,9 +21,10 @@ import {
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { cn } from '../../lib/utils';
+import { studioApi } from '../api';
 import { useI18n } from '../i18n';
 import { generateHtmlQualityReport } from '../quality';
-import type { DatasetInsights, ExportResponse, StudioSessionSnapshot } from '../types';
+import type { DatasetInsights, ExportProgressResponse, ExportResponse, StudioSessionSnapshot } from '../types';
 import { DirectoryBrowserModal } from './DirectoryBrowserModal';
 
 interface StepExportPageProps {
@@ -67,9 +68,57 @@ export function StepExportPage({
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [browseOpen, setBrowseOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [exportProg, setExportProg] = useState<ExportProgressResponse | null>(null);
   const [error, setError] = useState('');
   const [copiedPath, setCopiedPath] = useState(false);
   const [copiedCli, setCopiedCli] = useState(false);
+
+  useEffect(() => {
+    if (!exporting) {
+      setExportProg(null);
+      return;
+    }
+    let alive = true;
+    const poll = () => {
+      studioApi
+        .exportProgress(session.session_id)
+        .then((p) => {
+          if (alive && p && typeof p.active === 'boolean') setExportProg(p);
+        })
+        .catch(() => {});
+    };
+    poll();
+    const timer = window.setInterval(poll, 400);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [exporting, session.session_id]);
+
+  const effectiveTargetPath = outputDir.trim() || defaultExportRoot;
+  const extractWinDrive = (p: string): string | null => {
+    const m = /^([a-zA-Z]):[\\/]/.exec(p.trim());
+    return m ? m[1].toUpperCase() : null;
+  };
+  const srcDrive = extractWinDrive(session.root_path || '');
+  const dstDrive = extractWinDrive(effectiveTargetPath || '');
+  const willCrossDriveCopy = !isFrameSource && mode === 'logical' && Boolean(srcDrive && dstDrive && srcDrive !== dstDrive);
+
+  const exportPct =
+    exportProg && exportProg.total_frames > 0
+      ? Math.min(100, Math.round((exportProg.completed_frames / exportProg.total_frames) * 100))
+      : exportProg && exportProg.total > 0
+        ? Math.min(100, Math.round((exportProg.completed / exportProg.total) * 100))
+        : 0;
+
+  const formatExportStage = (stage: string): string => {
+    if (stage === 'preparing') return t('准备导出计划…', 'Preparing export plan…');
+    if (stage === 'exporting') return isFrameSource || mode === 'physical' ? t('并行编码视频…', 'Encoding videos in parallel…') : t('写入轨迹文件…', 'Writing episodes…');
+    if (stage === 'writing_parquet') return t('写入 Parquet 与元数据…', 'Writing Parquet & metadata…');
+    if (stage === 'computing_stats') return t('计算统计量 stats.json…', 'Computing stats.json…');
+    if (stage === 'verifying') return t('校验视频 PTS 时间戳…', 'Verifying video PTS…');
+    return t('正在打包导出…', 'Exporting…');
+  };
 
   const s = session.summary;
   const hasSegments = (s.segmented_episodes ?? 0) > 0;
@@ -523,6 +572,18 @@ export function StepExportPage({
                     </div>
                   )}
 
+                  {willCrossDriveCopy && (
+                    <div className="flex items-start gap-2 rounded-lg border border-amber-300/70 bg-[var(--warn-soft)] px-3 py-2 text-[11px] text-[var(--warn)]">
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      <span>
+                        {t(
+                          `源数据位于 ${srcDrive}: 盘，导出目录位于 ${dstDrive}: 盘：跨盘无法使用零拷贝硬链接，将自动回退为安全文件拷贝；如需秒级导出请将导出目录选在 ${srcDrive}: 盘。`,
+                          `Source is on ${srcDrive}: while export target is on ${dstDrive}: — cross-drive hardlinks fall back to full file copy. Pick a folder on ${srcDrive}: for instant export.`,
+                        )}
+                      </span>
+                    </div>
+                  )}
+
                   <Button
                     variant="default"
                     size="lg"
@@ -532,9 +593,50 @@ export function StepExportPage({
                   >
                     {exporting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
                     <span>
-                      {exporting ? t('正在打包导出…', 'Exporting…') : t(`一键导出 ${plannedEpisodes} 条干净数据集`, `Export ${plannedEpisodes} Clean Episodes`)}
+                      {exporting
+                        ? exportPct > 0
+                          ? `${formatExportStage(exportProg?.stage || 'exporting')} (${exportPct}%)`
+                          : t('正在打包导出…', 'Exporting…')
+                        : t(`一键导出 ${plannedEpisodes} 条干净数据集`, `Export ${plannedEpisodes} Clean Episodes`)}
                     </span>
                   </Button>
+
+                  {exporting && (
+                    <div className="rounded-lg border border-indigo-200/80 bg-indigo-50/40 dark:border-indigo-500/30 dark:bg-indigo-500/10 px-3.5 py-2.5 space-y-1.5">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-medium text-[var(--fg-primary)]">
+                          {formatExportStage(exportProg?.stage || 'preparing')}
+                        </span>
+                        <span className="font-mono text-[11px] text-indigo-700 dark:text-indigo-300">
+                          {exportPct}%
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-indigo-200/60 dark:bg-indigo-950/60">
+                        <div
+                          className="h-full rounded-full bg-indigo-600 dark:bg-indigo-400 transition-all duration-300"
+                          style={{ width: `${Math.max(4, exportPct)}%` }}
+                        />
+                      </div>
+                      {exportProg && (exportProg.total_frames > 0 || exportProg.total > 0) && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-[var(--fg-muted)]">
+                          <span>
+                            {t(
+                              `轨迹 ${exportProg.completed}/${exportProg.total} · 帧 ${exportProg.completed_frames}/${exportProg.total_frames}`,
+                              `Eps ${exportProg.completed}/${exportProg.total} · Frames ${exportProg.completed_frames}/${exportProg.total_frames}`,
+                            )}
+                          </span>
+                          <span>
+                            {exportProg.fps > 0
+                              ? t(
+                                  `${exportProg.fps} 帧/秒${exportProg.eta_seconds > 0.5 ? ` · 预计剩 ${Math.ceil(exportProg.eta_seconds)} 秒` : ''}`,
+                                  `${exportProg.fps} fps${exportProg.eta_seconds > 0.5 ? ` · ETA ${Math.ceil(exportProg.eta_seconds)}s` : ''}`,
+                                )
+                              : ''}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </section>
               )}
 

@@ -2,6 +2,7 @@ import type {
   BeforeAfterSummary,
   DatasetInsights,
   DecisionState,
+  ExportProgressResponse,
   ExportResponse,
   FieldMapping,
   FsBrowseResponse,
@@ -134,6 +135,11 @@ export const studioApi = {
         method: 'POST',
         body: JSON.stringify(payload),
       },
+    ),
+
+  exportProgress: (sessionId: string) =>
+    requestJson<ExportProgressResponse>(
+      `/api/studio/sessions/${encodeURIComponent(sessionId)}/export-progress`,
     ),
 
   exportDataset: (

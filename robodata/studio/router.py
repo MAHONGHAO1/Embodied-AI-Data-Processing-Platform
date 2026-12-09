@@ -436,6 +436,11 @@ def run_batch_action(session_id: str, request: BatchActionRequest):
         raise HTTPException(status_code=422, detail=explain_error(exc)) from exc
 
 
+@router.get("/sessions/{session_id}/export-progress")
+def get_export_progress(session_id: str):
+    return get_studio_manager().get_export_progress(session_id)
+
+
 @router.post("/sessions/{session_id}/export")
 async def export_dataset(session_id: str, request: ExportRequest):
     manager = get_studio_manager()
