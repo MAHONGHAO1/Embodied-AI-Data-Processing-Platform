@@ -1,4 +1,4 @@
-import { Check, Database, Layers, Moon, Settings, SlidersHorizontal, Sun, Zap } from 'lucide-react';
+import { Bot, Check, Database, Layers, Moon, Settings, SlidersHorizontal, Sun, Zap } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { cn } from '../../lib/utils';
 import { useI18n } from '../i18n';
@@ -16,6 +16,7 @@ interface SimpleTopBarProps {
   onSwitchToPro: () => void;
   onOpenBatchClick?: () => void;
   onOpenCatalogClick?: () => void;
+  onOpenVlmClick?: () => void;
   onOpenSettingsClick?: () => void;
 }
 
@@ -48,6 +49,7 @@ export function SimpleTopBar({
   onSwitchToPro,
   onOpenBatchClick,
   onOpenCatalogClick,
+  onOpenVlmClick,
   onOpenSettingsClick,
 }: SimpleTopBarProps) {
   const { lang, toggleLang, t } = useI18n();
@@ -167,6 +169,19 @@ export function SimpleTopBar({
 
         {/* Right Controls */}
         <div className="flex shrink-0 items-center gap-1.5">
+          {onOpenVlmClick && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={onOpenVlmClick}
+              title={t('VLM AI 数据助手（语义检索、视觉复核、自动切分子任务）', 'VLM AI Assistant (Search, Triage, Auto-Segment)')}
+              className="h-8 gap-1.5 px-2 text-xs"
+            >
+              <Bot className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+              <span className="hidden lg:inline">{t('AI 助手', 'AI')}</span>
+            </Button>
+          )}
+
           {onOpenCatalogClick && (
             <Button
               variant="ghost"

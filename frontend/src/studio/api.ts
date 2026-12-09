@@ -27,6 +27,10 @@ import type {
   SubtaskSegment,
   Trajectory3DResponse,
   TransformSpec,
+  VlmAutoSegmentResponse,
+  VlmSearchResponse,
+  VlmTestResponse,
+  VlmTriageResponse,
 } from './types';
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -279,6 +283,26 @@ export const studioApi = {
   deleteCatalogAsset: (assetId: string) =>
     requestJson<{ removed: string; path: string }>(`/api/studio/catalog/${encodeURIComponent(assetId)}`, {
       method: 'DELETE',
+    }),
+
+  testVlm: () => requestJson<VlmTestResponse>('/api/studio/vlm/test', { method: 'POST' }),
+
+  vlmTriage: (sessionId: string, episodeIndex: number, camera?: string) =>
+    requestJson<VlmTriageResponse>(`/api/studio/sessions/${encodeURIComponent(sessionId)}/vlm/triage`, {
+      method: 'POST',
+      body: JSON.stringify({ episode_index: episodeIndex, camera }),
+    }),
+
+  vlmAutoSegment: (sessionId: string, episodeIndex: number, camera?: string) =>
+    requestJson<VlmAutoSegmentResponse>(`/api/studio/sessions/${encodeURIComponent(sessionId)}/vlm/auto-segment`, {
+      method: 'POST',
+      body: JSON.stringify({ episode_index: episodeIndex, camera }),
+    }),
+
+  vlmSearch: (sessionId: string, query: string, limit = 20) =>
+    requestJson<VlmSearchResponse>(`/api/studio/sessions/${encodeURIComponent(sessionId)}/vlm/search`, {
+      method: 'POST',
+      body: JSON.stringify({ query, limit }),
     }),
 
   probeMerge: (sources: string[]) =>

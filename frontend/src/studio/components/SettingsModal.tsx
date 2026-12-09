@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  Bot,
   CheckCircle2,
   Cpu,
   FolderSearch,
@@ -21,7 +22,7 @@ import { useI18n } from '../i18n';
 import type { AccelModeOption, StudioSettings, StudioSettingsResponse } from '../types';
 import { DirectoryBrowserModal } from './DirectoryBrowserModal';
 
-type SettingsTab = 'hardware' | 'export' | 'inspect' | 'source' | 'appearance';
+type SettingsTab = 'hardware' | 'export' | 'inspect' | 'source' | 'vlm' | 'appearance';
 
 interface SettingsModalProps {
   open: boolean;
@@ -46,6 +47,8 @@ export function SettingsModal({
   const [data, setData] = useState<StudioSettingsResponse | null>(null);
   const [draft, setDraft] = useState<StudioSettings | null>(null);
   const [hfTokenInput, setHfTokenInput] = useState('');
+  const [vlmKeyInput, setVlmKeyInput] = useState('');
+  const [testingVlm, setTestingVlm] = useState(false);
   const [minFramesInput, setMinFramesInput] = useState('16');
   const [browseOpen, setBrowseOpen] = useState(false);
   const [notice, setNotice] = useState('');
@@ -58,6 +61,7 @@ export function SettingsModal({
     setError('');
     setNotice('');
     setHfTokenInput('');
+    setVlmKeyInput('');
     studioApi
       .getSettings()
       .then((res) => {
@@ -78,8 +82,8 @@ export function SettingsModal({
     };
   }, [open]);
 
-  const handleSave = async (extra?: Record<string, unknown>) => {
-    if (!draft) return;
+  const handleSave = async (extra?: Record<string, unknown>): Promise<boolean> => {
+    if (!draft) return false;
     setSaving(true);
     setError('');
     setNotice('');
@@ -96,7 +100,11 @@ export function SettingsModal({
         default_ui_mode: draft.default_ui_mode,
         auto_save_html_report: draft.auto_save_html_report,
         auto_open_export_folder: draft.auto_open_export_folder,
+        vlm_enabled: Boolean(draft.vlm_enabled),
+        vlm_base_url: draft.vlm_base_url || '',
+        vlm_model: draft.vlm_model || '',
         ...(hfTokenInput.trim() ? { hf_token: hfTokenInput.trim() } : {}),
+        ...(vlmKeyInput.trim() ? { vlm_api_key: vlmKeyInput.trim() } : {}),
         ...(extra || {}),
       };
       const updated = await studioApi.patchSettings(payload);
@@ -104,10 +112,13 @@ export function SettingsModal({
       setDraft(updated.settings);
       setMinFramesInput(String(updated.settings.default_min_frames ?? 16));
       setHfTokenInput('');
+      setVlmKeyInput('');
       onSettingsSaved(updated);
       setNotice(t('设置已保存并生效', 'Settings saved'));
+      return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : t('保存失败', 'Failed to save settings'));
+      return false;
     } finally {
       setSaving(false);
     }
@@ -128,11 +139,28 @@ export function SettingsModal({
     }
   };
 
+  const handleTestVlm = async () => {
+    setTestingVlm(true);
+    setError('');
+    setNotice('');
+    try {
+      const saved = await handleSave();
+      if (!saved) return;
+      const res = await studioApi.testVlm();
+      setNotice(t(`VLM 连通成功！模型 ${res.model} · 延迟 ${res.latency_ms} ms`, `VLM connected (${res.model} · ${res.latency_ms} ms)`));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('VLM 连通测试失败', 'VLM connection test failed'));
+    } finally {
+      setTestingVlm(false);
+    }
+  };
+
   const tabs: Array<{ id: SettingsTab; label: string; icon: typeof Cpu }> = [
     { id: 'hardware', label: t('硬件与加速', 'Hardware & Accel'), icon: Cpu },
     { id: 'export', label: t('导出与存储', 'Export & Storage'), icon: HardDrive },
     { id: 'inspect', label: t('质检默认', 'Inspection'), icon: SlidersHorizontal },
     { id: 'source', label: t('数据源与镜像', 'Hub & Mirror'), icon: Globe },
+    { id: 'vlm', label: t('VLM AI 助手', 'VLM Assistant'), icon: Bot },
     { id: 'appearance', label: t('外观与联动', 'Appearance'), icon: Palette },
   ];
 
@@ -467,6 +495,103 @@ export function SettingsModal({
                         <p className="text-[11px] text-[var(--fg-muted)]">
                           {t('仅保存在本机用户配置目录，永不写入导出报告或上传至任何第三方服务器。', 'Stored locally only; never written into reports or logs.')}
                         </p>
+                      </div>
+                    </div>
+                  )}
+
+                  {tab === 'vlm' && (
+                    <div className="space-y-4 text-xs">
+                      <label className="flex items-center justify-between rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3 cursor-pointer">
+                        <div>
+                          <div className="font-semibold text-[var(--fg-primary)]">{t('启用外部 / 本地 VLM 视觉大模型', 'Enable Pluggable VLM Assistant')}</div>
+                          <div className="text-[11px] text-[var(--fg-muted)]">
+                            {t('兼容 OpenAI Chat Completions 协议（本地 Ollama / vLLM / Qwen-VL / Gemini）；未启用时自动使用离线运动学启发式降级。', 'OpenAI-compatible REST (Ollama, vLLM, Qwen-VL, Gemini). Falls back cleanly to offline heuristics when disabled.')}
+                          </div>
+                        </div>
+                        <input
+                          type="checkbox"
+                          checked={Boolean(draft.vlm_enabled)}
+                          onChange={(e) => setDraft({ ...draft, vlm_enabled: e.target.checked })}
+                          className="accent-indigo-600 ml-3"
+                        />
+                      </label>
+
+                      <div className="space-y-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-1">
+                          <label className="font-semibold text-[var(--fg-primary)]">{t('OpenAI 兼容接口地址 (Base URL)', 'OpenAI-Compatible Base URL')}</label>
+                          <div className="flex gap-1">
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="xs"
+                              onClick={() => setDraft({ ...draft, vlm_enabled: true, vlm_base_url: 'http://127.0.0.1:11434/v1', vlm_model: 'qwen2.5vl' })}
+                            >
+                              Ollama 本地
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="xs"
+                              onClick={() => setDraft({ ...draft, vlm_enabled: true, vlm_base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1', vlm_model: 'qwen-vl-max' })}
+                            >
+                              Qwen-VL
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="xs"
+                              onClick={() => setDraft({ ...draft, vlm_enabled: true, vlm_base_url: 'https://generativelanguage.googleapis.com/v1beta/openai', vlm_model: 'gemini-2.5-flash' })}
+                            >
+                              Gemini
+                            </Button>
+                          </div>
+                        </div>
+                        <Input
+                          value={draft.vlm_base_url || ''}
+                          onChange={(e) => setDraft({ ...draft, vlm_base_url: e.target.value })}
+                          placeholder="http://127.0.0.1:11434/v1 或 https://api.openai.com/v1"
+                          className="h-9 text-xs"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-3">
+                        <div className="space-y-1.5">
+                          <label className="font-semibold text-[var(--fg-primary)]">{t('模型名称 (Model)', 'Model Name')}</label>
+                          <Input
+                            value={draft.vlm_model || ''}
+                            onChange={(e) => setDraft({ ...draft, vlm_model: e.target.value })}
+                            placeholder="qwen2.5vl / gemini-2.5-flash"
+                            className="h-9 text-xs"
+                          />
+                        </div>
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between">
+                            <label className="font-semibold text-[var(--fg-primary)]">{t('API 密钥（本地可留空）', 'API Key (optional for local)')}</label>
+                            {draft.vlm_api_key_set && (
+                              <Button type="button" variant="ghost" size="xs" onClick={() => void handleSave({ clear_vlm_api_key: true })}>
+                                {t('清除', 'Clear')}
+                              </Button>
+                            )}
+                          </div>
+                          <Input
+                            type="password"
+                            value={vlmKeyInput}
+                            onChange={(e) => setVlmKeyInput(e.target.value)}
+                            placeholder={
+                              draft.vlm_api_key_set
+                                ? t(`已配置：${draft.vlm_api_key_masked}`, `Configured: ${draft.vlm_api_key_masked}`)
+                                : 'sk-...'
+                            }
+                            className="h-9 text-xs"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="flex justify-end">
+                        <Button type="button" variant="outline" size="xs" disabled={saving || testingVlm || !draft.vlm_base_url || !draft.vlm_model} onClick={() => void handleTestVlm()}>
+                          {testingVlm ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Zap className="h-3.5 w-3.5" />}
+                          <span>{t('保存并测试 VLM 连通性', 'Save & Test Connection')}</span>
+                        </Button>
                       </div>
                     </div>
                   )}

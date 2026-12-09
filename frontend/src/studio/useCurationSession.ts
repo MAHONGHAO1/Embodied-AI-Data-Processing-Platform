@@ -410,6 +410,27 @@ export function useCurationSession({
     [session, showToast, tr],
   );
 
+  const handleApplySegments = useCallback(
+    async (episodeIndex: number, nextSegments: SubtaskSegment[]) => {
+      if (!session) return;
+      const targetSessionId = session.session_id;
+      const key = String(episodeIndex);
+      const prevSegs = session.recipe.segments?.[key] ?? null;
+      const res = await studioApi.patchCuration(targetSessionId, {
+        segments: { [key]: nextSegments },
+      });
+      if (res?.recipe && res?.summary) {
+        setUndoStack((stack) => [...stack.slice(-24), { segments: { [key]: prevSegs } }]);
+        setSession((prev) =>
+          prev && prev.session_id === targetSessionId
+            ? { ...prev, recipe: res.recipe, summary: res.summary }
+            : prev,
+        );
+      }
+    },
+    [session],
+  );
+
   const handleTrimChange = useCallback(
     (next: [number, number] | null) => {
       void applyCurationPatch({ trims: { [String(selectedEp)]: next } });
@@ -715,6 +736,7 @@ export function useCurationSession({
     handleUpdateSegmentTask,
     handleDeleteSegment,
     handleClearSegments,
+    handleApplySegments,
     handleBatchRelabel,
     handleTrimChange,
     handleSetTrimIn,

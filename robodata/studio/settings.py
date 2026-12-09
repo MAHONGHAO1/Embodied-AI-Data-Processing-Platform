@@ -8,7 +8,9 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -41,6 +43,10 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "default_ui_mode": "simple",
     "auto_save_html_report": True,
     "auto_open_export_folder": False,
+    "vlm_enabled": False,
+    "vlm_base_url": "",
+    "vlm_model": "",
+    "vlm_api_key": "",
 }
 
 
@@ -68,31 +74,104 @@ def _mask_secret(token: str) -> str:
     return f"{t[:4]}••••{t[-4:]}"
 
 
+_NON_CANONICAL_NUMERIC_HOST_RE = re.compile(r"^(?:0x[0-9a-f]+|0[0-7]+|\d+)(?:\.(?:0x[0-9a-f]+|0[0-7]+|\d+)){0,3}$", re.IGNORECASE)
+
+
+def is_public_global_ip(raw_ip: str) -> bool:
+    """Return True iff raw_ip is a strictly global public IP (unwrapping IPv6-mapped/6to4/Teredo)."""
+    clean = raw_ip.strip().split("%", 1)[0]
+    try:
+        ip = ipaddress.ip_address(clean)
+    except ValueError:
+        return False
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+        elif ip.sixtofour is not None:
+            ip = ip.sixtofour
+        elif ip.teredo is not None:
+            return is_public_global_ip(str(ip.teredo[1]))
+    return bool(
+        ip.is_global
+        and not ip.is_private
+        and not ip.is_loopback
+        and not ip.is_link_local
+        and not ip.is_multicast
+        and not ip.is_reserved
+        and not ip.is_unspecified
+    )
+
+
+def _validate_outbound_url(raw: str, *, label: str, allow_local_http: bool) -> str:
+    url = raw.strip().rstrip("/")
+    if not url:
+        return ""
+    parsed = urlparse(url)
+    allowed_schemes = {"http", "https"} if allow_local_http else {"https"}
+    if parsed.scheme not in allowed_schemes or not parsed.netloc or not parsed.hostname:
+        raise ValueError(
+            f"{label} 必须是合法的 https:// 域名" + ("（或本地 http://127.0.0.1）" if allow_local_http else "（禁止明文 http://）")
+        )
+    if parsed.username or parsed.password or "@" in parsed.netloc:
+        raise ValueError(f"{label} 不能包含用户名或密码")
+    if parsed.query or parsed.fragment:
+        raise ValueError(f"{label} 不能包含查询参数或锚点")
+    if any(ch in url for ch in (" ", "\t", "\r", "\n", ";", "&", "|", "`", "$", "'", '"', "<", ">")):
+        raise ValueError(f"{label} 包含非法空白或特殊字符")
+    host = parsed.hostname.strip().lower().rstrip(".")
+    if "%" in host:
+        raise ValueError(f"{label} 不能包含 IPv6 作用域标识")
+    is_local = host in {"127.0.0.1", "localhost", "::1"}
+    allow_local = allow_local_http and is_local
+    if parsed.scheme == "http" and not allow_local:
+        raise ValueError(f"非本机 {label} 必须使用 https://")
+    if not allow_local:
+        if host in {"localhost"} or host.endswith((".localhost", ".local", ".internal")):
+            raise ValueError(f"{label} 不能指向本机或内网域名")
+        try:
+            ipaddress.ip_address(host)
+            if not is_public_global_ip(host):
+                raise ValueError(f"{label} 不能指向私网、回环或云元数据 IP")
+        except ValueError as exc:
+            if label in str(exc):
+                raise
+            # Reject hex/octal/decimal/shorthand IPv4 encodings (e.g. 0xa9fea9fe, 2852039166, 127.1)
+            if _NON_CANONICAL_NUMERIC_HOST_RE.match(host):
+                raise ValueError(f"{label} 禁止使用非标准数字 IP 编码") from None
+    return url
+
+
 def _validate_hf_endpoint(raw: str) -> str:
     """Validate HF mirror endpoint: HTTPS only, no credentials/query/fragment, no SSRF targets."""
-    ep = raw.strip().rstrip("/")
-    if not ep:
-        return ""
-    parsed = urlparse(ep)
-    if parsed.scheme != "https" or not parsed.netloc or not parsed.hostname:
-        raise ValueError("HF 镜像地址必须是合法的 https:// 域名（禁止明文 http://）")
-    if parsed.username or parsed.password or "@" in parsed.netloc:
-        raise ValueError("HF 镜像地址不能包含用户名或密码")
-    if parsed.query or parsed.fragment:
-        raise ValueError("HF 镜像地址不能包含查询参数或锚点")
-    if any(ch in ep for ch in (" ", "\t", "\r", "\n", ";", "&", "|", "`", "$", "'", '"', "<", ">")):
-        raise ValueError("HF 镜像地址包含非法空白或 Shell 特殊字符")
-    host = parsed.hostname.strip().lower().rstrip(".")
-    if host in {"localhost"} or host.endswith((".localhost", ".local", ".internal")):
-        raise ValueError("HF 镜像地址不能指向本机或内网域名")
+    return _validate_outbound_url(raw, label="HF 镜像地址", allow_local_http=False)
+
+
+def validate_vlm_base_url(raw: str) -> str:
+    """Validate OpenAI-compatible VLM base URL: HTTPS for cloud or explicit loopback HTTP for local Ollama/vLLM."""
+    return _validate_outbound_url(raw, label="VLM 接口地址", allow_local_http=True)
+
+
+def verify_resolved_vlm_host(base_url: str) -> None:
+    """Resolve hostname immediately before HTTP request to block DNS-to-private/metadata SSRF."""
+    parsed = urlparse(base_url)
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    is_local = host in {"127.0.0.1", "localhost", "::1"}
     try:
-        ip = ipaddress.ip_address(host)
-        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved or ip.is_unspecified:
-            raise ValueError("HF 镜像地址不能指向私网、回环或云元数据 IP")
-    except ValueError as exc:
-        if "HF 镜像地址" in str(exc):
-            raise
-    return ep
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except OSError:
+        return  # Let requests surface connection/DNS failure cleanly
+    for _fam, _st, _proto, _canon, sockaddr in infos:
+        ip_str = str(sockaddr[0]).split("%", 1)[0]
+        if is_local:
+            try:
+                if not ipaddress.ip_address(ip_str).is_loopback:
+                    raise ValueError(f"本地 VLM 地址 {host} 解析到了非回环 IP ({ip_str})")
+            except ValueError as exc:
+                if "解析到了" in str(exc):
+                    raise
+        elif not is_public_global_ip(ip_str):
+            raise ValueError(f"VLM 域名 {host} 解析到了私网或云元数据 IP ({ip_str})，已出于 SSRF 防护拦截")
 
 
 def _parse_bounded_int(val: Any, *, field: str, lo: int, hi: int) -> int:
@@ -145,6 +224,17 @@ def _sanitize_settings(raw: dict[str, Any]) -> dict[str, Any]:
         out["auto_save_html_report"] = bool(raw["auto_save_html_report"])
     if "auto_open_export_folder" in raw:
         out["auto_open_export_folder"] = bool(raw["auto_open_export_folder"])
+    if "vlm_enabled" in raw:
+        out["vlm_enabled"] = bool(raw["vlm_enabled"])
+    if isinstance(raw.get("vlm_base_url"), str):
+        try:
+            out["vlm_base_url"] = validate_vlm_base_url(raw["vlm_base_url"])
+        except ValueError:
+            out["vlm_base_url"] = ""
+    if isinstance(raw.get("vlm_model"), str):
+        out["vlm_model"] = raw["vlm_model"].strip()[:120]
+    if isinstance(raw.get("vlm_api_key"), str):
+        out["vlm_api_key"] = raw["vlm_api_key"].strip()
     return out
 
 
@@ -252,6 +342,8 @@ def update_settings(patch: dict[str, Any], base_dir: Path | None = None) -> dict
             tok_cleared = True
         elif "hf_token" in patch and patch["hf_token"] is not None:
             tok = str(patch["hf_token"]).strip()
+            if any(ch in tok for ch in ("\r", "\n", "\x00")):
+                raise ValueError("HF_TOKEN 不能包含换行符或控制字符")
             if tok:
                 merged["hf_token"] = tok
         if "default_ui_mode" in patch and patch["default_ui_mode"] is not None:
@@ -263,6 +355,20 @@ def update_settings(patch: dict[str, Any], base_dir: Path | None = None) -> dict
             merged["auto_save_html_report"] = bool(patch["auto_save_html_report"])
         if "auto_open_export_folder" in patch and patch["auto_open_export_folder"] is not None:
             merged["auto_open_export_folder"] = bool(patch["auto_open_export_folder"])
+        if "vlm_enabled" in patch and patch["vlm_enabled"] is not None:
+            merged["vlm_enabled"] = bool(patch["vlm_enabled"])
+        if "vlm_base_url" in patch and patch["vlm_base_url"] is not None:
+            merged["vlm_base_url"] = validate_vlm_base_url(str(patch["vlm_base_url"]))
+        if "vlm_model" in patch and patch["vlm_model"] is not None:
+            merged["vlm_model"] = str(patch["vlm_model"]).strip()[:120]
+        if patch.get("clear_vlm_api_key"):
+            merged["vlm_api_key"] = ""
+        elif "vlm_api_key" in patch and patch["vlm_api_key"] is not None:
+            vk = str(patch["vlm_api_key"]).strip()
+            if any(ch in vk for ch in ("\r", "\n", "\x00")):
+                raise ValueError("VLM API 密钥不能包含换行符或控制字符")
+            if vk:
+                merged["vlm_api_key"] = vk
 
         tmp = path.with_name(f"{path.stem}.{uuid.uuid4().hex[:8]}.tmp")
         payload_bytes = json.dumps(merged, ensure_ascii=False, indent=2).encode("utf-8")
@@ -284,11 +390,14 @@ def update_settings(patch: dict[str, Any], base_dir: Path | None = None) -> dict
 
 
 def public_settings(settings: dict[str, Any]) -> dict[str, Any]:
-    """Return frontend-safe settings dict with HF token strictly masked (never raw secret)."""
+    """Return frontend-safe settings dict with HF token and VLM API key strictly masked (never raw secrets)."""
     tok = str(settings.get("hf_token") or "") or str(os.environ.get("HF_TOKEN") or "")
-    out = {k: v for k, v in settings.items() if k != "hf_token"}
+    vlm_key = str(settings.get("vlm_api_key") or "") or str(os.environ.get("VLM_API_KEY") or "")
+    out = {k: v for k, v in settings.items() if k not in {"hf_token", "vlm_api_key"}}
     out["hf_token_set"] = bool(tok.strip())
     out["hf_token_masked"] = _mask_secret(tok)
+    out["vlm_api_key_set"] = bool(vlm_key.strip())
+    out["vlm_api_key_masked"] = _mask_secret(vlm_key)
     out["effective_export_root"] = resolve_default_export_root(settings)
     return out
 

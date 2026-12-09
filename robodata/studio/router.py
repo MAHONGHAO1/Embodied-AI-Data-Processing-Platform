@@ -126,6 +126,11 @@ class SettingsPatchRequest(BaseModel):
     default_ui_mode: Literal["simple", "pro"] | None = None
     auto_save_html_report: bool | None = None
     auto_open_export_folder: bool | None = None
+    vlm_enabled: bool | None = None
+    vlm_base_url: str | None = None
+    vlm_model: str | None = None
+    vlm_api_key: str | None = None
+    clear_vlm_api_key: bool = False
 
 
 class OpenFolderRequest(BaseModel):
@@ -177,8 +182,12 @@ async def get_studio_settings():
 
 @router.patch("/settings")
 async def patch_studio_settings(request: SettingsPatchRequest):
+    patch = request.model_dump(exclude_unset=True)
+    sensitive = {"default_export_dir", "hf_endpoint", "hf_token", "clear_hf_token", "vlm_enabled", "vlm_base_url", "vlm_model", "vlm_api_key", "clear_vlm_api_key"}
+    if (set(patch.keys()) & sensitive) and not is_remote_browse_allowed():
+        raise HTTPException(status_code=403, detail="远程监听模式下默认禁止修改服务端导出路径、HF 凭证或 VLM 接口配置")
     try:
-        updated = update_settings(request.model_dump(exclude_unset=True))
+        updated = await asyncio.to_thread(update_settings, patch)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     hw = await asyncio.to_thread(inspect_hardware_profile)

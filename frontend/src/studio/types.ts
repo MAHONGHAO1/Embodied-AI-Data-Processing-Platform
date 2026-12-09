@@ -291,6 +291,11 @@ export interface StudioSettings {
   default_ui_mode: 'simple' | 'pro';
   auto_save_html_report: boolean;
   auto_open_export_folder: boolean;
+  vlm_enabled?: boolean;
+  vlm_base_url?: string;
+  vlm_model?: string;
+  vlm_api_key_set?: boolean;
+  vlm_api_key_masked?: string;
 }
 
 export interface HardwareProfile {
@@ -624,4 +629,48 @@ export interface CatalogResponse {
   };
   scanned_root?: string;
   discovered_count?: number;
+}
+
+export interface VlmTestResponse {
+  ok: boolean;
+  model: string;
+  base_url: string;
+  latency_ms: number;
+  reply: string;
+}
+
+export interface VlmTriageResponse {
+  episode_index: number;
+  sampled_frames: number[];
+  mode: 'vlm' | 'offline_heuristic';
+  verdict: 'success' | 'failure' | 'uncertain';
+  confidence: number;
+  reason_zh: string;
+  reason_en: string;
+  model: string;
+}
+
+export interface VlmAutoSegmentResponse {
+  episode_index: number;
+  sampled_frames: number[];
+  mode: 'vlm' | 'offline_heuristic';
+  model: string;
+  segments: SubtaskSegment[];
+}
+
+export interface VlmSearchHit {
+  episode_index: number;
+  frame_index: number;
+  relevance: number;
+  score: number;
+  grade: 'good' | 'warn' | 'error';
+  task: string;
+  reason_zh: string;
+  reason_en: string;
+}
+
+export interface VlmSearchResponse {
+  query: string;
+  total_matches: number;
+  results: VlmSearchHit[];
 }

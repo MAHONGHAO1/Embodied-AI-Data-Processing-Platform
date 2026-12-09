@@ -35,6 +35,7 @@ const RelabelModal = lazy(() => import('./studio/components/RelabelModal').then(
 const SettingsModal = lazy(() => import('./studio/components/SettingsModal').then((m) => ({ default: m.SettingsModal })));
 const SubtaskBar = lazy(() => import('./studio/components/SubtaskBar').then((m) => ({ default: m.SubtaskBar })));
 const TimelinePlot = lazy(() => import('./studio/components/TimelinePlot').then((m) => ({ default: m.TimelinePlot })));
+const VlmAssistantModal = lazy(() => import('./studio/components/VlmAssistantModal').then((m) => ({ default: m.VlmAssistantModal })));
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -74,11 +75,12 @@ function StudioWorkbench() {
   const [mergeModal, setMergeModal] = useState<boolean>(false);
   const [batchModal, setBatchModal] = useState<boolean>(false);
   const [catalogModal, setCatalogModal] = useState<boolean>(false);
+  const [vlmModal, setVlmModal] = useState<boolean>(false);
   const [relabelModal, setRelabelModal] = useState<boolean>(false);
   const [settingsModal, setSettingsModal] = useState<boolean>(false);
   const [globalSettings, setGlobalSettings] = useState<StudioSettings | null>(null);
   const [defaultExportRoot, setDefaultExportRoot] = useState<string>('~/.cache/robodata/exports');
-  const [appVersion, setAppVersion] = useState<string>('1.9.0');
+  const [appVersion, setAppVersion] = useState<string>('2.0.0');
   const [browseEnabled, setBrowseEnabled] = useState<boolean>(true);
   const [osFamily, setOsFamily] = useState<'windows' | 'macos' | 'linux'>('linux');
   const [toast, setToast] = useState<string>('');
@@ -160,7 +162,7 @@ function StudioWorkbench() {
   }, [cur.handleOpenDataset]);
 
   useStudioShortcuts({
-    enabled: Boolean(session && !openModal && !exportModal && !mappingModal && !mergeModal && !batchModal && !catalogModal && !relabelModal && !settingsModal),
+    enabled: Boolean(session && !openModal && !exportModal && !mappingModal && !mergeModal && !batchModal && !catalogModal && !vlmModal && !relabelModal && !settingsModal),
     uiMode,
     wizardStep,
     reviewSubView,
@@ -224,6 +226,7 @@ function StudioWorkbench() {
             }}
             onOpenBatchClick={() => setBatchModal(true)}
             onOpenCatalogClick={() => setCatalogModal(true)}
+            onOpenVlmClick={() => setVlmModal(true)}
             onOpenSettingsClick={() => setSettingsModal(true)}
           />
 
@@ -386,6 +389,7 @@ function StudioWorkbench() {
             onOpenMergeClick={() => setMergeModal(true)}
             onOpenBatchClick={() => setBatchModal(true)}
             onOpenCatalogClick={() => setCatalogModal(true)}
+            onOpenVlmClick={() => setVlmModal(true)}
             onEditMappingClick={
               session?.media_kind === 'frames'
                 ? () => void cur.handleOpenDataset({ kind: 'local', path: session.root_path, force_probe: true })
@@ -631,6 +635,31 @@ function StudioWorkbench() {
             onOpenChange={setRelabelModal}
             keptCount={session.summary.episodes_after}
             onApply={cur.handleBatchRelabel}
+          />
+        )}
+
+        {vlmModal && (
+          <VlmAssistantModal
+            key={`vlm-${session?.session_id || 'none'}`}
+            open={vlmModal}
+            onOpenChange={setVlmModal}
+            session={session}
+            selectedEp={cur.selectedEp}
+            vlmEnabled={Boolean(globalSettings?.vlm_enabled && globalSettings?.vlm_base_url && globalSettings?.vlm_model)}
+            onJumpToEpisodeFrame={(epIdx, frameIdx) => {
+              cur.selectEpisode(epIdx);
+              cur.setPlaying(false);
+              cur.setCurrentFrame(frameIdx);
+              if (uiMode === 'simple') {
+                setWizardStep(2);
+                setReviewSubView('video');
+              }
+            }}
+            onApplySegments={async (epIdx, segs) => {
+              await cur.handleApplySegments(epIdx, segs);
+              showToast(tr(`已将 ${segs.length} 段子任务应用到轨迹 #${epIdx}（可 Ctrl+Z 撤销）`, `Applied ${segs.length} segments to ep #${epIdx} (Ctrl+Z to undo)`));
+            }}
+            onOpenSettingsClick={() => setSettingsModal(true)}
           />
         )}
 

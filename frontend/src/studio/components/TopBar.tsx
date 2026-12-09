@@ -1,4 +1,5 @@
 import {
+  Bot,
   Database,
   Download,
   FolderGit2,
@@ -31,6 +32,7 @@ interface TopBarProps {
   onOpenMergeClick: () => void;
   onOpenBatchClick?: () => void;
   onOpenCatalogClick?: () => void;
+  onOpenVlmClick?: () => void;
   onEditMappingClick?: () => void;
   onOpenExportClick: () => void;
   onOpenSettingsClick?: () => void;
@@ -50,6 +52,7 @@ export function TopBar({
   onOpenMergeClick,
   onOpenBatchClick,
   onOpenCatalogClick,
+  onOpenVlmClick,
   onEditMappingClick,
   onOpenExportClick,
   onOpenSettingsClick,
@@ -92,6 +95,18 @@ export function TopBar({
           <FolderGit2 className="h-3.5 w-3.5 text-sky-400" />
           <span className="hidden sm:inline">{t('合并批次', 'Merge')}</span>
         </Button>
+
+        {onOpenVlmClick && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={onOpenVlmClick}
+            title={t('VLM AI 数据助手（语义检索、视觉复核、自动切分子任务）', 'VLM AI Assistant')}
+          >
+            <Bot className="h-3.5 w-3.5 text-sky-400" />
+            <span className="hidden sm:inline">{t('AI 助手', 'AI')}</span>
+          </Button>
+        )}
 
         {onOpenCatalogClick && (
           <Button
