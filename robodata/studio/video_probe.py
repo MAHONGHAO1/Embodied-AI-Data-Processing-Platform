@@ -131,7 +131,10 @@ def inspect_video_deep_fast(
         })
         return {"issues": issues, "blackout_frames": [], "freeze_runs": [], "frame_count": 0}
 
-    if expected_frames > 0 and abs(frame_count - expected_frames) > max(2, int(expected_frames * 0.03)):
+    if expected_frames > 0 and (
+        frame_count < expected_frames
+        or (frame_count - expected_frames) > max(2, int(expected_frames * 0.03))
+    ):
         issues.append({
             "rule": "video_frame_count",
             "label": _VIDEO_RULE_LABELS["video_frame_count"],

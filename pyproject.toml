@@ -1,7 +1,7 @@
 [project]
 name = "robodata-workbench"
-version = "1.5.0"
-description = "Zero-copy embodied AI dataset doctor, visual trimmer, and LeRobot v3.0 refinery (LeRobot, HDF5, ROS 2 MCAP)"
+version = "1.6.0"
+description = "Zero-copy embodied AI dataset doctor, visual trimmer, and LeRobot v3.0 refinery (LeRobot, HDF5, RLDS, ROS 2 MCAP, ROS 1 bag)"
 readme = "README.md"
 license = "MIT"
 authors = [{ name = "MaHongHao", email = "Mahonghao11@outlook.com" }]

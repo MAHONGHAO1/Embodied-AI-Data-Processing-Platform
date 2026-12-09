@@ -29,7 +29,9 @@ interface DirectoryBrowserModalProps {
 const BADGE_LABEL: Record<string, { text: string; variant: 'accent' | 'good' | 'warn' }> = {
   lerobot: { text: 'LeRobot', variant: 'good' },
   hdf5: { text: 'HDF5', variant: 'accent' },
+  rlds: { text: 'RLDS', variant: 'accent' },
   mcap: { text: 'MCAP', variant: 'warn' },
+  rosbag: { text: 'ROS1', variant: 'warn' },
 };
 
 export function DirectoryBrowserModal({

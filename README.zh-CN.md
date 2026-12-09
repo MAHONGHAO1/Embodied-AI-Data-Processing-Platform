@@ -12,18 +12,18 @@
 
 ![RoboData Studio 真实 SO-101 10 秒工作流](docs/assets/studio-demo-v13.gif)
 
-RoboData 位于遥操作数采与策略训练之间：本地只读打开 **LeRobot v2/v3**、**HuggingFace 仓库**、**HDF5** 与 **ROS 2 `.mcap`**，自动执行 **17 项质检**，提供最高 `5x` 多相机同步审片与裁剪，并导出重算完统计信息的标准 **LeRobot v3.0** 数据集。
+RoboData 位于遥操作数采与策略训练之间：本地只读打开 **LeRobot v2/v3**、**HuggingFace 仓库**、**HDF5**、**RLDS（Open X-Embodiment `.tfrecord`）**、**ROS 2 `.mcap`** 与 **ROS 1 `.bag`**，自动执行 **17 项质检 + 第 3 层任务成败语义初筛**，提供最高 `5x` 多相机同步审片与无损挽救裁剪，并导出重算完统计信息的标准 **LeRobot v3.0** 数据集。
 
 ```text
-  数采 (LeRobot / HDF5 / ROS 2 MCAP) ──▶ RoboData (质检 · 裁剪 · 切段 · 合并) ──▶ 训练 (LeRobot / OpenPI / ACT / Diffusion)
+  数采 (LeRobot / HDF5 / RLDS / MCAP / ROS1 .bag) ──▶ RoboData (质检 · 无损挽救 · 裁剪 · 切段 · 合并) ──▶ 训练 (LeRobot / OpenPI / ACT / Diffusion)
 ```
 
 ---
 
 ## 核心能力
 
-- **全格式本地只读秒开**：原地打开 LeRobot v2/v3 目录、HuggingFace 仓库、单集或逐帧 `.hdf5` 大目录（按帧懒加载图像 + 本地 Parquet 数值索引缓存与实时建索引进度条）以及纯 Python 解析的 ROS 2 `.mcap`（免装系统 ROS 2），不修改源目录任何文件。
-- **17 项自动体检、无损飞点修复与尾帧一键截齐**：输出 `0–100` 确定性评分与第 4 层全集分布洞察（任务均衡、死通道/饱和预警、近似重复轨迹去重）；支持孤立单帧编码器飞点线性插值、相机/关节表尾帧缺失一键按最短流安全截齐，以及防误删安全闸（默认不勾整条剔除，`≥ 20%` 剔除强制二次确认）。
+- **六大主流格式本地只读秒开**：原地打开 LeRobot v2/v3 目录、HuggingFace 仓库、单集或逐帧 `.hdf5` 大目录、纯 Python 解析的 **RLDS（`.tfrecord` / `.tfrecord.gz`，免装 TensorFlow）**、纯 Python **ROS 2 `.mcap`** 与 **ROS 1 `.bag`（免装系统 ROS 1，支持恢复 `Ctrl+C` 未封尾残包）**，不修改源目录任何文件。
+- **17 项自动体检、第 3 层成败初筛与无损飞点/尾差挽救**：输出 `0–100` 确定性评分、**第 3 层任务成败语义初筛**（早停中断、未触发夹爪抓空、尾段重抓补救、终点落点严重偏离）与第 4 层全集分布洞察；支持孤立单帧编码器飞点线性插值、相机/关节表尾帧缺失一键按最短流安全截齐，以及防误删安全闸。
 - **中英双语（`中文 / EN`）4 步引导 + 一键专业模式**：按浏览器语言自动识别首屏界面（支持 `?lang=zh|en`），前端预编译打入 Python Wheel（无需 Node.js）。支持 `4:3 / 16:9 / 3:4` 相机原生比例多路同步播放（`0.5x–5x` 倍速与单路放大）；随时切入专业模式查看 60fps `uPlot` 关节/动作波形并使用剪辑快捷键（`↑/↓`、`Space`、`←/→`、`1/2/4/5`、`[`/`]`、`A`、`C`、`K`、`X`、`Ctrl+Z`）。
 - **指令修订与子任务切段**：支持行内与批量替换任务指令；在播放头按 `C` 键切分长程轨迹，导出可选拆为独立子轨迹或保留连续轨迹按帧写入 `task_index`。
 - **多批次安全合并（`robodata merge`）**：支持跨源相机名映射，写盘前校验 FPS 与关节维度一致，默认以 `safe_sharded` 独立硬链接分片规避 `FrameTimestampError`（`lerobot#5576`、`#3177`）。
@@ -80,7 +80,30 @@ pip install --upgrade --force-reinstall --no-cache-dir "robodata-workbench[all]"
 
 ## 实测数据
 
-### PushT 闭环清洗消融实验（[docs/ABLATION_PUSHT.md](docs/ABLATION_PUSHT.md)）
+### 1. 3D 双臂 ALOHA（MuJoCo 闭环）与真机 SO-101 清洗消融实验（[docs/ABLATION_3D_ALOHA_SO101.md](docs/ABLATION_3D_ALOHA_SO101.md)）
+
+在零真值标签下执行 RoboData 无损自救清洗流水线（`repair_all_spikes` → `align_tail_mismatches` → `adopt_all_trims` → `drop_below_score < 76`，**不可恢复坏片检出 F1 均达 100.0%，全部 25 条单帧飞点与相机尾差真机/双臂轨迹 100% 无损挽救保留**），使用完全一致的 `SpatialSoftmax ConvResNet + Transformer ACT-Chunking` 策略（种子 `42`，RTX 3060）实测：
+
+- **3D 14-DoF 双臂 ALOHA 闭环仿真（`gym_aloha/AlohaTransferCube-v0`，50 个固定 3D 方块初始位姿种子）**：
+
+| 实验组 | 训练轨迹 / 帧数 | 3D 抓取抬起率 | 双臂空中交接率 | 完整转移成功率 | 评估关节加速度 RMS |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| **Arm A — 未清洗 3D 脏数据** | 56 / 24,000 | 16.0% | 10.0% | 0.0% | 31.52 rad/s² |
+| **Arm B — RoboData v1.6 自动清洗** | **40 / 16,024** | **42.0%（+26.0 pp，2.6×）** | **36.0%（+26.0 pp，3.6×）** | **2.0%（+2.0 pp）** | **7.81 rad/s²（-75%）** |
+| **Arm C — 未裁剪纯净基准** | 40 / 16,000 | 30.0% | 28.0% | 10.0% | 8.12 rad/s² |
+
+- **真实物理 6-DoF SO-101 双机位机械臂（`lerobot/svla_so101_pickplace`，10 条跨桌面五分区留出真机测试集）**：动作块平均 L1 误差从 **`4.301°` 降至 `3.709°`（-13.8%）**，`p99` 极端关节误差从 **`31.424°` 降至 `27.097°`（-4.33°）**，预测轨迹抖动加速度降低 **`51.9%`**（`2,814.1 → 1,354.9 deg/s²`）。
+
+![3D 双臂 ALOHA 与真机 SO-101 消融对比图](docs/assets/ablation-3d-aloha-chart.png)
+
+<details>
+<summary>同种子 3D MuJoCo 双臂闭环仿真对比（Seed #1003：Arm A 未清洗 vs Arm B 自动清洗）</summary>
+
+![Arm A 未清洗 vs Arm B 自动清洗 3D 双臂对比](docs/assets/ablation-3d-aloha-rollout.gif)
+
+</details>
+
+### 2. 2D PushT Diffusion Policy 闭环清洗消融实验（[docs/ABLATION_PUSHT.md](docs/ABLATION_PUSHT.md)）
 
 在 `lerobot/pusht` 注入遥操作故障（27.2% 死锁/单帧毛刺/高频抖动/黑屏轨迹 + 70 条首尾静止死区），在零真值标签下执行两步自动清洗（`drop_below_score < 80` + `adopt_all_trims`，耗时 **6.81 s**，坏片检出 **Precision 98.1% / Recall 92.9% / F1 95.4%**）。三组数据使用相同的 **Visual DDIM Diffusion Policy**（种子 `42`、RTX 3060 `5,000` 步），在 **50 个固定 `gym-pusht/PushT-v0` 种子**上评估：
 
@@ -112,8 +135,8 @@ pip install --upgrade --force-reinstall --no-cache-dir "robodata-workbench[all]"
 flowchart LR
     subgraph Sources["只读数据源"]
         S1["LeRobot v2/v3 · HF Hub"]
-        S2["HDF5 (.hdf5 / .h5)"]
-        S3["ROS 2 .mcap"]
+        S2["HDF5 · RLDS (.tfrecord)"]
+        S3["ROS 2 .mcap · ROS 1 .bag"]
     end
 
     subgraph Backend["本地引擎 (Python · FastAPI)"]

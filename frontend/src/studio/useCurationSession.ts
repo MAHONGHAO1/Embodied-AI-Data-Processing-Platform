@@ -538,7 +538,11 @@ export function useCurationSession({
           ep.metrics.suggested_trim_in !== null &&
           ep.metrics.suggested_trim_out !== null
         ) {
-          trimsPatch[key] = [ep.metrics.suggested_trim_in, ep.metrics.suggested_trim_out];
+          const minSf = getEpisodeMinStreamFrames(ep);
+          const safeOut =
+            minSf !== null ? Math.min(ep.metrics.suggested_trim_out, minSf - 1) : ep.metrics.suggested_trim_out;
+          const safeIn = Math.min(ep.metrics.suggested_trim_in, safeOut);
+          trimsPatch[key] = [Math.max(0, safeIn), Math.max(0, safeOut)];
           trimmedAdded += 1;
         }
       }

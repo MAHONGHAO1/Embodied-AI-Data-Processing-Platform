@@ -18,6 +18,7 @@ from typing import Any
 import numpy as np
 
 from .metrics import apply_spike_repairs_to_matrices
+from .outcome_triage import compute_task_outcome_triage
 
 
 _MAX_SAMPLED_ROWS = 48_000
@@ -479,9 +480,26 @@ def compute_dataset_insights(
     duplicate_clusters = _compute_duplicate_clusters(
         active_eps, episodes_cache, trims, spike_repairs
     )
+    outcome_triage = compute_task_outcome_triage(
+        active_eps, episodes_cache, trims, spike_repairs, task_overrides, feature_names, fps
+    )
 
     alerts: list[dict[str, Any]] = []
     penalty = 0.0
+
+    if outcome_triage["suspected_failure_count"] > 0:
+        fail_cnt = outcome_triage["suspected_failure_count"]
+        ratio_f = fail_cnt / max(1, len(active_eps))
+        penalty += min(25.0, 6.0 + ratio_f * 35.0)
+        alerts.append(
+            {
+                "kind": "suspected_task_failures",
+                "severity": "warning",
+                "title": f"第 3 层成败初筛发现 {fail_cnt} 条疑似未完成/抓空轨迹",
+                "detail": "轨迹格式正常但存在早停、未闭合夹爪、尾段重抓或落点严重偏离，建议点击编号人工抽查",
+                "episodes": outcome_triage["suspected_episode_indices"][:24],
+            }
+        )
 
     if duplicate_clusters["duplicate_episode_count"] > 0:
         dup_cnt = duplicate_clusters["duplicate_episode_count"]
@@ -554,4 +572,5 @@ def compute_dataset_insights(
         "duration_stats": duration_stats,
         "channel_coverage": channel_coverage,
         "duplicate_clusters": duplicate_clusters,
+        "outcome_triage": outcome_triage,
     }

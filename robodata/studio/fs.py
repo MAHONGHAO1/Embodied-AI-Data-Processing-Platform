@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import socket
 import string
 import sys
@@ -22,7 +23,8 @@ import uuid
 
 from ..config import runtime_home
 
-DATASET_FILE_SUFFIXES = {".hdf5", ".h5", ".mcap"}
+DATASET_FILE_SUFFIXES = {".hdf5", ".h5", ".mcap", ".bag"}
+_TFRECORD_BROWSE_RE = re.compile(r"\.tfrecord(?:-\d+-of-\d+)?(?:\.gz)?$", re.IGNORECASE)
 MAX_BROWSE_ENTRIES = 400
 MAX_RECENT_ENTRIES = 10
 
@@ -172,6 +174,10 @@ def _sniff_dir_badge(entry: Path) -> str | None:
                     return "hdf5"
                 if name_l.endswith(".mcap"):
                     return "mcap"
+                if name_l.endswith(".bag"):
+                    return "rosbag"
+                if _TFRECORD_BROWSE_RE.search(child.name):
+                    return "rlds"
                 if len(subdirs) < 4 and not child.name.startswith("."):
                     try:
                         if child.is_dir(follow_symlinks=True):
@@ -188,6 +194,8 @@ def _sniff_dir_badge(entry: Path) -> str | None:
                             break
                         if schild.name.lower().endswith((".hdf5", ".h5")):
                             return "hdf5"
+                        if _TFRECORD_BROWSE_RE.search(schild.name):
+                            return "rlds"
             except OSError:
                 continue
     except OSError:
@@ -248,11 +256,20 @@ def browse_directory(
             })
         elif include_files:
             suf = Path(name).suffix.lower()
-            if suf in DATASET_FILE_SUFFIXES:
+            is_tfr = bool(_TFRECORD_BROWSE_RE.search(name))
+            if suf in DATASET_FILE_SUFFIXES or is_tfr:
                 if len(dirs) + len(files) >= MAX_BROWSE_ENTRIES:
                     truncated = True
                     break
-                badge = "hdf5" if suf in {".hdf5", ".h5"} else "mcap"
+                badge = (
+                    "rlds"
+                    if is_tfr
+                    else "hdf5"
+                    if suf in {".hdf5", ".h5"}
+                    else "rosbag"
+                    if suf == ".bag"
+                    else "mcap"
+                )
                 try:
                     size_mb = round(entry.stat().st_size / (1024 * 1024), 2)
                 except OSError:

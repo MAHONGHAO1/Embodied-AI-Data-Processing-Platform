@@ -778,4 +778,77 @@ describe('RoboData Studio Single-Screen Workbench', () => {
     });
     expect(screen.queryByRole('button', { name: /一键按最短流安全截齐/ })).not.toBeInTheDocument();
   });
+
+  it('displays RLDS/ROS1 format badges and Layer-3 Task Outcome Triage jump pills', async () => {
+    const base = { ...makeMockSession(), session_id: 'demo-session-layer3' };
+    const jsonResp = (body: unknown) =>
+      new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith('/api/studio/health')) {
+          return jsonResp({ ok: true, version: '1.6.0', rule_version: '1.0.0', studio: 'v1', initial_open: null, default_export_root: '/tmp/exports' });
+        }
+        if (url.endsWith('/api/studio/recent')) return jsonResp({ items: [] });
+        if (url.endsWith('/api/studio/open-progress')) return jsonResp({ active: false, stage: 'idle', completed: 0, total: 0, detail: '' });
+        if (url.endsWith('/api/studio/open')) return jsonResp({ status: 'ready', ...base });
+        if (url.includes('/episodes/')) return jsonResp(makeEpisodeDetail(base, 1));
+        if (url.endsWith('/insights')) {
+          return jsonResp({
+            active_episodes: 3,
+            total_episodes: 3,
+            diversity_score: 88,
+            status: 'warn',
+            elapsed_ms: 2.0,
+            alerts: [
+              {
+                kind: 'suspected_task_failures',
+                severity: 'warning',
+                title: '第 3 层成败初筛发现 1 条疑似未完成/抓空轨迹',
+                detail: '疑似未触发夹爪闭合',
+                episodes: [1],
+              },
+            ],
+            task_balance: { unique_tasks: 1, imbalance_ratio: 1, imbalance_flagged: false, tasks: [] },
+            duration_stats: { min_s: 4.5, p50_s: 4.5, p95_s: 7.0, max_s: 7.0, cv: 0.2 },
+            channel_coverage: { source_field: 'action', total_samples: 320, constant_channels: 0, squeezed_channels: 0, channels: [] },
+            duplicate_clusters: { checked_episodes: 3, capped: false, exact_cluster_count: 0, near_cluster_count: 0, duplicate_episode_count: 0, redundant_episode_indices: [], clusters: [] },
+            outcome_triage: {
+              evaluated_episodes: 3,
+              confident_completion_count: 2,
+              suspected_failure_count: 1,
+              completion_rate_pct: 66.7,
+              suspected_episode_indices: [1],
+              reason_counts: { missed_grasp: 1 },
+              flagged_episodes: [
+                {
+                  episode_index: 1,
+                  task: 'Pick cube',
+                  confidence: 0.86,
+                  reasons: ['missed_grasp'],
+                  summary_zh: '全程未触发夹爪开合（疑似抓空/未交互）',
+                  summary_en: 'No gripper actuation (likely missed grasp)',
+                },
+              ],
+            },
+          });
+        }
+        return jsonResp({});
+      }),
+    );
+
+    render(<App />);
+    expect(await screen.findByText('RLDS')).toBeInTheDocument();
+    expect(screen.getByText('ROS1')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /一键体验演示数据/ }));
+    expect(await screen.findByText(/第 3 层 · 任务成败语义初筛/)).toBeInTheDocument();
+    const jumpPill = await screen.findByRole('button', { name: /全程未触发夹爪开合/ });
+    fireEvent.click(jumpPill);
+    expect(await screen.findByRole('slider', { name: '视频智能彩色进度条' })).toBeInTheDocument();
+  });
 });

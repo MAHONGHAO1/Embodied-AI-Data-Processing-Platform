@@ -156,7 +156,7 @@ export interface ProbeCandidate {
 }
 
 export interface FormatProbe {
-  format_kind: 'hdf5' | 'mcap';
+  format_kind: 'hdf5' | 'mcap' | 'rlds' | 'rosbag';
   layout: string;
   preset: string;
   path?: string;
@@ -221,14 +221,14 @@ export interface FsBrowseEntry {
   name: string;
   path: string;
   kind: 'dir' | 'file';
-  badge?: 'lerobot' | 'hdf5' | 'mcap' | null;
+  badge?: 'lerobot' | 'hdf5' | 'mcap' | 'rlds' | 'rosbag' | null;
   size_mb?: number | null;
 }
 
 export interface FsBrowseResponse {
   current_path: string;
   parent_path: string | null;
-  current_badge?: 'lerobot' | 'hdf5' | 'mcap' | null;
+  current_badge?: 'lerobot' | 'hdf5' | 'mcap' | 'rlds' | 'rosbag' | null;
   os_family: 'windows' | 'macos' | 'linux';
   platform: string;
   roots: Array<{ label: string; path: string }>;
@@ -366,6 +366,25 @@ export interface DuplicateCluster {
   mean_rms_dist: number;
 }
 
+export interface OutcomeFlaggedEpisode {
+  episode_index: number;
+  task: string;
+  confidence: number;
+  reasons: string[];
+  summary_zh: string;
+  summary_en: string;
+}
+
+export interface OutcomeTriageSummary {
+  evaluated_episodes: number;
+  confident_completion_count: number;
+  suspected_failure_count: number;
+  completion_rate_pct: number;
+  suspected_episode_indices: number[];
+  reason_counts: Record<string, number>;
+  flagged_episodes: OutcomeFlaggedEpisode[];
+}
+
 export interface DatasetInsights {
   active_episodes: number;
   total_episodes: number;
@@ -402,4 +421,5 @@ export interface DatasetInsights {
     redundant_episode_indices: number[];
     clusters: DuplicateCluster[];
   };
+  outcome_triage?: OutcomeTriageSummary;
 }

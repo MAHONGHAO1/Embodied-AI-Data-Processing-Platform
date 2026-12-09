@@ -22,12 +22,11 @@ from .curation import (
 from .deep_scan import _SCAN_POOL, decode_video_frame_jpeg, start_stage2_scan
 from .demo_data import ensure_studio_demo
 from .formats import (
+    FRAME_NATIVE_FORMATS,
     detect_local_format,
-    load_hdf5_dataset,
-    load_mcap_dataset,
+    load_frame_format,
     load_saved_mapping,
-    probe_hdf5,
-    probe_mcap,
+    probe_frame_format,
     save_mapping,
 )
 from .fs import normalize_user_path, record_recent_dataset
@@ -115,7 +114,7 @@ class StudioManager:
         fmt = detect_local_format(root)
         if fmt == "lerobot":
             return {"format_kind": "lerobot", "confident": True, "path": str(root)}
-        probe = probe_hdf5(root) if fmt == "hdf5" else probe_mcap(root)
+        probe = probe_frame_format(fmt, root)
         saved = load_saved_mapping(root, self._mapping_cache_root)
         if saved:
             probe["saved_mapping"] = saved
@@ -210,7 +209,7 @@ class StudioManager:
                 label = root.name or str(root)
                 repo_or_path = str(root)
 
-            if local_fmt in {"hdf5", "mcap"}:
+            if local_fmt in FRAME_NATIVE_FORMATS:
                 session = self._open_frame_dataset(
                     root=root,
                     fmt=local_fmt,
@@ -461,7 +460,7 @@ class StudioManager:
     ) -> StudioSession:
         """Open universal HDF5 or ROS 2 MCAP datasets with smart sniffing & lazy frame streaming."""
         self._set_open_progress(active=True, stage="probing_schema", completed=0, total=0, detail=root.name)
-        probe = probe_hdf5(root) if fmt == "hdf5" else probe_mcap(root)
+        probe = probe_frame_format(fmt, root)
         probe["path"] = str(root)
         saved_raw = load_saved_mapping(root, self._mapping_cache_root)
         saved = validate_saved_mapping(saved_raw, probe)
@@ -492,10 +491,8 @@ class StudioManager:
                 detail=ep_label,
             )
 
-        loaded = (
-            load_hdf5_dataset(root, active_mapping, max_episodes=max_episodes, progress_cb=_on_hdf5_progress)
-            if fmt == "hdf5"
-            else load_mcap_dataset(root, active_mapping)
+        loaded = load_frame_format(
+            fmt, root, active_mapping, max_episodes=max_episodes, progress_cb=_on_hdf5_progress
         )
         fps = float(loaded["fps"])
         cameras = list(loaded["cameras"])

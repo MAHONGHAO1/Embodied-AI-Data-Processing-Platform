@@ -56,7 +56,15 @@ export function MappingModal({
 
   if (!probe) return null;
 
-  const isMcap = probe.format_kind === 'mcap';
+  const isTopicFmt = probe.format_kind === 'mcap' || probe.format_kind === 'rosbag';
+  const formatTitle =
+    probe.format_kind === 'mcap'
+      ? t('ROS 2 MCAP Topic 映射确认', 'ROS 2 MCAP Topic Mapping')
+      : probe.format_kind === 'rosbag'
+        ? t('ROS 1 Bag Topic 映射确认', 'ROS 1 Bag Topic Mapping')
+        : probe.format_kind === 'rlds'
+          ? t('RLDS (OXE) 字段映射确认', 'RLDS (OXE) Field Mapping')
+          : t('HDF5 字段映射确认', 'HDF5 Field Mapping');
   const toggleCam = (key: string) => {
     setCameraKeys((prev) =>
       prev.includes(key) ? prev.filter((item) => item !== key) : [...prev, key],
@@ -69,11 +77,7 @@ export function MappingModal({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <SlidersHorizontal className="h-4 w-4 text-sky-400" />
-            <span>
-              {isMcap
-                ? t('ROS 2 MCAP Topic 映射确认', 'ROS 2 MCAP Topic Mapping')
-                : t('HDF5 字段映射确认', 'HDF5 Field Mapping')}
-            </span>
+            <span>{formatTitle}</span>
             <Badge variant="accent">{t(`${probe.episode_count} 条轨迹`, `${probe.episode_count} eps`)}</Badge>
           </DialogTitle>
           <DialogDescription>
@@ -105,7 +109,7 @@ export function MappingModal({
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
               <label className="text-xs font-medium text-[var(--fg-secondary)]">
-                {t('关节状态', 'Joint State')} ({isMcap ? 'State Topic' : 'observation.state'})
+                {t('关节状态', 'Joint State')} ({isTopicFmt ? 'State Topic' : 'observation.state'})
               </label>
               <select
                 aria-label={t('关节状态字段', 'Joint state field')}
@@ -123,7 +127,7 @@ export function MappingModal({
 
             <div className="space-y-1.5">
               <label className="text-xs font-medium text-[var(--fg-secondary)]">
-                {t('控制动作', 'Control Action')} ({isMcap ? 'Action Topic' : 'action'})
+                {t('控制动作', 'Control Action')} ({isTopicFmt ? 'Action Topic' : 'action'})
               </label>
               <select
                 aria-label={t('控制动作字段', 'Control action field')}

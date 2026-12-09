@@ -10,7 +10,8 @@ Implementation is split by responsibility:
 from __future__ import annotations
 
 import math
-from typing import Any
+from pathlib import Path
+from typing import Any, Callable
 
 import numpy as np
 from PIL import Image
@@ -50,13 +51,29 @@ from .mcap_loader import (
     probe_mcap,
 )
 from .metrics import STUDIO_RULE_LABELS
+from .rlds_loader import (
+    RldsFrameProvider,
+    is_tfrecord_filename,
+    load_rlds_dataset,
+    probe_rlds,
+)
+from .ros1_bag_loader import (
+    Ros1BagFrameProvider,
+    load_rosbag_dataset,
+    probe_rosbag,
+)
+
+FRAME_NATIVE_FORMATS = frozenset({"hdf5", "mcap", "rlds", "rosbag"})
 
 __all__ = [
+    "FRAME_NATIVE_FORMATS",
     "FrameProvider",
     "Hdf5FrameProvider",
     "McapFrameProvider",
     "MissingFormatDependencyError",
     "PerFrameHdf5FrameProvider",
+    "RldsFrameProvider",
+    "Ros1BagFrameProvider",
     "_bytes_to_rgb",
     "_classify_single_frame_image_dataset",
     "_discover_per_frame_hdf5_episodes",
@@ -73,13 +90,53 @@ __all__ = [
     "_rgb_to_jpeg",
     "detect_local_format",
     "inspect_frame_provider_deep",
+    "is_tfrecord_filename",
+    "load_frame_format",
     "load_hdf5_dataset",
     "load_mcap_dataset",
+    "load_rlds_dataset",
+    "load_rosbag_dataset",
     "load_saved_mapping",
+    "probe_frame_format",
     "probe_hdf5",
     "probe_mcap",
+    "probe_rlds",
+    "probe_rosbag",
     "save_mapping",
 ]
+
+
+def probe_frame_format(fmt: str, root: Path) -> dict[str, Any]:
+    """Unified schema probe dispatcher across HDF5, ROS 2 MCAP, RLDS TFRecord, and ROS 1 .bag."""
+    if fmt == "hdf5":
+        return probe_hdf5(root)
+    if fmt == "mcap":
+        return probe_mcap(root)
+    if fmt == "rlds":
+        return probe_rlds(root)
+    if fmt == "rosbag":
+        return probe_rosbag(root)
+    raise ValueError(f"不支持的数据集格式：{fmt}")
+
+
+def load_frame_format(
+    fmt: str,
+    root: Path,
+    mapping: dict[str, Any],
+    *,
+    max_episodes: int | None = None,
+    progress_cb: Callable[[int, int, str], None] | None = None,
+) -> dict[str, Any]:
+    """Unified read-only dataset loader across HDF5, ROS 2 MCAP, RLDS TFRecord, and ROS 1 .bag."""
+    if fmt == "hdf5":
+        return load_hdf5_dataset(root, mapping, max_episodes=max_episodes, progress_cb=progress_cb)
+    if fmt == "mcap":
+        return load_mcap_dataset(root, mapping)
+    if fmt == "rlds":
+        return load_rlds_dataset(root, mapping, max_episodes=max_episodes, progress_cb=progress_cb)
+    if fmt == "rosbag":
+        return load_rosbag_dataset(root, mapping, max_episodes=max_episodes, progress_cb=progress_cb)
+    raise ValueError(f"不支持的数据集格式：{fmt}")
 
 
 def inspect_frame_provider_deep(

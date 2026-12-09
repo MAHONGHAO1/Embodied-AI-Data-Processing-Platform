@@ -1,5 +1,17 @@
 # 变更记录
 
+## v1.6.0（2026-12-09）· 纯 Python RLDS / ROS 1 Bag 免依赖直读、第 3 层任务成败语义初筛与 3D 双臂/真机策略闭环消融
+
+- **六大主流具身格式大满贯：新增纯 Python RLDS（Open X-Embodiment TFRecord）与 ROS 1 `.bag` 只读导入器**：
+  - `rlds_loader.py`：纯 Python + NumPy 原生解析 TFRecord（含 `.tfrecord.gz` 与 TFDS `<dataset>/<version>/*.tfrecord-00000-of-NNNNN` 分片目录）与 `tf.train.Example` 线格式，**免装 1.5 GB `tensorflow` / `protobuf` 依赖**，支持 Episode 级与 Step 流式两种 RLDS 布局、按字节偏移懒加载图像与标准 LeRobot v3.0 物理导出；
+  - `ros1_bag_loader.py`：纯 Python 原生解析 ROS 1 Bag V2.0（支持未压缩与 `bz2` 数据块，并支持自动线性恢复 `Ctrl+C` 断电未写尾索引的残损 `.bag` 文件）及 `JointState` / `CompressedImage` / `Image`（含 16 位深度图） / `PoseStamped` / `TwistStamped` / `MultiArray`，**Windows / macOS / Linux 免装系统 ROS 1 开箱即用**。
+- **第 3 层任务成败语义初筛引擎（`outcome_triage.py` + `DatasetInsightsPanel` + 双语 HTML 报告）**：
+  - 在不改动源数据、绝不盲目自动误删的前提下，基于同任务群体运动学共识自动初筛四类高置信度“格式合法但任务疑似失败”轨迹：`aborted_short`（早停重录）、`missed_grasp`（抓取型任务全程未触发夹爪开合，自动豁免非抓取推物任务零误报）、`tail_frantic_retry`（尾段滑落高频重抓）与 `terminal_pose_outlier`（终点姿态显著偏离目标共识 `> 4.5 MAD`），支持一键点击编号直达视频复核。
+- **可复现 3D 双臂 ALOHA（MuJoCo 闭环）与真机 SO-101 双机位策略清洗消融实证（`docs/ABLATION_3D_ALOHA_SO101.md`）**：
+  - 在 **3D 14-DoF 双臂 ALOHA（`gym_aloha/AlohaTransferCube-v0` 50 种子闭环）** 上，零真值标签自动清洗（`100.0% F1`，`14/14` 条飞点与相机尾差轨迹无损挽救）将闭环 3D 抓取抬起率从 `16.0%` 提升至 **`42.0%`（`+26.0 pp`，`2.6×`）**、双臂空中交接率从 `10.0%` 提升至 **`36.0%`（`+26.0 pp`，`3.6×`）**、关节抖动加速度降低 **`75.2%`**；
+  - 在 **真实物理 6-DoF SO-101 双机位（`lerobot/svla_so101_pickplace` 留出真机测试集）** 上，零真值自动清洗（`100.0% F1`，`11/11` 无损挽救）将动作块 L1 误差降低 **`13.8%`**（`4.301° → 3.709°`）、`p99` 极端误差降低 **`4.33°`**、预测轨迹加速度抖动降低 **`51.9%`**；
+  - 同步修复了 MP4 帧数少于表格行数未提前触发 `video_frame_count` 及 `adopt_all_trims` 未对 `min_stream_frames - 1` 做上界钳位两处边界问题，并将前端 HTML 报告拆分为独立模块 `htmlReport.ts`（前后端全部单文件均 `< 780` 行）。
+
 ## v1.5.0（2026-12-09）· 相机尾帧缺失一键无损截齐、大目录建索引实时进度、双语自动语言与全栈模块化重构
 
 - **一线脏数据无损自救：相机/关节表尾帧缺失一键安全截齐（`align_tail_mismatches`）**：

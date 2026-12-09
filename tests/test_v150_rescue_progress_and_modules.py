@@ -72,20 +72,25 @@ def test_camera_shortfall_detected_blocked_until_aligned_and_exported_cleanly(
     res = mgr.batch_action(session.session_id, action="align_tail_mismatches")
     assert res["affected"] == 1
     assert res["recipe"]["trims"]["0"] == [0, 25]
-    assert res["summary"]["dropped_count"] == 0
-    assert res["summary"]["tail_mismatch_unaligned"] == 0
-    assert res["summary"]["hard_errors_after"] == 0
-    assert res["summary"]["avg_score_after"] == 100.0
 
-    # Physical export now succeeds cleanly with 26 synchronized frames
+    # Running adopt_all_trims afterwards MUST NEVER clobber t_out above min_stream_frames - 1 (25)!
+    session.episodes[0]["metrics"]["suggested_trim_in"] = 2
+    session.episodes[0]["metrics"]["suggested_trim_out"] = 28
+    res_trim = mgr.batch_action(session.session_id, action="adopt_all_trims")
+    assert res_trim["recipe"]["trims"]["0"] == [2, 25]
+    assert res_trim["summary"]["tail_mismatch_unaligned"] == 0
+    assert res_trim["summary"]["hard_errors_after"] == 0
+    assert res_trim["summary"]["avg_score_after"] == 100.0
+
+    # Physical export now succeeds cleanly with 24 synchronized frames ([2..25])
     out_dir = tmp_path / "aligned_export"
     exp = mgr.export_session(session.session_id, output_dir=out_dir, mode="physical")
     assert exp["episodes_exported"] == 1
-    assert exp["frames_exported"] == 26
+    assert exp["frames_exported"] == 24
     assert exp["timestamp_verification"]["ok"] is True
 
     tbl = pq.read_table(out_dir / "data" / "chunk-000" / "file-000.parquet")
-    assert tbl.num_rows == 26
+    assert tbl.num_rows == 24
     assert (out_dir / "videos" / "observation.images.cam_wrist" / "chunk-000" / "file-000.mp4").is_file()
 
 

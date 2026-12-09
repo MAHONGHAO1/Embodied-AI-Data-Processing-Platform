@@ -149,13 +149,22 @@ def apply_batch_action(
                     affected += 1
         elif action == "adopt_all_trims":
             for ep_idx, ep in session.episodes.items():
-                if decisions.get(str(ep_idx)) == "drop":
+                key = str(ep_idx)
+                if decisions.get(key) == "drop":
                     continue
                 m = ep.get("metrics") or {}
                 t_in = m.get("suggested_trim_in")
                 t_out = m.get("suggested_trim_out")
                 if t_in is not None and t_out is not None:
-                    trims[str(ep_idx)] = [int(t_in), int(t_out)]
+                    n_frames = int(ep.get("row_count", 0))
+                    min_sf = episode_min_stream_frames(ep)
+                    max_out = (min_sf - 1) if (min_sf is not None and min_sf >= 1) else max(0, n_frames - 1)
+                    cur_bounds = trims.get(key)
+                    if cur_bounds and len(cur_bounds) == 2:
+                        max_out = min(max_out, int(cur_bounds[1]))
+                    clamped_out = min(int(t_out), max_out)
+                    clamped_in = min(int(t_in), clamped_out)
+                    trims[key] = [max(0, clamped_in), max(0, clamped_out)]
                     affected += 1
         elif action == "align_tail_mismatches":
             for ep_idx, ep in session.episodes.items():

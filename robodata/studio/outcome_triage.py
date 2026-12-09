@@ -1,0 +1,283 @@
+"""Layer-3 task outcome & suspected manipulation failure triage (100% local, deterministic NumPy).
+
+Bridges the gap between Layer-1/2 signal integrity and human semantic verification:
+identifies episodes that are structurally valid (30 FPS video, monotonic timestamps, finite joints)
+yet exhibit strong kinematic signatures of an incomplete or failed manipulation attempt:
+  1. `aborted_short`: Premature cutoff (< 38% of peer median duration for the same task).
+  2. `missed_grasp`: Gripper never actuates in a task where >= 65% of peer episodes grasp.
+  3. `tail_frantic_retry`: Multiple rapid gripper re-grasps in the final 25% (object slip/drop).
+  4. `terminal_pose_outlier`: Ends far outside a tight peer consensus goal configuration (> 4 MAD).
+
+Strictly non-destructive: never auto-drops episodes; surfaces ranked candidates for 2-second human review.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import numpy as np
+
+from .metrics import apply_spike_repairs_to_matrices
+
+
+_GRIPPER_TOKENS = ("gripper", "finger", "jaw", "claw", "hand", "pinch")
+
+_REASON_LABELS: dict[str, tuple[str, str]] = {
+    "aborted_short": ("时长异常短促（疑似中途放弃重录）", "Aborted early (<38% of task median duration)"),
+    "missed_grasp": ("全程未触发夹爪开合（疑似抓空/未交互）", "No gripper actuation (likely missed grasp)"),
+    "tail_frantic_retry": ("尾段夹爪反复重抓（疑似滑落补救）", "Tail gripper re-grasp oscillation (likely object slip)"),
+    "terminal_pose_outlier": ("终点姿态显著偏离同任务落点", "Terminal pose far from task goal consensus"),
+}
+
+
+def detect_gripper_channel_indices(feature_names: list[str], n_dims: int) -> list[int]:
+    """Identify single-arm or bimanual gripper channel indices from feature names or standard DoF."""
+    if n_dims <= 0:
+        return []
+    named = [
+        i
+        for i, name in enumerate(feature_names[:n_dims])
+        if any(tok in str(name).lower() for tok in _GRIPPER_TOKENS)
+    ]
+    if named:
+        return named
+    if n_dims in (14, 16):
+        return [n_dims // 2 - 1, n_dims - 1]
+    if n_dims in (6, 7, 8):
+        return [n_dims - 1]
+    return []
+
+
+def _slice_effective_matrices(
+    cached: dict[str, Any] | None,
+    trim: list[int] | tuple[int, int] | None,
+    repairs: list[dict[str, Any]] | None,
+) -> tuple[np.ndarray | None, np.ndarray | None]:
+    if not cached:
+        return None, None
+    s_raw = cached.get("state")
+    a_raw = cached.get("action")
+    if not isinstance(s_raw, np.ndarray) or s_raw.size == 0:
+        return None, None
+    s_mat = s_raw[:, None] if s_raw.ndim == 1 else s_raw
+    a_mat = (a_raw[:, None] if a_raw.ndim == 1 else a_raw) if isinstance(a_raw, np.ndarray) and a_raw.size > 0 else s_mat
+    if repairs:
+        s_mat, a_mat, _ = apply_spike_repairs_to_matrices(s_mat, a_mat, repairs)
+    n = int(s_mat.shape[0])
+    if trim and len(trim) == 2 and n > 0:
+        t0 = max(0, min(n - 1, int(trim[0])))
+        t1 = max(t0, min(n - 1, int(trim[1])))
+        return s_mat[t0 : t1 + 1], a_mat[t0 : t1 + 1]
+    return s_mat, a_mat
+
+
+def _count_significant_reversals(sig_1d: np.ndarray, min_step_amp: float) -> int:
+    """Count open<->close direction reversals with amplitude >= min_step_amp."""
+    if sig_1d.size < 4 or min_step_amp <= 1e-6:
+        return 0
+    pivots = [float(sig_1d[0])]
+    direction = 0  # +1 rising, -1 falling
+    reversals = 0
+    for val_raw in sig_1d[1:]:
+        val = float(val_raw)
+        diff = val - pivots[-1]
+        if direction == 0:
+            if abs(diff) >= min_step_amp:
+                direction = 1 if diff > 0 else -1
+                pivots.append(val)
+        elif direction == 1:
+            if val > pivots[-1]:
+                pivots[-1] = val
+            elif pivots[-1] - val >= min_step_amp:
+                direction = -1
+                reversals += 1
+                pivots.append(val)
+        else:
+            if val < pivots[-1]:
+                pivots[-1] = val
+            elif val - pivots[-1] >= min_step_amp:
+                direction = 1
+                reversals += 1
+                pivots.append(val)
+    return reversals
+
+
+def compute_task_outcome_triage(
+    active_eps: list[dict[str, Any]],
+    episodes_cache: dict[int, dict[str, Any]],
+    trims: dict[str, Any],
+    spike_repairs: dict[str, Any],
+    task_overrides: dict[str, str],
+    feature_names: list[str],
+    fps: float,
+) -> dict[str, Any]:
+    """Compute Layer-3 task completion / suspected failure triage across active episodes."""
+    safe_fps = max(1.0, float(fps or 30.0))
+    if not active_eps:
+        return {
+            "evaluated_episodes": 0,
+            "confident_completion_count": 0,
+            "suspected_failure_count": 0,
+            "completion_rate_pct": 100.0,
+            "suspected_episode_indices": [],
+            "reason_counts": {},
+            "flagged_episodes": [],
+        }
+
+    # Gather per-episode kinematic descriptors grouped by task
+    records_by_task: dict[str, list[dict[str, Any]]] = {}
+    for ep in active_eps:
+        ep_idx = int(ep["episode_index"])
+        key = str(ep_idx)
+        task = (task_overrides.get(key) or ep.get("task") or "default").strip() or "default"
+        s_mat, a_mat = _slice_effective_matrices(
+            episodes_cache.get(ep_idx), trims.get(key), spike_repairs.get(key)
+        )
+        if s_mat is None or not np.isfinite(s_mat).all() or s_mat.shape[0] < 2:
+            n_f = int(ep.get("row_count") or 0)
+            records_by_task.setdefault(task, []).append({
+                "episode_index": ep_idx,
+                "task": task,
+                "n_frames": n_f,
+                "duration_s": n_f / safe_fps,
+                "valid_kinematics": False,
+            })
+            continue
+
+        n_f, s_dim = int(s_mat.shape[0]), int(s_mat.shape[1])
+        grip_cols = detect_gripper_channel_indices(feature_names, s_dim)
+        grip_ptp = 0.0
+        grip_series: list[np.ndarray] = []
+        for gc in grip_cols:
+            col = s_mat[:, gc].astype(np.float64)
+            ptp = float(np.percentile(col, 98) - np.percentile(col, 2))
+            if ptp > grip_ptp:
+                grip_ptp = ptp
+            grip_series.append(col)
+            if a_mat is not None and a_mat.shape == s_mat.shape:
+                acol = a_mat[:, gc].astype(np.float64)
+                aptp = float(np.percentile(acol, 98) - np.percentile(acol, 2))
+                if aptp > grip_ptp:
+                    grip_ptp = aptp
+                    grip_series[-1] = acol
+
+        diffs = np.diff(s_mat.astype(np.float64), axis=0)
+        step_norms = np.linalg.norm(diffs, axis=1)
+        path_len = float(np.sum(step_norms))
+        term_k = min(3, n_f)
+        terminal_pose = np.mean(s_mat[-term_k:].astype(np.float64), axis=0)
+
+        records_by_task.setdefault(task, []).append({
+            "episode_index": ep_idx,
+            "task": task,
+            "n_frames": n_f,
+            "duration_s": n_f / safe_fps,
+            "valid_kinematics": True,
+            "s_dim": s_dim,
+            "grip_ptp": grip_ptp,
+            "grip_series": grip_series,
+            "path_len": path_len,
+            "terminal_pose": terminal_pose,
+        })
+
+    flagged: list[dict[str, Any]] = []
+    reason_counts: dict[str, int] = {}
+
+    for task, group in records_by_task.items():
+        cohort_n = len(group)
+        durs = np.asarray([r["duration_s"] for r in group], dtype=np.float64)
+        med_dur = float(np.median(durs)) if cohort_n > 0 else 0.0
+
+        valid_group = [r for r in group if r.get("valid_kinematics")]
+        grip_ptps = np.asarray([r["grip_ptp"] for r in valid_group], dtype=np.float64) if valid_group else np.zeros(0)
+        med_grip_ptp = float(np.median(grip_ptps)) if grip_ptps.size > 0 else 0.0
+        # Prehensile task check: >= 65% of peer episodes exhibit meaningful gripper travel (>= 0.08 rad/norm)
+        prehensile_task = (
+            len(valid_group) >= 3
+            and med_grip_ptp >= 0.08
+            and float(np.mean(grip_ptps >= med_grip_ptp * 0.45)) >= 0.65
+        )
+
+        # Terminal pose consensus check (only when >= 4 valid episodes share identical state dimension)
+        consensus_centroid: np.ndarray | None = None
+        term_dists: dict[int, float] = {}
+        med_term_dist = 0.0
+        mad_term_dist = 0.0
+        med_path_len = 0.0
+        tight_terminal_consensus = False
+        if len(valid_group) >= 4 and len({r["s_dim"] for r in valid_group}) == 1:
+            term_mat = np.vstack([r["terminal_pose"] for r in valid_group])
+            consensus_centroid = np.median(term_mat, axis=0)
+            dists_arr = np.linalg.norm(term_mat - consensus_centroid[None, :], axis=1)
+            med_term_dist = float(np.median(dists_arr))
+            mad_term_dist = float(np.median(np.abs(dists_arr - med_term_dist)))
+            med_path_len = float(np.median([r["path_len"] for r in valid_group]))
+            if med_path_len > 0.15 and (med_term_dist / med_path_len) < 0.32:
+                tight_terminal_consensus = True
+                for r, d_val in zip(valid_group, dists_arr.tolist()):
+                    term_dists[r["episode_index"]] = float(d_val)
+
+        for rec in group:
+            reasons: list[str] = []
+            conf = 0.0
+
+            # 1. Aborted / premature cutoff
+            if cohort_n >= 3 and med_dur >= 2.2 and rec["duration_s"] < min(2.8, med_dur * 0.38):
+                reasons.append("aborted_short")
+                conf = max(conf, 0.88)
+
+            if rec.get("valid_kinematics"):
+                # 2. Missed / unattempted grasp in a confirmed prehensile task
+                if prehensile_task and rec["grip_ptp"] < med_grip_ptp * 0.20:
+                    reasons.append("missed_grasp")
+                    conf = max(conf, 0.86)
+
+                # 3. Tail frantic re-grasp oscillation (object slip in final 25%)
+                amp_ref = max(0.10, med_grip_ptp * 0.32) if med_grip_ptp > 0.05 else 0.18
+                if rec["n_frames"] >= 24 and rec["grip_series"]:
+                    tail_start = int(rec["n_frames"] * 0.72)
+                    max_tail_rev = max(
+                        _count_significant_reversals(gs[tail_start:], amp_ref)
+                        for gs in rec["grip_series"]
+                    )
+                    if max_tail_rev >= 3:
+                        reasons.append("tail_frantic_retry")
+                        conf = max(conf, 0.78)
+
+                # 4. Terminal pose far outside tight peer goal cluster
+                if tight_terminal_consensus and rec["episode_index"] in term_dists:
+                    d_ep = term_dists[rec["episode_index"]]
+                    thresh = max(med_term_dist + 4.5 * max(mad_term_dist, 1e-3), med_term_dist * 2.8, med_path_len * 0.38)
+                    if d_ep > thresh:
+                        reasons.append("terminal_pose_outlier")
+                        conf = max(conf, 0.76)
+
+            if reasons:
+                if len(reasons) >= 2:
+                    conf = min(0.96, conf + 0.07)
+                for rk in reasons:
+                    reason_counts[rk] = reason_counts.get(rk, 0) + 1
+                zh_parts = [_REASON_LABELS[rk][0] for rk in reasons]
+                en_parts = [_REASON_LABELS[rk][1] for rk in reasons]
+                flagged.append({
+                    "episode_index": rec["episode_index"],
+                    "task": task,
+                    "confidence": round(conf, 2),
+                    "reasons": reasons,
+                    "summary_zh": "；".join(zh_parts),
+                    "summary_en": "; ".join(en_parts),
+                })
+
+    flagged.sort(key=lambda x: (-x["confidence"], x["episode_index"]))
+    total_eval = len(active_eps)
+    fail_cnt = len(flagged)
+    comp_cnt = max(0, total_eval - fail_cnt)
+    return {
+        "evaluated_episodes": total_eval,
+        "confident_completion_count": comp_cnt,
+        "suspected_failure_count": fail_cnt,
+        "completion_rate_pct": round(100.0 * comp_cnt / max(1, total_eval), 1),
+        "suspected_episode_indices": [f["episode_index"] for f in flagged],
+        "reason_counts": reason_counts,
+        "flagged_episodes": flagged[:30],
+    }

@@ -18,6 +18,7 @@ from PIL import Image
 from ..config import runtime_home
 
 _DEFAULT_PER_FRAME_FPS = 20.0
+_TFRECORD_SUFFIX_RE = re.compile(r"\.tfrecord(?:-\d+-of-\d+)?(?:\.gz)?$", re.IGNORECASE)
 
 
 def _is_compressed_image_dataset(ds: Any) -> bool:
@@ -107,7 +108,7 @@ def _require_mcap():
 
 
 def detect_local_format(root: Path) -> str:
-    """Detect whether a local path is LeRobot v2/v3, HDF5, or ROS 2 MCAP."""
+    """Detect whether a local path is LeRobot v2/v3, HDF5, ROS 2 MCAP, ROS 1 .bag, or RLDS TFRecord."""
     resolved = Path(root).expanduser().resolve()
     if not resolved.exists():
         raise FileNotFoundError(f"找不到路径：{resolved}")
@@ -117,28 +118,42 @@ def detect_local_format(root: Path) -> str:
             return "hdf5"
         if suf == ".mcap":
             return "mcap"
-        raise ValueError(f"不支持直接打开单文件 {resolved.name}；支持 LeRobot 目录、.hdf5/.h5 或 .mcap 文件")
+        if suf == ".bag":
+            return "rosbag"
+        if _TFRECORD_SUFFIX_RE.search(resolved.name):
+            return "rlds"
+        raise ValueError(
+            f"不支持直接打开单文件 {resolved.name}；支持 LeRobot 目录、.hdf5/.h5、.mcap、.bag 或 RLDS .tfrecord 文件"
+        )
 
     if (resolved / "meta" / "info.json").is_file():
         return "lerobot"
-    hdf5_files = [p for p in resolved.iterdir() if p.is_file() and p.suffix.lower() in {".hdf5", ".h5"}]
-    if hdf5_files:
+    files = [p for p in resolved.iterdir() if p.is_file()]
+    if any(p.suffix.lower() in {".hdf5", ".h5"} for p in files):
         return "hdf5"
-    mcap_files = [p for p in resolved.iterdir() if p.is_file() and p.suffix.lower() == ".mcap"]
-    if mcap_files:
+    if any(p.suffix.lower() == ".mcap" for p in files):
         return "mcap"
-    # Support per-frame HDF5 episode subdirectories (e.g., matching_cable/<ep_id>/<frame>.hdf5)
+    if any(p.suffix.lower() == ".bag" for p in files):
+        return "rosbag"
+    if any(_TFRECORD_SUFFIX_RE.search(p.name) for p in files):
+        return "rlds"
+    # Support per-frame HDF5 episode subdirectories OR versioned TFDS/RLDS subdirectories (<ds>/1.0.0/*.tfrecord*)
     for child in resolved.iterdir():
         if child.is_dir() and not child.name.startswith("."):
             try:
                 with os.scandir(child) as sit:
                     for sub in sit:
-                        if sub.is_file() and sub.name.lower().endswith((".hdf5", ".h5")):
+                        if not sub.is_file():
+                            continue
+                        low = sub.name.lower()
+                        if low.endswith((".hdf5", ".h5")):
                             return "hdf5"
+                        if _TFRECORD_SUFFIX_RE.search(sub.name):
+                            return "rlds"
             except OSError:
                 continue
     raise ValueError(
-        f"目录 {resolved.name} 中未识别到 meta/info.json（LeRobot）、.hdf5/.h5 或 .mcap 文件"
+        f"目录 {resolved.name} 中未识别到 meta/info.json（LeRobot）、.hdf5/.h5、.mcap、.bag 或 RLDS .tfrecord 文件"
     )
 
 

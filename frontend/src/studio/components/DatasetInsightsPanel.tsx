@@ -6,6 +6,7 @@ import {
   CopyCheck,
   Layers,
   Loader2,
+  Target,
   Trash2,
 } from 'lucide-react';
 import { Button } from '../../components/ui/button';
@@ -46,6 +47,7 @@ export function DatasetInsightsPanel({
   const channels = insights?.channel_coverage.channels ?? [];
   const visibleChannels = showAllChannels ? channels : channels.slice(0, 6);
   const dup = insights?.duplicate_clusters;
+  const outcome = insights?.outcome_triage;
   const tasks = insights?.task_balance.tasks ?? [];
   const dur = insights?.duration_stats;
 
@@ -103,9 +105,11 @@ export function DatasetInsightsPanel({
                   ? `Task distribution skew (${insights.task_balance.imbalance_ratio}× max/min)`
                   : alert.kind === 'constant_channels'
                     ? `${insights.channel_coverage.constant_channels} zero-variance channel(s)`
-                    : alert.kind === 'outlier_squeezed_channels'
+                    : alert.kind === 'outlier_squeezed_channels' || alert.kind === 'outlier_squeezed'
                       ? `${insights.channel_coverage.squeezed_channels} long-tail outlier channel(s)`
-                      : alert.title;
+                      : alert.kind === 'suspected_task_failures'
+                        ? `Layer-3 outcome triage: ${outcome?.suspected_failure_count ?? alert.episodes.length} suspected incomplete/failed episode(s)`
+                        : alert.title;
             return (
               <span
                 key={alert.kind}
@@ -327,6 +331,52 @@ export function DatasetInsightsPanel({
               </Button>
             )}
           </div>
+        </div>
+      )}
+
+      {/* Layer-3 Task Outcome & Suspected Failure Triage Strip */}
+      {outcome && outcome.evaluated_episodes > 0 && (
+        <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 p-3 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--fg-primary)]">
+              <Target className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+              <span>{t('第 3 层 · 任务成败语义初筛（不自动误删，点击直达视频复核）', 'Layer-3 · Task Outcome Triage (Non-destructive; click episode to review)')}</span>
+            </span>
+            <span
+              className={cn(
+                'rounded px-2 py-0.5 font-mono text-[11px] font-semibold',
+                outcome.suspected_failure_count === 0
+                  ? 'bg-[var(--ok-soft)] text-[var(--ok)]'
+                  : 'bg-[var(--warn-soft)] text-[var(--warn)]',
+              )}
+            >
+              {outcome.suspected_failure_count === 0
+                ? t(`全数动作完整 (${outcome.evaluated_episodes}/${outcome.evaluated_episodes})`, `All complete (${outcome.evaluated_episodes}/${outcome.evaluated_episodes})`)
+                : t(
+                    `疑似未完成 ${outcome.suspected_failure_count} 条 · 完成度 ${outcome.completion_rate_pct}%`,
+                    `${outcome.suspected_failure_count} suspected fail · ${outcome.completion_rate_pct}% complete`,
+                  )}
+            </span>
+          </div>
+
+          {outcome.flagged_episodes.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 pt-0.5">
+              {outcome.flagged_episodes.slice(0, 12).map((item) => (
+                <button
+                  key={item.episode_index}
+                  type="button"
+                  onClick={() => onJumpEpisode(item.episode_index)}
+                  title={t(item.summary_zh, item.summary_en)}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-amber-300/80 bg-[var(--bg-panel)] px-2.5 py-1 text-xs transition-colors hover:border-indigo-400 cursor-pointer dark:border-amber-500/35"
+                >
+                  <span className="font-mono font-bold text-[var(--warn)]">#{item.episode_index}</span>
+                  <span className="max-w-[240px] truncate text-[11px] text-[var(--fg-secondary)]">
+                    {t(item.summary_zh, item.summary_en)}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </section>

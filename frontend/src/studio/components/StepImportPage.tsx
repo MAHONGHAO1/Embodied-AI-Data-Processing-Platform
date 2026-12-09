@@ -180,10 +180,12 @@ export function StepImportPage({
                   </span>
                   <h2 className="text-base font-bold text-[var(--fg-primary)]">{t('本地数据集', 'Local Dataset')}</h2>
                 </div>
-                <div className="flex items-center gap-1">
+                <div className="flex flex-wrap items-center gap-1">
                   <Badge variant="default">LeRobot</Badge>
                   <Badge variant="default">HDF5</Badge>
+                  <Badge variant="default">RLDS</Badge>
                   <Badge variant="default">MCAP</Badge>
+                  <Badge variant="default">ROS1</Badge>
                 </div>
               </div>
 

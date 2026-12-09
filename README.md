@@ -12,18 +12,18 @@ A local, zero-copy dataset inspector, trimmer, and LeRobot v3.0 exporter for rob
 
 ![RoboData Studio real SO-101 10-second workflow](docs/assets/studio-demo-en.gif)
 
-RoboData sits between raw robot teleoperation capture and policy training. It opens **LeRobot v2/v3**, **HuggingFace Hub**, **HDF5**, and **ROS 2 `.mcap`** datasets strictly read-only, runs **17 quality checks**, provides synced multi-camera review up to `5x` speed, and exports clean **LeRobot v3.0** datasets with recomputed statistics.
+RoboData sits between raw robot teleoperation capture and policy training. It opens **LeRobot v2/v3**, **HuggingFace Hub**, **HDF5**, **RLDS (Open X-Embodiment `.tfrecord`)**, **ROS 2 `.mcap`**, and **ROS 1 `.bag`** datasets strictly read-only, runs **17 quality checks + Layer-3 task outcome triage**, provides synced multi-camera review up to `5x` speed, and exports clean **LeRobot v3.0** datasets with recomputed statistics.
 
 ```text
-  Capture (LeRobot / HDF5 / ROS 2 MCAP) ──▶ RoboData (Inspect · Trim · Split · Merge) ──▶ Train (LeRobot / OpenPI / ACT / Diffusion)
+  Capture (LeRobot / HDF5 / RLDS / MCAP / ROS1 .bag) ──▶ RoboData (Inspect · Rescue · Trim · Split · Merge) ──▶ Train (LeRobot / OpenPI / ACT / Diffusion)
 ```
 
 ---
 
 ## Highlights
 
-- **Zero-copy, read-only multi-format open**: Inspect local LeRobot v2/v3 folders, HuggingFace repos, episode or per-frame `.hdf5` directories (hybrid lazy image reader + local Parquet tabular cache with live indexing progress), and pure-Python ROS 2 `.mcap` (no system ROS 2 required) without modifying source files.
-- **Non-destructive triage, spike repair & tail alignment**: Scores every episode `0–100` across 17 deterministic and teleoperation rules plus Layer-4 dataset distribution insights (task balance, dead/saturated channels, near-duplicates). Safely interpolates isolated 1-frame encoder spikes, aligns camera/tabular tail-frame shortfalls in 1 click, and guards mass-drops (`dropBad` off by default, confirmation required at `≥ 20%`).
+- **Zero-copy, read-only 6-format open**: Inspect local LeRobot v2/v3 folders, HuggingFace repos, episode or per-frame `.hdf5` directories, pure-Python **RLDS (`.tfrecord` / `.tfrecord.gz`, no TensorFlow required)**, pure-Python **ROS 2 `.mcap`**, and pure-Python **ROS 1 `.bag` (no ROS 1 required; recovers unindexed crashed bags)** without modifying source files.
+- **Non-destructive triage, spike repair, tail alignment & Layer-3 outcome triage**: Scores every episode `0–100` across 17 deterministic/teleop rules, **Layer-3 task outcome triage** (`aborted_short`, `missed_grasp`, `tail_frantic_retry`, `terminal_pose_outlier`), and Layer-4 distribution insights. Safely interpolates isolated 1-frame encoder spikes, aligns camera/tabular tail-frame shortfalls in 1 click, and guards mass-drops (`dropBad` off by default, confirmation required at `≥ 20%`).
 - **Bilingual (`EN / 中文`) guided 4-step UI + 1-click Pro Mode**: Auto-detects browser locale (`?lang=en|zh` override) and ships pre-compiled inside the Python wheel (no Node.js). Review native-aspect multi-camera video (`4:3 / 16:9 / 3:4`, `0.5x–5x` speed, 1-click solo zoom) or switch to Pro Mode for 60fps `uPlot` joint/action waveforms and keyboard NLE shortcuts (`↑/↓`, `Space`, `←/→`, `1/2/4/5`, `[`/`]`, `A`, `C`, `K`, `X`, `Ctrl+Z`).
 - **Task relabeling & subtask splitting**: Edit instructions inline or in batch, and press `C` at the playhead to split long episodes into subtasks (exportable as independent episodes or continuous trajectories with dense per-frame `task_index`).
 - **Safe multi-batch merge (`robodata merge`)**: Remaps mismatched camera keys, blocks FPS/DoF mismatches before writing, and defaults to `safe_sharded` hardlinked MP4 shards to prevent `FrameTimestampError` (`lerobot#5576`, `#3177`).
@@ -80,7 +80,30 @@ If you previously ran from a `git clone` source checkout, either move your `work
 
 ## Benchmarks
 
-### Closed-Loop PushT Cleaning Ablation ([docs/ABLATION_PUSHT.md](docs/ABLATION_PUSHT.md))
+### 1. 3D MuJoCo Bimanual ALOHA & Real Physical SO-101 Ablation ([docs/ABLATION_3D_ALOHA_SO101.md](docs/ABLATION_3D_ALOHA_SO101.md))
+
+Evaluating RoboData's non-destructive pipeline (`repair_all_spikes` → `align_tail_mismatches` → `adopt_all_trims` → `drop_below_score < 76`, **zero ground-truth labels → 100.0% F1 on unrecoverable faults and 100% rescue of all 25 spike/tail-shortfall episodes**) with identical `SpatialSoftmax ConvResNet + Transformer ACT-Chunking` policies (seed `42`, RTX 3060):
+
+- **3D Closed-Loop MuJoCo 14-DoF Bimanual ALOHA (`gym_aloha/AlohaTransferCube-v0`, 50 fixed 3D cube-pose seeds)**:
+
+| Training Arm | Train Ep / Frames | 3D Cube Lift | Bimanual Handover | Full Transfer | Joint Accel RMS |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| **Arm A — Raw Dirty 3D Teleop** | 56 / 24,000 | 16.0% | 10.0% | 0.0% | 31.52 rad/s² |
+| **Arm B — RoboData v1.6 Auto-Cleaned** | **40 / 16,024** | **42.0% (+26.0 pp, 2.6×)** | **36.0% (+26.0 pp, 3.6×)** | **2.0% (+2.0 pp)** | **7.81 rad/s² (-75%)** |
+| **Arm C — Untrimmed Clean Reference** | 40 / 16,000 | 30.0% | 28.0% | 10.0% | 8.12 rad/s² |
+
+- **Real Physical 6-DoF SO-101 Dual-Camera Hardware (`lerobot/svla_so101_pickplace`, 10 untouched real-robot test episodes)**: Held-out chunk L1 error dropped **`4.301° → 3.709° (-13.8%)`**, `p99` worst-case joint spike error dropped **`31.424° → 27.097° (-4.33°)`**, and predicted trajectory acceleration RMS fell **`-51.9%`** (`2,814.1 → 1,354.9 deg/s²`).
+
+![3D Bimanual ALOHA & Real SO-101 Ablation Chart](docs/assets/ablation-3d-aloha-chart.png)
+
+<details>
+<summary>Same-seed 3D MuJoCo closed-loop rollout comparison (Seed #1003: Arm A Dirty vs Arm B Cleaned)</summary>
+
+![Arm A Dirty vs Arm B Cleaned 3D ALOHA Rollout](docs/assets/ablation-3d-aloha-rollout.gif)
+
+</details>
+
+### 2. Closed-Loop 2D PushT Diffusion Policy Ablation ([docs/ABLATION_PUSHT.md](docs/ABLATION_PUSHT.md))
 
 Starting from `lerobot/pusht` with injected teleoperation faults (27.2% frozen/spike/high-jerk/blackout episodes + 70 head/tail idle zones), two clicks in RoboData (`drop_below_score < 80` + `adopt_all_trims`, **6.81 s**, zero ground-truth labels → **98.1% precision / 92.9% recall / 95.4% F1**) trained identical **Visual DDIM Diffusion Policies** (seed `42`, 5,000 steps, RTX 3060) evaluated across **50 fixed `gym-pusht/PushT-v0` seeds**:
 
@@ -112,8 +135,8 @@ Starting from `lerobot/pusht` with injected teleoperation faults (27.2% frozen/s
 flowchart LR
     subgraph Sources["Read-Only Inputs"]
         S1["LeRobot v2/v3 & HF Hub"]
-        S2["HDF5 (.hdf5 / .h5)"]
-        S3["ROS 2 .mcap"]
+        S2["HDF5 · RLDS (.tfrecord)"]
+        S3["ROS 2 .mcap · ROS 1 .bag"]
     end
 
     subgraph Backend["Local Engine (Python · FastAPI)"]
