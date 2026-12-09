@@ -333,8 +333,23 @@ export interface ExportAccelerationInfo {
   label_en: string;
 }
 
+export type ExportFormatOption = 'lerobot_v3' | 'lerobot_v21' | 'aloha_hdf5';
+
+export interface TransformSpec {
+  target_fps?: number | null;
+  resize_width?: number | null;
+  resize_height?: number | null;
+  crop_mode?: 'none' | 'center';
+  unit_convert?: 'none' | 'deg2rad' | 'rad2deg';
+  unit_dims?: number[] | null;
+  action_mode?: 'keep' | 'abs_to_delta' | 'delta_to_abs';
+}
+
 export interface ExportResponse {
   output_dir: string;
+  export_format?: ExportFormatOption;
+  transforms?: TransformSpec;
+  hf_upload_command?: string;
   mode: 'logical' | 'physical';
   subtask_mode?: 'split_episodes' | 'dense_task_index';
   acceleration?: ExportAccelerationInfo;
@@ -496,4 +511,56 @@ export interface DatasetInsights {
     clusters: DuplicateCluster[];
   };
   outcome_triage?: OutcomeTriageSummary;
+}
+
+export interface BatchTemplate {
+  name: string;
+  schema_version: string;
+  auto_clean: {
+    drop_bad: boolean;
+    trim_idle: boolean;
+    repair_spikes: boolean;
+    align_tail: boolean;
+    max_drop_ratio: number;
+  };
+  export: {
+    export_format: ExportFormatOption;
+    mode: 'logical' | 'physical';
+    subtask_mode: 'split_episodes' | 'dense_task_index';
+    min_frames: number;
+    skip_short: boolean;
+    val_ratio: number;
+    accel_mode: AccelModeOption;
+    transforms: TransformSpec;
+  };
+}
+
+export interface BatchQueueItem {
+  index: number;
+  source: string;
+  name: string;
+  status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
+  output_dir: string;
+  episodes_before: number;
+  episodes_after: number;
+  frames_exported: number;
+  avg_score_before: number;
+  avg_score_after: number;
+  elapsed_ms: number;
+  error: string;
+}
+
+export interface BatchQueueJob {
+  job_id: string;
+  status: 'running' | 'done' | 'completed_with_errors' | 'cancelled';
+  created_at: string;
+  finished_at: string | null;
+  output_root: string;
+  template: BatchTemplate;
+  total: number;
+  completed: number;
+  succeeded: number;
+  failed: number;
+  cancelled: boolean;
+  items: BatchQueueItem[];
 }

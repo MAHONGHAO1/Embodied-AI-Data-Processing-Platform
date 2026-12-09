@@ -18,8 +18,9 @@ import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../../components/ui/dialog';
 import { Input } from '../../components/ui/input';
 import { cn } from '../../lib/utils';
-import type { AccelModeOption, ExportResponse, StudioSessionSnapshot, StudioSettings } from '../types';
+import type { AccelModeOption, ExportFormatOption, ExportResponse, StudioSessionSnapshot, StudioSettings, TransformSpec } from '../types';
 import { DirectoryBrowserModal } from './DirectoryBrowserModal';
+import { TransformToolboxPanel } from './TransformToolboxPanel';
 
 interface ExportModalProps {
   open: boolean;
@@ -29,12 +30,14 @@ interface ExportModalProps {
   globalSettings?: StudioSettings | null;
   onExport: (payload: {
     output_dir?: string;
+    export_format?: ExportFormatOption;
     mode: 'logical' | 'physical';
     subtask_mode: 'split_episodes' | 'dense_task_index';
     min_frames: number;
     skip_short: boolean;
     val_ratio: number;
     accel_mode?: AccelModeOption;
+    transforms?: TransformSpec;
   }) => Promise<ExportResponse>;
 }
 
@@ -47,7 +50,17 @@ export function ExportModal({
   onExport,
 }: ExportModalProps) {
   const isFrameSource = session.media_kind === 'frames';
+  const [exportFormat, setExportFormat] = useState<ExportFormatOption>('lerobot_v3');
+  const [transforms, setTransforms] = useState<TransformSpec>({ crop_mode: 'none', unit_convert: 'none', action_mode: 'keep' });
   const [mode, setMode] = useState<'logical' | 'physical'>(isFrameSource ? 'physical' : 'logical');
+  const hasActiveTransform = Boolean(
+    transforms.target_fps != null ||
+      transforms.resize_width != null ||
+      transforms.resize_height != null ||
+      (transforms.unit_convert && transforms.unit_convert !== 'none') ||
+      (transforms.action_mode && transforms.action_mode !== 'keep'),
+  );
+  const requiresPhysical = isFrameSource || exportFormat !== 'lerobot_v3' || hasActiveTransform;
   const [accelMode, setAccelMode] = useState<AccelModeOption>(() => globalSettings?.accel_mode || 'auto');
   const [subtaskMode, setSubtaskMode] = useState<'split_episodes' | 'dense_task_index'>('split_episodes');
   const [minFrames, setMinFrames] = useState(() => String(globalSettings?.default_min_frames ?? 16));
@@ -95,12 +108,14 @@ export function ExportModal({
     try {
       const res = await onExport({
         output_dir: outputDir.trim() || undefined,
+        export_format: exportFormat,
         mode,
         subtask_mode: subtaskMode,
         min_frames: Math.max(1, Math.min(10000, Number(minFrames) || 1)),
         skip_short: skipShort,
         val_ratio: Math.max(0, Math.min(0.45, Number(valRatio) || 0)),
         accel_mode: accelMode,
+        transforms,
       });
       setResult(res);
     } catch (err) {
@@ -291,7 +306,31 @@ export function ExportModal({
           </div>
         )}
 
-        {(isFrameSource || mode === 'physical') && (
+        <div className="mb-3">
+          <TransformToolboxPanel
+            exportFormat={exportFormat}
+            onExportFormatChange={(fmt) => {
+              setExportFormat(fmt);
+              if (fmt !== 'lerobot_v3') setMode('physical');
+            }}
+            transforms={transforms}
+            onTransformsChange={(next) => {
+              setTransforms(next);
+              if (
+                next.target_fps != null ||
+                next.resize_width != null ||
+                next.resize_height != null ||
+                (next.unit_convert && next.unit_convert !== 'none') ||
+                (next.action_mode && next.action_mode !== 'keep')
+              ) {
+                setMode('physical');
+              }
+            }}
+            sourceFps={session.fps}
+          />
+        </div>
+
+        {(requiresPhysical || mode === 'physical') && (
           <div className="mb-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-2.5 text-xs space-y-1.5">
             <div className="flex items-center justify-between text-[11px] text-[var(--fg-muted)]">
               <span>加速引擎</span>

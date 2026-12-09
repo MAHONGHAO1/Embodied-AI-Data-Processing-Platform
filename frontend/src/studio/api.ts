@@ -1,9 +1,12 @@
 import type {
   AccelModeOption,
+  BatchQueueJob,
+  BatchTemplate,
   BeforeAfterSummary,
   CacheUsageSummary,
   DatasetInsights,
   DecisionState,
+  ExportFormatOption,
   ExportProgressResponse,
   ExportResponse,
   FieldMapping,
@@ -20,6 +23,7 @@ import type {
   StudioRecipe,
   StudioSettingsResponse,
   SubtaskSegment,
+  TransformSpec,
 } from './types';
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -168,6 +172,7 @@ export const studioApi = {
     sessionId: string,
     payload: {
       output_dir?: string;
+      export_format?: ExportFormatOption;
       mode: 'logical' | 'physical';
       subtask_mode?: 'split_episodes' | 'dense_task_index';
       min_frames?: number;
@@ -176,15 +181,52 @@ export const studioApi = {
       accel_mode?: AccelModeOption;
       video_preset?: 'ultrafast' | 'veryfast' | 'fast';
       video_crf?: number;
+      transforms?: TransformSpec;
     },
-  ) =>
-    requestJson<ExportResponse>(
-      `/api/studio/sessions/${encodeURIComponent(sessionId)}/export`,
-      {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      },
-    ),
+  ) => {
+    const useAdvanced =
+      (payload.export_format && payload.export_format !== 'lerobot_v3') ||
+      Boolean(
+        payload.transforms &&
+          (payload.transforms.target_fps != null ||
+            payload.transforms.resize_width != null ||
+            payload.transforms.resize_height != null ||
+            (payload.transforms.unit_convert && payload.transforms.unit_convert !== 'none') ||
+            (payload.transforms.action_mode && payload.transforms.action_mode !== 'keep')),
+      );
+    const endpoint = useAdvanced
+      ? `/api/studio/sessions/${encodeURIComponent(sessionId)}/export-advanced`
+      : `/api/studio/sessions/${encodeURIComponent(sessionId)}/export`;
+    return requestJson<ExportResponse>(endpoint, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  getDefaultBatchTemplate: () =>
+    requestJson<{ template: BatchTemplate }>('/api/studio/batch-queue/template-default'),
+
+  validateBatchTemplate: (template: unknown) =>
+    requestJson<{ template: BatchTemplate }>('/api/studio/batch-queue/template-validate', {
+      method: 'POST',
+      body: JSON.stringify({ template }),
+    }),
+
+  startBatchQueue: (payload: { sources: string[]; output_root?: string; template?: BatchTemplate }) =>
+    requestJson<BatchQueueJob>('/api/studio/batch-queue/start', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  listBatchQueue: () => requestJson<{ jobs: BatchQueueJob[] }>('/api/studio/batch-queue'),
+
+  getBatchQueueJob: (jobId: string) =>
+    requestJson<BatchQueueJob>(`/api/studio/batch-queue/${encodeURIComponent(jobId)}`),
+
+  cancelBatchQueueJob: (jobId: string) =>
+    requestJson<BatchQueueJob>(`/api/studio/batch-queue/${encodeURIComponent(jobId)}/cancel`, {
+      method: 'POST',
+    }),
 
   probeMerge: (sources: string[]) =>
     requestJson<MergeProbeResponse>('/api/studio/merge/probe', {

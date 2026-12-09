@@ -2,6 +2,7 @@ import {
   Download,
   FolderGit2,
   FolderOpen,
+  Layers,
   Loader2,
   Moon,
   PanelRightClose,
@@ -27,6 +28,7 @@ interface TopBarProps {
   onSwitchToSimple?: () => void;
   onOpenDatasetClick: () => void;
   onOpenMergeClick: () => void;
+  onOpenBatchClick?: () => void;
   onEditMappingClick?: () => void;
   onOpenExportClick: () => void;
   onOpenSettingsClick?: () => void;
@@ -44,6 +46,7 @@ export function TopBar({
   onSwitchToSimple,
   onOpenDatasetClick,
   onOpenMergeClick,
+  onOpenBatchClick,
   onEditMappingClick,
   onOpenExportClick,
   onOpenSettingsClick,
@@ -86,6 +89,18 @@ export function TopBar({
           <FolderGit2 className="h-3.5 w-3.5 text-sky-400" />
           <span className="hidden sm:inline">{t('合并批次', 'Merge')}</span>
         </Button>
+
+        {onOpenBatchClick && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={onOpenBatchClick}
+            title={t('多目录批处理队列与共享清洗模板', 'Batch Queue Pipeline & Templates')}
+          >
+            <Layers className="h-3.5 w-3.5 text-sky-400" />
+            <span className="hidden sm:inline">{t('批处理', 'Batch')}</span>
+          </Button>
+        )}
 
         {session?.media_kind === 'frames' && onEditMappingClick && (
           <Button variant="ghost" size="xs" onClick={onEditMappingClick} title={t('修改 HDF5 / ROS 2 MCAP 字段与相机映射', 'Edit HDF5 / MCAP field mapping')}>

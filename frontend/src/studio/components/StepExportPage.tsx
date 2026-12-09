@@ -21,9 +21,10 @@ import { cn } from '../../lib/utils';
 import { studioApi } from '../api';
 import { useI18n } from '../i18n';
 import { generateHtmlQualityReport } from '../quality';
-import type { AccelModeOption, DatasetInsights, ExportProgressResponse, ExportResponse, StudioSessionSnapshot, StudioSettings } from '../types';
+import type { AccelModeOption, DatasetInsights, ExportFormatOption, ExportProgressResponse, ExportResponse, StudioSessionSnapshot, StudioSettings, TransformSpec } from '../types';
 import { DirectoryBrowserModal } from './DirectoryBrowserModal';
 import { ExportResultCard } from './ExportResultCard';
+import { TransformToolboxPanel } from './TransformToolboxPanel';
 
 interface StepExportPageProps {
   session: StudioSessionSnapshot;
@@ -33,12 +34,14 @@ interface StepExportPageProps {
   exportResult: ExportResponse | null;
   onExport: (payload: {
     output_dir?: string;
+    export_format?: ExportFormatOption;
     mode: 'logical' | 'physical';
     subtask_mode: 'split_episodes' | 'dense_task_index';
     min_frames: number;
     skip_short: boolean;
     val_ratio: number;
     accel_mode?: AccelModeOption;
+    transforms?: TransformSpec;
   }) => Promise<ExportResponse>;
   onAlignTailMismatches?: () => Promise<number>;
   onResetAll: () => void;
@@ -63,6 +66,8 @@ export function StepExportPage({
   const { lang, t } = useI18n();
   const isFrameSource = session.media_kind === 'frames';
   const [outputDir, setOutputDir] = useState('');
+  const [exportFormat, setExportFormat] = useState<ExportFormatOption>('lerobot_v3');
+  const [transforms, setTransforms] = useState<TransformSpec>({ crop_mode: 'none', unit_convert: 'none', action_mode: 'keep' });
   const [mode, setMode] = useState<'logical' | 'physical'>(isFrameSource ? 'physical' : 'logical');
   const [accelMode, setAccelMode] = useState<AccelModeOption>(() => globalSettings?.accel_mode || 'auto');
   const [subtaskMode, setSubtaskMode] = useState<'split_episodes' | 'dense_task_index'>('split_episodes');
@@ -117,13 +122,21 @@ export function StepExportPage({
   }, [exporting, session.session_id]);
 
   const effectiveTargetPath = outputDir.trim() || defaultExportRoot;
+  const hasActiveTransform = Boolean(
+    transforms.target_fps != null ||
+      transforms.resize_width != null ||
+      transforms.resize_height != null ||
+      (transforms.unit_convert && transforms.unit_convert !== 'none') ||
+      (transforms.action_mode && transforms.action_mode !== 'keep'),
+  );
+  const requiresPhysical = isFrameSource || exportFormat !== 'lerobot_v3' || hasActiveTransform;
   const extractWinDrive = (p: string): string | null => {
     const m = /^([a-zA-Z]):[\\/]/.exec(p.trim());
     return m ? m[1].toUpperCase() : null;
   };
   const srcDrive = extractWinDrive(session.root_path || '');
   const dstDrive = extractWinDrive(effectiveTargetPath || '');
-  const willCrossDriveCopy = !isFrameSource && mode === 'logical' && Boolean(srcDrive && dstDrive && srcDrive !== dstDrive);
+  const willCrossDriveCopy = !requiresPhysical && mode === 'logical' && Boolean(srcDrive && dstDrive && srcDrive !== dstDrive);
 
   const exportPct =
     exportProg && exportProg.total_frames > 0
@@ -155,12 +168,14 @@ export function StepExportPage({
     try {
       await onExport({
         output_dir: outputDir.trim() || undefined,
+        export_format: exportFormat,
         mode,
         subtask_mode: subtaskMode,
         min_frames: Math.max(1, Math.min(10000, Number(minFrames) || 1)),
         skip_short: skipShort,
         val_ratio: Math.max(0, Math.min(0.45, Number(valRatio) || 0)),
         accel_mode: accelMode,
+        transforms,
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : t('导出失败', 'Export failed'));
@@ -475,7 +490,29 @@ export function StepExportPage({
                           </button>
                         </div>
 
-                        {(isFrameSource || mode === 'physical') && (
+                        <TransformToolboxPanel
+                          exportFormat={exportFormat}
+                          onExportFormatChange={(fmt) => {
+                            setExportFormat(fmt);
+                            if (fmt !== 'lerobot_v3') setMode('physical');
+                          }}
+                          transforms={transforms}
+                          onTransformsChange={(next) => {
+                            setTransforms(next);
+                            if (
+                              next.target_fps != null ||
+                              next.resize_width != null ||
+                              next.resize_height != null ||
+                              (next.unit_convert && next.unit_convert !== 'none') ||
+                              (next.action_mode && next.action_mode !== 'keep')
+                            ) {
+                              setMode('physical');
+                            }
+                          }}
+                          sourceFps={session.fps}
+                        />
+
+                        {(requiresPhysical || mode === 'physical') && (
                           <div className="space-y-1.5">
                             <div className="flex items-center justify-between text-[11px] text-[var(--fg-muted)]">
                               <span>{t('加速引擎（本次覆盖）', 'Acceleration Engine (Override)')}</span>

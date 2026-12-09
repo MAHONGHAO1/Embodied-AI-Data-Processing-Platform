@@ -1,5 +1,17 @@
 # 变更记录
 
+## v1.8.0（2026-12-09）· 数据后处理变换工具箱、多格式导出与批量处理队列流水线
+
+- **非破坏性数据后处理变换工具箱（`transforms.py` + `TransformToolboxPanel.tsx`）**：
+  - 导出时支持直接做**音画/表格同步帧率重采样**（`target_fps`，如 30Hz→10/15/20Hz 单调对齐零漂移）、**统一图像缩放与居中裁剪**（`resize_width/height` + `crop_mode: none | center`，预设 224×224 / 320×240 / 640×480）、**关节角度单位换算**（`deg2rad` / `rad2deg`，支持 `unit_dims` 保护夹爪维）以及**动作空间表示转换**（`abs_to_delta` / `delta_to_abs`）；
+  - 未启用任何变换且目标为 LeRobot v3.0 时继续直走 `v1.6.2` 极速零回归路径。
+- **多目标训练格式一键导出（`exporters_extra.py` + `POST /api/studio/sessions/{id}/export-advanced`）**：
+  - 支持一键导出 **LeRobot v3.0**（OpenPI / `lerobot>=0.4`）、**LeRobot v2.1**（生成完整 `episodes.jsonl` / `episodes_stats.jsonl` / `tasks.jsonl` 与每轨迹独立 Parquet/MP4，可重新被 RoboData 回读验收）以及 **标准 ALOHA HDF5**（`episode_i.hdf5` 含 `/observations/qpos`、`/action`、`/observations/images/<cam>`）；
+  - 导出结果卡片新增一键复制 **HuggingFace Hub 上传 CLI 命令**（自动带上已配镜像 `HF_ENDPOINT`，绝不内嵌 `HF_TOKEN`）。
+- **多目录批处理队列与共享清洗模板（`batch_queue.py` + `BatchPipelineModal.tsx`）**：
+  - 支持一次性添加多个本地数据集目录，按可导入/导出的团队标准 JSON 清洗模板顺序执行「打开 → 自动清洗（截尾差/修飞点/裁发呆/安全阈值剔坏片）→ 变换 → 多格式导出」；
+  - 独立会话实例零污染当前工作台、单目录故障严格隔离绝不中断整队、支持随时取消剩余队列并实时查看每目录前后对比。
+
 ## v1.7.0（2026-12-09）· 全局设置中心（本机硬件自检卡、4 档手动 GPU/CPU 加速、默认导出路径、缓存清理与 HF 镜像凭证）
 
 - **统一全局设置中心（`settings.py` + `SettingsModal.tsx` + 4 个新 API）**：

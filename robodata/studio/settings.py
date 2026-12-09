@@ -80,6 +80,8 @@ def _validate_hf_endpoint(raw: str) -> str:
         raise ValueError("HF 镜像地址不能包含用户名或密码")
     if parsed.query or parsed.fragment:
         raise ValueError("HF 镜像地址不能包含查询参数或锚点")
+    if any(ch in ep for ch in (" ", "\t", "\r", "\n", ";", "&", "|", "`", "$", "'", '"', "<", ">")):
+        raise ValueError("HF 镜像地址包含非法空白或 Shell 特殊字符")
     host = parsed.hostname.strip().lower().rstrip(".")
     if host in {"localhost"} or host.endswith((".localhost", ".local", ".internal")):
         raise ValueError("HF 镜像地址不能指向本机或内网域名")

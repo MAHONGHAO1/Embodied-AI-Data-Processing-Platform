@@ -48,6 +48,7 @@ from .lerobot_stats import (
 )
 from .metrics import apply_spike_repairs_to_matrices
 from .settings import effective_video_preset, load_settings, write_export_html_report
+from .transforms import build_hf_upload_command
 
 
 def export_clean_lerobot_v3(
@@ -703,4 +704,6 @@ def export_clean_lerobot_v3(
         "repaired_spike_episodes": summary["repaired_spike_episodes"],
         "repaired_spike_count": summary["repaired_spike_count"],
         "summary": summary,
+        "export_format": "lerobot_v3",
+        "hf_upload_command": build_hf_upload_command(target, saved_cfg.get("hf_endpoint", "")),
     }

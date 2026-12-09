@@ -1,4 +1,4 @@
-import { Check, Moon, Settings, SlidersHorizontal, Sun, Zap } from 'lucide-react';
+import { Check, Layers, Moon, Settings, SlidersHorizontal, Sun, Zap } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { cn } from '../../lib/utils';
 import { useI18n } from '../i18n';
@@ -14,6 +14,7 @@ interface SimpleTopBarProps {
   onStepChange: (next: WizardStep) => void;
   onToggleTheme: () => void;
   onSwitchToPro: () => void;
+  onOpenBatchClick?: () => void;
   onOpenSettingsClick?: () => void;
 }
 
@@ -44,6 +45,7 @@ export function SimpleTopBar({
   onStepChange,
   onToggleTheme,
   onSwitchToPro,
+  onOpenBatchClick,
   onOpenSettingsClick,
 }: SimpleTopBarProps) {
   const { lang, toggleLang, t } = useI18n();
@@ -163,6 +165,19 @@ export function SimpleTopBar({
 
         {/* Right Controls */}
         <div className="flex shrink-0 items-center gap-1.5">
+          {onOpenBatchClick && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={onOpenBatchClick}
+              title={t('多目录批处理队列与共享清洗模板', 'Batch Queue Pipeline & Templates')}
+              className="h-8 gap-1.5 px-2 text-xs"
+            >
+              <Layers className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+              <span className="hidden lg:inline">{t('批处理队列', 'Batch')}</span>
+            </Button>
+          )}
+
           <Button
             variant="outline"
             size="sm"

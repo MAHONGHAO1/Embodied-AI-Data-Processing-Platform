@@ -1,0 +1,369 @@
+import { useEffect, useState } from 'react';
+import {
+  CheckCircle2,
+  Download,
+  FolderOpen,
+  FolderPlus,
+  Layers,
+  Loader2,
+  Play,
+  Square,
+  Trash2,
+  Upload,
+  XCircle,
+} from 'lucide-react';
+import { Button } from '../../components/ui/button';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../components/ui/dialog';
+import { Input } from '../../components/ui/input';
+import { studioApi } from '../api';
+import { useI18n } from '../i18n';
+import type { BatchQueueJob, BatchTemplate } from '../types';
+import { DirectoryBrowserModal } from './DirectoryBrowserModal';
+import { TransformToolboxPanel } from './TransformToolboxPanel';
+
+interface BatchPipelineModalProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  defaultExportRoot: string;
+}
+
+export function BatchPipelineModal({
+  open,
+  onOpenChange,
+  defaultExportRoot,
+}: BatchPipelineModalProps) {
+  const { t } = useI18n();
+  const [sources, setSources] = useState<string[]>([]);
+  const [newPath, setNewPath] = useState('');
+  const [outputRoot, setOutputRoot] = useState('');
+  const [template, setTemplate] = useState<BatchTemplate | null>(null);
+  const [browseKind, setBrowseKind] = useState<'source' | 'output' | null>(null);
+  const [activeJob, setActiveJob] = useState<BatchQueueJob | null>(null);
+  const [starting, setStarting] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    setError('');
+    studioApi
+      .getDefaultBatchTemplate()
+      .then((res) => {
+        if (alive) setTemplate((prev) => prev ?? res.template);
+      })
+      .catch(() => {});
+    studioApi
+      .listBatchQueue()
+      .then((res) => {
+        if (alive && res.jobs.length > 0) {
+          setActiveJob((prev) => prev ?? res.jobs[0]);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open || !activeJob || activeJob.status !== 'running') return;
+    let alive = true;
+    const timer = window.setInterval(() => {
+      studioApi
+        .getBatchQueueJob(activeJob.job_id)
+        .then((job) => {
+          if (alive) setActiveJob(job);
+        })
+        .catch(() => {});
+    }, 600);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [open, activeJob?.job_id, activeJob?.status]);
+
+  const addSource = (p: string) => {
+    const clean = p.trim();
+    if (!clean) return;
+    setSources((prev) => (prev.includes(clean) ? prev : [...prev, clean]));
+    setNewPath('');
+  };
+
+  const handleExportTemplate = () => {
+    if (!template) return;
+    const blob = new Blob([JSON.stringify(template, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `robodata-template-${template.name.replace(/\s+/g, '_')}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImportTemplateFile = (file: File | undefined) => {
+    if (!file) return;
+    file.text().then(async (txt) => {
+      try {
+        const parsed = JSON.parse(txt);
+        const res = await studioApi.validateBatchTemplate(parsed);
+        setTemplate(res.template);
+        setError('');
+      } catch (err) {
+        setError(err instanceof Error ? err.message : t('模板 JSON 格式非法', 'Invalid template JSON'));
+      }
+    });
+  };
+
+  const handleStart = async () => {
+    if (sources.length === 0 || !template) return;
+    setStarting(true);
+    setError('');
+    try {
+      const job = await studioApi.startBatchQueue({
+        sources,
+        output_root: outputRoot.trim() || undefined,
+        template,
+      });
+      setActiveJob(job);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('启动批处理失败', 'Failed to start batch queue'));
+    } finally {
+      setStarting(false);
+    }
+  };
+
+  const handleCancel = async () => {
+    if (!activeJob) return;
+    try {
+      const job = await studioApi.cancelBatchQueueJob(activeJob.job_id);
+      setActiveJob(job);
+    } catch {
+      // ignore
+    }
+  };
+
+  return (
+    <>
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogContent className="max-w-3xl max-h-[88vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base">
+              <Layers className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+              <span>{t('多目录批处理队列 & 共享清洗模板', 'Batch Queue Pipeline & Shareable Templates')}</span>
+            </DialogTitle>
+          </DialogHeader>
+
+          <div className="space-y-4 text-xs">
+            {/* Step 1: Source Dataset List */}
+            <div className="space-y-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-[var(--fg-primary)]">
+                  {t(`1. 待处理数据集队列（已选 ${sources.length} 个）`, `1. Dataset Queue (${sources.length} selected)`)}
+                </span>
+                <Button type="button" variant="outline" size="xs" onClick={() => setBrowseKind('source')}>
+                  <FolderPlus className="h-3.5 w-3.5" />
+                  <span>{t('浏览添加目录', 'Browse & Add')}</span>
+                </Button>
+              </div>
+              <div className="flex gap-1.5">
+                <Input
+                  value={newPath}
+                  onChange={(e) => setNewPath(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && addSource(newPath)}
+                  placeholder={t('粘贴本地数据集目录路径后回车添加', 'Paste local dataset folder path and press Enter')}
+                  className="h-8 text-xs"
+                />
+                <Button type="button" variant="secondary" size="sm" onClick={() => addSource(newPath)}>
+                  {t('添加', 'Add')}
+                </Button>
+              </div>
+              {sources.length > 0 && (
+                <div className="max-h-32 overflow-y-auto space-y-1">
+                  {sources.map((src) => (
+                    <div
+                      key={src}
+                      className="flex items-center justify-between gap-2 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2.5 py-1.5 font-mono text-[11px]"
+                    >
+                      <span className="truncate">{src}</span>
+                      <button
+                        type="button"
+                        onClick={() => setSources((prev) => prev.filter((x) => x !== src))}
+                        className="text-[var(--fg-muted)] hover:text-[var(--danger)] cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Step 2: Template & Transforms */}
+            {template && (
+              <div className="space-y-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold text-[var(--fg-primary)]">
+                    {t('2. 清洗规则与导出模板（支持团队导入/导出 JSON）', '2. Curation & Export Recipe Template')}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <label className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 py-1 text-[11px] cursor-pointer hover:border-indigo-400">
+                      <Upload className="h-3 w-3" />
+                      <span>{t('导入模板', 'Import JSON')}</span>
+                      <input
+                        type="file"
+                        accept=".json"
+                        className="hidden"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          e.target.value = '';
+                          handleImportTemplateFile(file);
+                        }}
+                      />
+                    </label>
+                    <Button type="button" variant="outline" size="xs" onClick={handleExportTemplate}>
+                      <Download className="h-3 w-3" />
+                      <span>{t('导出模板', 'Export JSON')}</span>
+                    </Button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {([
+                    ['trim_idle', t('自动裁头尾发呆', 'Trim idle')],
+                    ['repair_spikes', t('修复孤立飞点', 'Repair spikes')],
+                    ['align_tail', t('截齐相机尾差', 'Align tails')],
+                    ['drop_bad', t('剔除 D 级坏片', 'Drop Grade D')],
+                  ] as const).map(([key, label]) => (
+                    <label key={key} className="flex items-center gap-1.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 py-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={template.auto_clean[key]}
+                        onChange={(e) =>
+                          setTemplate({
+                            ...template,
+                            auto_clean: { ...template.auto_clean, [key]: e.target.checked },
+                          })
+                        }
+                        className="accent-indigo-600"
+                      />
+                      <span>{label}</span>
+                    </label>
+                  ))}
+                </div>
+
+                <TransformToolboxPanel
+                  exportFormat={template.export.export_format}
+                  onExportFormatChange={(fmt) =>
+                    setTemplate({ ...template, export: { ...template.export, export_format: fmt } })
+                  }
+                  transforms={template.export.transforms}
+                  onTransformsChange={(tr) =>
+                    setTemplate({ ...template, export: { ...template.export, transforms: tr } })
+                  }
+                />
+
+                <div className="flex gap-1.5">
+                  <Input
+                    value={outputRoot}
+                    onChange={(e) => setOutputRoot(e.target.value)}
+                    placeholder={`${t('批量输出根目录（留空默认：', 'Batch output root (default: ')}${defaultExportRoot})`}
+                    className="h-8 text-xs"
+                  />
+                  <Button type="button" variant="outline" size="sm" onClick={() => setBrowseKind('output')}>
+                    {t('选目录', 'Browse')}
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            {error && (
+              <div role="alert" className="rounded-md border border-[var(--danger)]/35 bg-[var(--danger-soft)] px-3 py-2 text-[var(--danger)]">
+                {error}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2">
+              {activeJob?.status === 'running' && (
+                <Button type="button" variant="outline" size="sm" onClick={() => void handleCancel()}>
+                  <Square className="h-3.5 w-3.5 text-[var(--danger)]" />
+                  <span>{t('停止剩余队列', 'Cancel Remaining')}</span>
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant="default"
+                size="sm"
+                disabled={starting || sources.length === 0 || !template || activeJob?.status === 'running'}
+                onClick={() => void handleStart()}
+              >
+                {starting || activeJob?.status === 'running' ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Play className="h-3.5 w-3.5" />
+                )}
+                <span>{t(`启动批量清洗 (${sources.length} 个目录)`, `Run Batch Queue (${sources.length})`)}</span>
+              </Button>
+            </div>
+
+            {/* Live Per-Dataset Queue Status Table */}
+            {activeJob && (
+              <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3 space-y-2">
+                <div className="flex items-center justify-between">
+                  <div className="font-semibold text-[var(--fg-primary)]">
+                    {t(
+                      `队列进度：${activeJob.completed}/${activeJob.total}（成功 ${activeJob.succeeded} · 失败 ${activeJob.failed}）`,
+                      `Progress: ${activeJob.completed}/${activeJob.total} (${activeJob.succeeded} ok · ${activeJob.failed} failed)`,
+                    )}
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    onClick={() => void studioApi.openFolder(activeJob.output_root).catch((e) => setError(String(e)))}
+                  >
+                    <FolderOpen className="h-3 w-3" />
+                    <span>{t('打开输出目录', 'Open Output')}</span>
+                  </Button>
+                </div>
+                <div className="space-y-1.5">
+                  {activeJob.items.map((it) => (
+                    <div
+                      key={it.index}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2.5 py-1.5"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        {it.status === 'done' && <CheckCircle2 className="h-3.5 w-3.5 text-[var(--ok)] shrink-0" />}
+                        {it.status === 'failed' && <XCircle className="h-3.5 w-3.5 text-[var(--danger)] shrink-0" />}
+                        {it.status === 'running' && <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-500 shrink-0" />}
+                        <span className="font-medium truncate">{it.name}</span>
+                      </div>
+                      <div className="font-mono text-[11px] text-[var(--fg-muted)]">
+                        {it.status === 'done'
+                          ? `${it.episodes_before}→${it.episodes_after} eps · ${it.frames_exported}f · ${it.avg_score_before}→${it.avg_score_after} (${it.elapsed_ms}ms)`
+                          : it.status === 'failed'
+                            ? it.error
+                            : it.status}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <DirectoryBrowserModal
+        open={browseKind !== null}
+        onOpenChange={(o) => !o && setBrowseKind(null)}
+        mode={browseKind === 'output' ? 'output_dir' : 'open'}
+        initialPath={browseKind === 'output' ? outputRoot || defaultExportRoot : undefined}
+        title={browseKind === 'output' ? t('选择批量输出目录', 'Select Batch Output Root') : t('选择数据集目录加入队列', 'Add Dataset to Batch Queue')}
+        onSelect={(p) => {
+          if (browseKind === 'output') setOutputRoot(p);
+          else addSource(p);
+        }}
+      />
+    </>
+  );
+}

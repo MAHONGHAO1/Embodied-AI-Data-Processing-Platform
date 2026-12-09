@@ -31,6 +31,18 @@ export function ExportResultCard({
 }: ExportResultCardProps) {
   const { lang, t } = useI18n();
   const [openErr, setOpenErr] = useState('');
+  const [copiedHf, setCopiedHf] = useState(false);
+
+  const handleCopyHf = async () => {
+    if (!exportResult.hf_upload_command) return;
+    try {
+      await navigator.clipboard.writeText(exportResult.hf_upload_command);
+      setCopiedHf(true);
+      window.setTimeout(() => setCopiedHf(false), 1800);
+    } catch {
+      // clipboard unavailable
+    }
+  };
 
   const handleOpenFolder = async () => {
     setOpenErr('');
@@ -78,6 +90,18 @@ export function ExportResultCard({
                   <span>{w.message}</span>
                 </div>
               ))}
+            </div>
+          )}
+          {exportResult.hf_upload_command && (
+            <div className="flex items-center justify-between gap-2 rounded-md border border-emerald-500/20 bg-[var(--bg-panel)] px-2.5 py-1 text-[10px]">
+              <code className="truncate text-[var(--fg-secondary)]">{exportResult.hf_upload_command}</code>
+              <button
+                type="button"
+                onClick={() => void handleCopyHf()}
+                className="shrink-0 font-medium text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+              >
+                {copiedHf ? t('已复制 HF 命令 ✓', 'Copied HF CLI ✓') : t('复制 HF 上传命令', 'Copy HF Upload')}
+              </button>
             </div>
           )}
           {openErr && (

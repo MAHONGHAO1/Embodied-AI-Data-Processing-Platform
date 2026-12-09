@@ -23,6 +23,7 @@ import { useCurationSession } from './studio/useCurationSession';
 import { useStudioShortcuts } from './studio/useStudioShortcuts';
 
 // Lazy-load Pro Mode (uPlot waveform canvas) and secondary modals so Guided Mode loads <300 kB JS
+const BatchPipelineModal = lazy(() => import('./studio/components/BatchPipelineModal').then((m) => ({ default: m.BatchPipelineModal })));
 const CameraStage = lazy(() => import('./studio/components/CameraStage').then((m) => ({ default: m.CameraStage })));
 const EpisodeListRail = lazy(() => import('./studio/components/EpisodeListRail').then((m) => ({ default: m.EpisodeListRail })));
 const ExportModal = lazy(() => import('./studio/components/ExportModal').then((m) => ({ default: m.ExportModal })));
@@ -70,11 +71,12 @@ function StudioWorkbench() {
   const [pendingProbe, setPendingProbe] = useState<FormatProbe | null>(null);
   const [exportModal, setExportModal] = useState<boolean>(false);
   const [mergeModal, setMergeModal] = useState<boolean>(false);
+  const [batchModal, setBatchModal] = useState<boolean>(false);
   const [relabelModal, setRelabelModal] = useState<boolean>(false);
   const [settingsModal, setSettingsModal] = useState<boolean>(false);
   const [globalSettings, setGlobalSettings] = useState<StudioSettings | null>(null);
   const [defaultExportRoot, setDefaultExportRoot] = useState<string>('~/.cache/robodata/exports');
-  const [appVersion, setAppVersion] = useState<string>('1.7.0');
+  const [appVersion, setAppVersion] = useState<string>('1.8.0');
   const [browseEnabled, setBrowseEnabled] = useState<boolean>(true);
   const [osFamily, setOsFamily] = useState<'windows' | 'macos' | 'linux'>('linux');
   const [toast, setToast] = useState<string>('');
@@ -156,7 +158,7 @@ function StudioWorkbench() {
   }, [cur.handleOpenDataset]);
 
   useStudioShortcuts({
-    enabled: Boolean(session && !openModal && !exportModal && !mappingModal && !mergeModal && !relabelModal && !settingsModal),
+    enabled: Boolean(session && !openModal && !exportModal && !mappingModal && !mergeModal && !batchModal && !relabelModal && !settingsModal),
     uiMode,
     wizardStep,
     reviewSubView,
@@ -218,6 +220,7 @@ function StudioWorkbench() {
               cur.setPlaying(false);
               setUiMode('pro');
             }}
+            onOpenBatchClick={() => setBatchModal(true)}
             onOpenSettingsClick={() => setSettingsModal(true)}
           />
 
@@ -378,6 +381,7 @@ function StudioWorkbench() {
             }}
             onOpenDatasetClick={() => setOpenModal(true)}
             onOpenMergeClick={() => setMergeModal(true)}
+            onOpenBatchClick={() => setBatchModal(true)}
             onEditMappingClick={
               session?.media_kind === 'frames'
                 ? () => void cur.handleOpenDataset({ kind: 'local', path: session.root_path, force_probe: true })
@@ -620,6 +624,14 @@ function StudioWorkbench() {
             onOpenChange={setRelabelModal}
             keptCount={session.summary.episodes_after}
             onApply={cur.handleBatchRelabel}
+          />
+        )}
+
+        {batchModal && (
+          <BatchPipelineModal
+            open={batchModal}
+            onOpenChange={setBatchModal}
+            defaultExportRoot={defaultExportRoot}
           />
         )}
 
