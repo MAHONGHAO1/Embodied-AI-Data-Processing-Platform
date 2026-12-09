@@ -271,7 +271,8 @@ export interface TimestampVerification {
   ok: boolean;
   checked_segments: number;
   max_duration_drift_s: number;
-  issues: string[];
+  issues?: string[];
+  skipped_format?: string;
 }
 
 export type AccelModeOption = 'auto' | 'gpu' | 'cpu_mp' | 'cpu_compat' | 'compat';
@@ -557,7 +558,7 @@ export interface BatchQueueItem {
 
 export interface BatchQueueJob {
   job_id: string;
-  status: 'running' | 'done' | 'completed_with_errors' | 'cancelled';
+  status: 'queued' | 'running' | 'done' | 'completed_with_errors' | 'cancelled';
   created_at: string;
   finished_at: string | null;
   output_root: string;
@@ -595,6 +596,7 @@ export interface CatalogAsset {
   frames: number;
   fps: number;
   disk_mb: number;
+  disk_mb_truncated?: boolean;
   avg_score: number | null;
   avg_score_before: number | null;
   episodes_before: number | null;
@@ -648,6 +650,7 @@ export interface VlmTriageResponse {
   reason_zh: string;
   reason_en: string;
   model: string;
+  fallback_reason?: string | null;
 }
 
 export interface VlmAutoSegmentResponse {
@@ -656,6 +659,7 @@ export interface VlmAutoSegmentResponse {
   mode: 'vlm' | 'offline_heuristic';
   model: string;
   segments: SubtaskSegment[];
+  fallback_reason?: string | null;
 }
 
 export interface VlmSearchHit {
@@ -664,6 +668,7 @@ export interface VlmSearchHit {
   relevance: number;
   score: number;
   grade: 'good' | 'warn' | 'error';
+  decision?: DecisionState;
   task: string;
   reason_zh: string;
   reason_en: string;

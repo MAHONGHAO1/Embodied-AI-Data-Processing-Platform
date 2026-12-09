@@ -38,6 +38,7 @@ from .curation import (
     write_lerobot_v3_tasks_parquet,
 )
 from .fs import normalize_user_path
+from .settings import effective_video_preset, load_settings
 
 
 def _inspect_mp4_brief(mp4_path: Path) -> dict[str, Any]:
@@ -215,8 +216,9 @@ def probe_merge_sources(source_paths: list[str | Path]) -> dict[str, Any]:
                 f"源集 #{idx} ({src['name']}) 相机键 {src['cameras']} 与基准 {canonical_cameras} 不一致，合并前请确认下方相机映射"
             )
 
+        inv_remap = {v: k for k, v in suggested_remaps.get(str(idx), {}).items()}
         for cam in canonical_cameras:
-            det = src["camera_details"].get(cam)
+            det = src["camera_details"].get(inv_remap.get(cam, cam)) or src["camera_details"].get(cam)
             if det and det.get("width") and det.get("height"):
                 resolutions_by_cam[cam].add(f"{det['width']}x{det['height']}")
 
@@ -384,22 +386,20 @@ def merge_lerobot_datasets(
             (target / "videos" / cam / "chunk-000").mkdir(parents=True, exist_ok=True)
 
         if mode == "reencode_h264":
+            _cfg = load_settings(sync_env=False)
+            _preset = effective_video_preset(None, fallback_preset="fast")
+            _crf = str(max(18, min(28, int(_cfg.get("video_crf") or 23))))
             for cam in canonical_cams:
                 det = probe["sources"][0]["camera_details"].get(cam) or {}
                 w = int(target_width or det.get("width") or 320)
                 h = int(target_height or det.get("height") or 240)
-                w = max(2, w - (w % 2))
-                h = max(2, h - (h % 2))
+                w, h = max(2, w - (w % 2)), max(2, h - (h % 2))
                 phys_dims[cam] = (w, h)
-                out_mp4 = target / "videos" / cam / "chunk-000" / "file-000.mp4"
-                container = av.open(str(out_mp4), mode="w")
+                container = av.open(str(target / "videos" / cam / "chunk-000" / "file-000.mp4"), mode="w")
                 stream = container.add_stream("h264", rate=int(export_fps))
-                stream.width = w
-                stream.height = h
-                stream.pix_fmt = "yuv420p"
-                stream.options = {"preset": "fast", "crf": "23", "g": str(int(export_fps))}
-                phys_containers[cam] = container
-                phys_streams[cam] = stream
+                stream.width, stream.height, stream.pix_fmt = w, h, "yuv420p"
+                stream.options = {"preset": _preset, "crf": _crf, "g": str(int(export_fps))}
+                phys_containers[cam], phys_streams[cam] = container, stream
 
         for s_idx, (src_root, meta) in enumerate(zip(resolved_sources, loaded_metas)):
             cam_map = source_cam_lookup[s_idx]
@@ -703,7 +703,7 @@ def merge_lerobot_datasets(
             "",
         ]
         (target / "MERGE_REPORT.md").write_text("\n".join(md_lines), encoding="utf-8")
-    except Exception:
+    except BaseException:
         merge_failed = True
         raise
     finally:

@@ -18,7 +18,7 @@ IS_SOURCE_CHECKOUT = (PROJECT_ROOT / "pyproject.toml").is_file()
 REPO_ID = "jmrog/so100_sweet_pick"
 REVISION = "54141acb0bd6bcb868e34b4eb328f26481d333b2"
 CAMERA = "observation.images.laptop"
-APP_VERSION = "2.0.0"
+APP_VERSION = "2.0.1"
 RULE_VERSION = "1.0.0"
 
 
@@ -40,6 +40,13 @@ _EPHEMERAL_CACHE_ENTRIES = (
     "studio_demo_v1",
 )
 
+# Settings UI "Clear Cache" only deletes rebuildable indexes/demo caches — NEVER user recipes or mappings!
+_UI_CLEARABLE_CACHE_ENTRIES = (
+    "hdf5_index",
+    "studio_demo_v1",
+    "studio_recent.json",
+)
+
 
 def ensure_clean_runtime_caches(home: Path | None = None) -> dict[str, object]:
     """Reset ephemeral Studio caches once whenever APP_VERSION changes; never touches user exports/."""
@@ -59,14 +66,17 @@ def ensure_clean_runtime_caches(home: Path | None = None) -> dict[str, object]:
     removed: list[str] = []
     for name in _EPHEMERAL_CACHE_ENTRIES:
         target = base / name
-        if not target.exists():
+        if not target.exists() and not target.is_symlink():
             continue
         try:
-            if target.is_dir():
+            if target.is_symlink():
+                target.unlink(missing_ok=True)
+            elif target.is_dir():
                 shutil.rmtree(target, ignore_errors=True)
             else:
                 target.unlink(missing_ok=True)
-            removed.append(name)
+            if not target.exists() and not target.is_symlink():
+                removed.append(name)
         except OSError:
             continue
 

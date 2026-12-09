@@ -24,6 +24,7 @@ import { DirectoryBrowserModal } from './DirectoryBrowserModal';
 interface MergeModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  browseEnabled?: boolean;
   initialSourcePath?: string;
   defaultExportRoot: string;
   onOpenMergedDataset: (path: string) => void;
@@ -32,6 +33,7 @@ interface MergeModalProps {
 export function MergeModal({
   open,
   onOpenChange,
+  browseEnabled = true,
   initialSourcePath,
   defaultExportRoot,
   onOpenMergedDataset,
@@ -109,23 +111,51 @@ export function MergeModal({
   const handleRunMerge = async () => {
     const clean = sources.map((s) => s.trim()).filter(Boolean);
     if (clean.length < 2) return;
+    const parsedMinFrames = Number(minFrames);
+    if (!minFrames.trim() || !Number.isInteger(parsedMinFrames) || parsedMinFrames < 1 || parsedMinFrames > 10000) {
+      setMergeError('最短轨迹保护 (min_frames) 必须是 1 到 10000 之间的整数');
+      return;
+    }
+    const parsedValRatio = Number(valRatio);
+    if (!valRatio.trim() || !Number.isFinite(parsedValRatio) || parsedValRatio < 0 || parsedValRatio >= 0.5) {
+      setMergeError('验证集切分比例 (val_ratio) 必须在 0 到 0.49 之间');
+      return;
+    }
+    let parsedW: number | undefined;
+    let parsedH: number | undefined;
+    if (mode === 'reencode_h264') {
+      const hasW = Boolean(targetWidth.trim());
+      const hasH = Boolean(targetHeight.trim());
+      if (hasW !== hasH) {
+        setMergeError('目标视频宽度和高度必须同时填写或同时留空');
+        return;
+      }
+      if (hasW && hasH) {
+        const w = Number(targetWidth);
+        const h = Number(targetHeight);
+        if (!Number.isInteger(w) || !Number.isInteger(h) || w < 32 || w > 4096 || h < 32 || h > 4096) {
+          setMergeError('目标视频宽高必须是 32 到 4096 之间的整数像素');
+          return;
+        }
+        parsedW = w;
+        parsedH = h;
+      }
+    }
     setMerging(true);
     setMergeError('');
     setResult(null);
     try {
-      const parsedW = targetWidth.trim() ? Math.max(16, Number(targetWidth) || 0) : undefined;
-      const parsedH = targetHeight.trim() ? Math.max(16, Number(targetHeight) || 0) : undefined;
       const res = await studioApi.runMerge({
         sources: clean,
         output_dir: outputDir.trim() || undefined,
         mode,
         camera_remaps: cameraRemaps,
         task_overrides: taskOverrides,
-        min_frames: Math.max(1, Math.min(10000, Number(minFrames) || 1)),
+        min_frames: parsedMinFrames,
         skip_short: skipShort,
-        val_ratio: Math.max(0, Math.min(0.45, Number(valRatio) || 0)),
-        target_width: mode === 'reencode_h264' && parsedW ? parsedW : undefined,
-        target_height: mode === 'reencode_h264' && parsedH ? parsedH : undefined,
+        val_ratio: parsedValRatio,
+        target_width: parsedW,
+        target_height: parsedH,
       });
       setResult(res);
     } catch (err) {
@@ -181,6 +211,7 @@ export function MergeModal({
                 type="button"
                 variant="secondary"
                 size="sm"
+                disabled={!browseEnabled}
                 onClick={() => setBrowseTarget({ kind: 'source', idx })}
                 title="浏览选择源数据集目录"
               >
@@ -445,6 +476,7 @@ export function MergeModal({
                   type="button"
                   variant="secondary"
                   size="sm"
+                  disabled={!browseEnabled}
                   onClick={() => setBrowseTarget({ kind: 'output' })}
                 >
                   <FolderSearch className="h-3.5 w-3.5 text-sky-400" />

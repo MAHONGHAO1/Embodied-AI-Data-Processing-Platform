@@ -18,9 +18,9 @@ from typing import Any
 from urllib.parse import urlparse
 import uuid
 
-from ..config import _EPHEMERAL_CACHE_ENTRIES, runtime_home
+from ..config import _UI_CLEARABLE_CACHE_ENTRIES, runtime_home
 from .export_accel import available_memory_gb, probe_hardware_h264_config
-from .fs import detect_os_family, is_headless_or_ssh, is_loopback_host, normalize_user_path
+from .fs import detect_os_family, is_headless_or_ssh, is_loopback_host, is_unc_or_device_path, normalize_user_path, reject_unc_path
 
 _SETTINGS_LOCK = threading.Lock()
 
@@ -238,7 +238,13 @@ def _sanitize_settings(raw: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def _apply_env_from_settings(settings: dict[str, Any], *, sync_cleared_endpoint: bool = False, sync_cleared_token: bool = False) -> None:
+def _apply_env_from_settings(
+    settings: dict[str, Any],
+    *,
+    sync_cleared_endpoint: bool = False,
+    sync_cleared_token: bool = False,
+    sync_cleared_vlm_key: bool = False,
+) -> None:
     """Sync user-configured HF mirror/token into process env safely."""
     ep = str(settings.get("hf_endpoint") or "").strip()
     if ep:
@@ -250,6 +256,9 @@ def _apply_env_from_settings(settings: dict[str, Any], *, sync_cleared_endpoint:
         os.environ["HF_TOKEN"] = tok
     elif sync_cleared_token:
         os.environ.pop("HF_TOKEN", None)
+        os.environ.pop("HUGGING_FACE_HUB_TOKEN", None)
+    if sync_cleared_vlm_key:
+        os.environ.pop("VLM_API_KEY", None)
 
 
 def _load_raw_settings_unlocked(path: Path) -> dict[str, Any]:
@@ -263,13 +272,14 @@ def _load_raw_settings_unlocked(path: Path) -> dict[str, Any]:
     return {}
 
 
-def load_settings(base_dir: Path | None = None) -> dict[str, Any]:
+def load_settings(base_dir: Path | None = None, *, sync_env: bool = True) -> dict[str, Any]:
     path = settings_file_path(base_dir)
     with _SETTINGS_LOCK:
         raw = _load_raw_settings_unlocked(path)
         if raw:
             cleaned = _sanitize_settings(raw)
-            _apply_env_from_settings(cleaned)
+            if sync_env:
+                _apply_env_from_settings(cleaned)
             return cleaned
         return dict(DEFAULT_SETTINGS)
 
@@ -280,7 +290,7 @@ def effective_video_preset(
     fallback_preset: str,
     base_dir: Path | None = None,
 ) -> str:
-    """Resolve video preset without letting default settings shadow ROBODATA_VIDEO_PRESET."""
+    """Resolve video preset: explicit > saved user setting (if file exists) > ROBODATA_VIDEO_PRESET > fallback."""
     valid = {"ultrafast", "superfast", "veryfast", "faster", "fast", "medium"}
     if explicit and str(explicit).strip().lower() in valid:
         return str(explicit).strip().lower()
@@ -290,9 +300,6 @@ def effective_video_preset(
         raw = _load_raw_settings_unlocked(path)
     saved_vp = str(raw.get("video_preset") or "").strip().lower()
     if saved_vp in VALID_VIDEO_PRESETS:
-        # Respect ROBODATA_VIDEO_PRESET if user never changed saved preset away from default
-        if env_preset in valid and saved_vp == DEFAULT_SETTINGS["video_preset"]:
-            return env_preset
         return saved_vp
     if env_preset in valid:
         return env_preset
@@ -307,6 +314,7 @@ def update_settings(patch: dict[str, Any], base_dir: Path | None = None) -> dict
         merged = _sanitize_settings(raw) if raw else dict(DEFAULT_SETTINGS)
         ep_patched = False
         tok_cleared = False
+        vlm_key_cleared = False
 
         if "accel_mode" in patch and patch["accel_mode"] is not None:
             merged["accel_mode"] = normalize_accel_mode(str(patch["accel_mode"]))
@@ -363,6 +371,7 @@ def update_settings(patch: dict[str, Any], base_dir: Path | None = None) -> dict
             merged["vlm_model"] = str(patch["vlm_model"]).strip()[:120]
         if patch.get("clear_vlm_api_key"):
             merged["vlm_api_key"] = ""
+            vlm_key_cleared = True
         elif "vlm_api_key" in patch and patch["vlm_api_key"] is not None:
             vk = str(patch["vlm_api_key"]).strip()
             if any(ch in vk for ch in ("\r", "\n", "\x00")):
@@ -385,13 +394,22 @@ def update_settings(patch: dict[str, Any], base_dir: Path | None = None) -> dict
                 tmp.unlink(missing_ok=True)
 
         # Mutate process environment ONLY after disk persistence succeeds
-        _apply_env_from_settings(merged, sync_cleared_endpoint=ep_patched, sync_cleared_token=tok_cleared)
+        _apply_env_from_settings(
+            merged,
+            sync_cleared_endpoint=ep_patched,
+            sync_cleared_token=tok_cleared,
+            sync_cleared_vlm_key=vlm_key_cleared,
+        )
         return merged
 
 
 def public_settings(settings: dict[str, Any]) -> dict[str, Any]:
     """Return frontend-safe settings dict with HF token and VLM API key strictly masked (never raw secrets)."""
-    tok = str(settings.get("hf_token") or "") or str(os.environ.get("HF_TOKEN") or "")
+    tok = (
+        str(settings.get("hf_token") or "")
+        or str(os.environ.get("HF_TOKEN") or "")
+        or str(os.environ.get("HUGGING_FACE_HUB_TOKEN") or "")
+    )
     vlm_key = str(settings.get("vlm_api_key") or "") or str(os.environ.get("VLM_API_KEY") or "")
     out = {k: v for k, v in settings.items() if k not in {"hf_token", "vlm_api_key"}}
     out["hf_token_set"] = bool(tok.strip())
@@ -473,11 +491,11 @@ def _path_size_bytes(path: Path) -> int:
 
 
 def inspect_cache_usage(base_dir: Path | None = None) -> dict[str, Any]:
-    """Report disk footprint of ephemeral runtime caches (strictly excluding exports/ and settings)."""
+    """Report disk footprint of rebuildable runtime caches (strictly excluding exports/, recipes, mappings & settings)."""
     home = (base_dir or runtime_home()).resolve()
     items: list[dict[str, Any]] = []
     total_bytes = 0
-    for entry in _EPHEMERAL_CACHE_ENTRIES:
+    for entry in _UI_CLEARABLE_CACHE_ENTRIES:
         p = home / entry
         sz = _path_size_bytes(p)
         total_bytes += sz
@@ -490,11 +508,11 @@ def inspect_cache_usage(base_dir: Path | None = None) -> dict[str, Any]:
 
 
 def clear_ephemeral_caches(base_dir: Path | None = None) -> dict[str, Any]:
-    """Safely clear ephemeral caches without ever touching exports/ or studio_settings.json."""
+    """Safely clear rebuildable caches without ever touching exports/, recipes, mappings, catalog or settings."""
     home = (base_dir or runtime_home()).resolve()
-    before_bytes = sum(_path_size_bytes(home / entry) for entry in _EPHEMERAL_CACHE_ENTRIES)
+    before_bytes = sum(_path_size_bytes(home / entry) for entry in _UI_CLEARABLE_CACHE_ENTRIES)
     removed: list[str] = []
-    for entry in _EPHEMERAL_CACHE_ENTRIES:
+    for entry in _UI_CLEARABLE_CACHE_ENTRIES:
         target = home / entry
         if not target.exists() and not target.is_symlink():
             continue
@@ -509,7 +527,7 @@ def clear_ephemeral_caches(base_dir: Path | None = None) -> dict[str, Any]:
                 removed.append(entry)
         except OSError:
             continue
-    after_bytes = sum(_path_size_bytes(home / entry) for entry in _EPHEMERAL_CACHE_ENTRIES)
+    after_bytes = sum(_path_size_bytes(home / entry) for entry in _UI_CLEARABLE_CACHE_ENTRIES)
     after = inspect_cache_usage(home)
     freed_mb = round(max(0, before_bytes - after_bytes) / (1024.0 ** 2), 2)
     return {"removed": removed, "freed_mb": freed_mb, "cache": after}
@@ -520,11 +538,9 @@ def open_local_folder(path: str) -> dict[str, Any]:
     host = os.getenv("ROBODATA_WEB_HOST", "127.0.0.1").strip()
     if not is_loopback_host(host) or is_headless_or_ssh():
         raise PermissionError("远程监听或无头 SSH 模式下禁止打开服务端本地文件管理器")
-    raw_text = str(path or "").strip().strip('"').strip("'")
-    if raw_text.startswith("\\\\") or raw_text.startswith("//"):
-        raise ValueError("出于安全原因，禁止打开 UNC 网络共享路径")
+    raw_text = reject_unc_path(path)
     target = normalize_user_path(raw_text)
-    if str(target).startswith("\\\\") or str(target.drive).startswith("\\\\"):
+    if is_unc_or_device_path(str(target)) or str(target.drive).startswith("\\\\"):
         raise ValueError("出于安全原因，禁止打开 UNC 网络共享路径")
     if not target.is_dir():
         raise FileNotFoundError(f"目录不存在：{target}")
@@ -590,7 +606,7 @@ def write_export_html_report(
   </div>
   <div class="card">
     <div><strong>导出模式：</strong>{esc(effective_mode)} · <strong>加速引擎：</strong>{esc(accel_label)} · <strong>耗时：</strong>{elapsed_ms} ms</div>
-    <div style="margin-top:8px;"><strong>PTS 容差自检：</strong>{'PASS' if ts_verify.get('ok') else 'WARN'}（校验 {ts_verify.get('checked_segments', 0)} 段，最大漂移 {ts_verify.get('max_duration_drift_s', 0)} s）</div>
+    <div style="margin-top:8px;"><strong>PTS 容差自检：</strong>{'SKIPPED（非 LeRobot v3 格式）' if ts_verify.get('skipped_format') else ('PASS' if ts_verify.get('ok') else 'WARN')}（校验 {ts_verify.get('checked_segments', 0)} 段，最大漂移 {ts_verify.get('max_duration_drift_s', 0)} s）</div>
   </div>
 </body>
 </html>

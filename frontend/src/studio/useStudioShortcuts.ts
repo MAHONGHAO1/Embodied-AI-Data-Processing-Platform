@@ -27,8 +27,14 @@ export function useStudioShortcuts(options: UseStudioShortcutsOptions) {
     const onKeyDown = (e: KeyboardEvent) => {
       const cur = latestRef.current;
       if (!cur.enabled) return;
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      const targetEl = e.target as HTMLElement | null;
+      const tag = targetEl?.tagName;
+      if (tag === 'TEXTAREA' || tag === 'SELECT' || targetEl?.isContentEditable) return;
+      if (tag === 'INPUT') {
+        const inputType = (targetEl as HTMLInputElement).type?.toLowerCase();
+        // Allow playback/triage shortcuts when focus rests on a range slider or checkbox
+        if (inputType !== 'range' && inputType !== 'checkbox' && inputType !== 'button') return;
+      }
 
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();

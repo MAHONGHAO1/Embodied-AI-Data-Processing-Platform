@@ -74,6 +74,7 @@ def build_lerobot_v3_features(
     export_fps: float,
     state_dim: int,
     action_dim: int,
+    video_info_key: str = "info",
 ) -> dict[str, Any]:
     """Construct canonical LeRobot v3.0 meta/info.json features mapping."""
     new_features: dict[str, Any] = {
@@ -113,7 +114,7 @@ def build_lerobot_v3_features(
             codec_name = str(cam_info.get("codec") or vinfo.get("video.codec") or "h264")
         new_features[cam] = {
             "dtype": "video", "shape": shape, "names": ["height", "width", "channels"],
-            "info": {
+            video_info_key: {
                 "video.fps": export_fps, "video.codec": codec_name,
                 "video.height": int(shape[0]), "video.width": int(shape[1]),
                 "video.pix_fmt": "yuv420p", "video.is_depth_map": False, "has_audio": False,
@@ -168,7 +169,7 @@ def write_export_quality_reports(
         f"- **任务指令**：重标 `{summary['relabeled_episodes']}` 条 · 切分子任务 `{summary['segmented_episodes']}` 条（输出 `{tasks_count}` 个任务指令）",
         f"- **数据集切分**：`{json.dumps(splits, ensure_ascii=False)}`",
         f"- **meta/stats.json 重算**：已生成（含 `q01/q99`；零方差预警 `{len(stats_warnings)}` 项）",
-        f"- **视频时间戳容差自检**：`{'PASS' if ts_verify['ok'] else 'WARN'}`（校验 `{ts_verify['checked_segments']}` 段，最大漂移 `{ts_verify['max_duration_drift_s']} s`）",
+        f"- **视频时间戳容差自检**：`{'SKIPPED' if ts_verify.get('skipped_format') else ('PASS' if ts_verify['ok'] else 'WARN')}`（校验 `{ts_verify['checked_segments']}` 段，最大漂移 `{ts_verify['max_duration_drift_s']} s`）",
         "",
     ]
     (target / "QUALITY_REPORT.md").write_text("\n".join(md_lines), encoding="utf-8")
@@ -271,17 +272,20 @@ def _first_tier_hw_candidates() -> tuple[str, ...]:
     return ("h264_nvenc",)
 
 
-def _hw_codec_option_variants(codec: str, export_fps: float, video_crf: int = 23) -> list[dict[str, str]]:
+def _hw_codec_option_variants(codec: str, export_fps: float, video_crf: int = 23, preset: str = "veryfast") -> list[dict[str, str]]:
     gop = str(max(1, int(round(export_fps))))
-    cq = str(max(18, min(28, int(video_crf))))
+    crf_i = max(18, min(28, int(video_crf)))
+    cq = str(crf_i)
     if codec == "h264_nvenc":
+        nv_preset = {"ultrafast": "p1", "superfast": "p2", "veryfast": "p4", "faster": "p4", "fast": "p5", "medium": "p5"}.get(preset, "p4")
         return [
-            {"preset": "p4", "rc": "vbr", "cq": cq, "g": gop},
+            {"preset": nv_preset, "rc": "vbr", "cq": cq, "g": gop},
             {"g": gop},
         ]
     if codec == "h264_videotoolbox":
+        vt_q = str(max(45, min(85, int(round(75 - (crf_i - 18) * 2)))))
         return [
-            {"q:v": "65", "g": gop},
+            {"q:v": vt_q, "g": gop},
             {"g": gop},
         ]
     return [{}]
@@ -354,12 +358,6 @@ def probe_hardware_h264_config(width: int, height: int, export_fps: float) -> tu
     return (found[0], dict(found[1])) if found is not None else None
 
 
-def probe_hardware_h264_encoder(width: int, height: int, export_fps: float) -> str | None:
-    """Probe and cache the best first-tier hardware H.264 encoder name for (width, height, fps)."""
-    cfg = probe_hardware_h264_config(width, height, export_fps)
-    return cfg[0] if cfg is not None else None
-
-
 def open_h264_output_stream(
     out_mp4: Path,
     *,
@@ -382,7 +380,7 @@ def open_h264_output_stream(
             if preferred_codec == "h264_nvenc" and "cq" in patched:
                 patched["cq"] = crf_str
             variants.append(patched)
-        for cand_opts in _hw_codec_option_variants(preferred_codec, export_fps, video_crf):
+        for cand_opts in _hw_codec_option_variants(preferred_codec, export_fps, video_crf, preset):
             if cand_opts not in variants:
                 variants.append(cand_opts)
         for opts in variants:
@@ -470,6 +468,8 @@ def format_accel_labels(
         return "纯表格导出", "Tabular only", False, False
 
     codec_values = list(codecs.values())
+    if all(c == "hdf5_rgb" for c in codec_values):
+        return "ALOHA HDF5 流式写入", "ALOHA HDF5 streaming write", False, False
     hw_codecs = sorted({c for c in codec_values if c in {"h264_nvenc", "h264_videotoolbox"}})
     hw_used = len(hw_codecs) > 0
     partial_hw = hw_used and ("libx264" in codec_values)
@@ -632,6 +632,8 @@ def build_acceleration_summary(
         backend = "logical"
     elif not actual_codecs:
         backend = "tabular"
+    elif all(c == "hdf5_rgb" for c in actual_codecs.values()):
+        backend = "hdf5_rgb"
     elif process_worker_count > 0:
         backend = "multiprocess"
     elif plan["accel_mode"] in {"compat", "cpu_compat"}:

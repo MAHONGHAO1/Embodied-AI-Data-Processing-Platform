@@ -531,30 +531,12 @@ export function computeScoreHistogram(
     score < 60 ? 0 : score < 70 ? 1 : score < 80 ? 2 : score < 90 ? 3 : 4;
 
   const decisions = recipe.decisions || {};
-  const trims = recipe.trims || {};
 
   for (const ep of episodes) {
     buckets[bucketIdx(ep.score)].before += 1;
     const key = String(ep.episode_index);
     if (decisions[key] === 'drop') continue;
-    // Reflect score boost when head_tail_idle or isolated spikes are resolved
-    let effScore = ep.score;
-    if (trims[key] && ep.metrics?.head_tail_idle_flagged) {
-      const penalty = Math.min(22, Math.max(6, (ep.metrics.idle_ratio ?? 0) * 45));
-      effScore = Math.min(100, Math.round(effScore + penalty));
-    }
-    if (isEpisodeSpikesResolved(ep, recipe)) {
-      const hardRules = new Set(ep.issues.filter((i) => i.severity === 'error').map((i) => i.rule));
-      if (hardRules.has('signal_step_spike')) {
-        effScore = Math.min(100, effScore + (hardRules.size === 1 ? 35 : 15));
-      }
-    }
-    if (isEpisodeTailMismatchResolved(ep, recipe)) {
-      const hardRules = new Set(ep.issues.filter((i) => i.severity === 'error').map((i) => i.rule));
-      if (hardRules.has('video_frame_count')) {
-        effScore = Math.min(100, effScore + (hardRules.size === 1 ? 35 : 15));
-      }
-    }
+    const { score: effScore } = getEffectiveEpisodeStatus(ep, recipe);
     buckets[bucketIdx(effScore)].after += 1;
   }
   return buckets;

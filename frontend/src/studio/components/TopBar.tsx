@@ -229,8 +229,8 @@ export function TopBar({
           variant="ghost"
           size="icon"
           onClick={onToggleTheme}
-          title={theme === 'dark' ? '切换暖白浅色模式' : '切换专业深色导播台'}
-          aria-label="切换主题"
+          title={theme === 'dark' ? t('切换暖白浅色模式', 'Switch to light theme') : t('切换专业深色导播台', 'Switch to dark theme')}
+          aria-label={t('切换主题', 'Toggle theme')}
         >
           {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
         </Button>
@@ -252,8 +252,8 @@ export function TopBar({
             variant="ghost"
             size="icon"
             onClick={onToggleInspector}
-            title={inspectorOpen ? '收起右侧诊断面板' : '展开右侧诊断面板'}
-            aria-label="切换右侧诊断面板"
+            title={inspectorOpen ? t('收起右侧诊断面板', 'Hide inspector') : t('展开右侧诊断面板', 'Show inspector')}
+            aria-label={t('切换右侧诊断面板', 'Toggle inspector')}
           >
             {inspectorOpen ? <PanelRightClose className="h-4 w-4" /> : <PanelRightOpen className="h-4 w-4" />}
           </Button>

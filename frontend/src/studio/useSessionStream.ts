@@ -1,6 +1,6 @@
 import { useEffect, type Dispatch, type SetStateAction } from 'react';
 import type { QueryClient } from '@tanstack/react-query';
-import { subscribeSessionEvents } from './api';
+import { studioApi, subscribeSessionEvents } from './api';
 import type { StudioSessionSnapshot } from './types';
 
 export function useSessionStream(
@@ -11,6 +11,9 @@ export function useSessionStream(
   useEffect(() => {
     if (!session || session.deep_scan.status === 'completed') return;
     const sessionId = session.session_id;
+    let alive = true;
+    let fallbackTimer: number | null = null;
+
     const syncCachedEpisodes = (eps: StudioSessionSnapshot['episodes']) => {
       for (const updatedEp of eps) {
         qc.setQueryData(['studio-ep', sessionId, updatedEp.episode_index], (old: unknown) => {
@@ -19,7 +22,30 @@ export function useSessionStream(
         });
       }
     };
-    return subscribeSessionEvents(sessionId, {
+
+    const pollFallback = () => {
+      if (!alive) return;
+      studioApi
+        .getSession(sessionId)
+        .then((snap) => {
+          if (!alive || !snap) return;
+          setSession((prev) => (prev && prev.session_id === sessionId ? snap : prev));
+          syncCachedEpisodes(snap.episodes);
+          if (snap.deep_scan.status === 'running') {
+            fallbackTimer = window.setTimeout(pollFallback, 1500);
+          }
+        })
+        .catch(() => {
+          if (!alive) return;
+          setSession((prev) =>
+            prev && prev.session_id === sessionId && prev.deep_scan.status === 'running'
+              ? { ...prev, deep_scan: { ...prev.deep_scan, status: 'error' } }
+              : prev,
+          );
+        });
+    };
+
+    const unsub = subscribeSessionEvents(sessionId, {
       onSync: ({ completed, total, episodes: syncedEps, summary }) => {
         setSession((prev) => {
           if (!prev || prev.session_id !== sessionId) return prev;
@@ -58,6 +84,16 @@ export function useSessionStream(
         });
         if (finalEps && finalEps.length) syncCachedEpisodes(finalEps);
       },
+      onError: () => {
+        if (alive) {
+          fallbackTimer = window.setTimeout(pollFallback, 1200);
+        }
+      },
     });
+    return () => {
+      alive = false;
+      if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
+      unsub();
+    };
   }, [session?.session_id, session?.deep_scan.status, setSession, qc]);
 }

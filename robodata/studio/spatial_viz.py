@@ -132,16 +132,21 @@ def extract_episode_trajectory_3d(
     src = str(source or "state").strip().lower()
     if src not in {"state", "action"}:
         raise ValueError("source 必须是 state 或 action")
-    if src == "state" and state is not None:
+    def _valid(m: np.ndarray | None) -> bool:
+        return m is not None and m.ndim == 2 and m.shape[0] > 0 and m.shape[1] > 0
+
+    if src == "state" and _valid(state):
         mat = state
-    elif src == "action" and action is not None:
+    elif src == "action" and _valid(action):
         mat = action
-    elif state is not None:
+    elif _valid(state):
         mat = state
         src = "state"
-    else:
+    elif _valid(action):
         mat = action
         src = "action"
+    else:
+        mat = None
 
     if mat is None or mat.ndim != 2 or mat.shape[0] == 0 or mat.shape[1] == 0:
         return {

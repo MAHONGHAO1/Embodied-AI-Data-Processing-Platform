@@ -13,6 +13,33 @@ interface TransformToolboxPanelProps {
   sourceFps?: number;
 }
 
+export function validateTransformSpec(spec: TransformSpec, lang: 'zh' | 'en' = 'zh'): string | null {
+  if (spec.target_fps != null) {
+    if (!Number.isFinite(spec.target_fps) || !Number.isInteger(spec.target_fps) || spec.target_fps < 1 || spec.target_fps > 240) {
+      return lang === 'en'
+        ? 'Target FPS must be an integer between 1 and 240 Hz'
+        : '目标帧率必须是 1 到 240 之间的整数 (Hz)';
+    }
+  }
+  const hasW = spec.resize_width != null;
+  const hasH = spec.resize_height != null;
+  if (hasW !== hasH) {
+    return lang === 'en'
+      ? 'Resize width and height must both be provided or both be blank'
+      : '缩放宽度和高度必须同时填写或同时留空';
+  }
+  if (hasW && hasH) {
+    const w = spec.resize_width!;
+    const h = spec.resize_height!;
+    if (!Number.isInteger(w) || !Number.isInteger(h) || w < 32 || w > 3840 || h < 32 || h > 3840) {
+      return lang === 'en'
+        ? 'Resize dimensions must be integers between 32 and 3840 px'
+        : '缩放宽高必须是 32 到 3840 之间的整数像素';
+    }
+  }
+  return null;
+}
+
 export function TransformToolboxPanel({
   exportFormat,
   onExportFormatChange,
@@ -22,6 +49,7 @@ export function TransformToolboxPanel({
 }: TransformToolboxPanelProps) {
   const { lang, t } = useI18n();
   const [open, setOpen] = useState(false);
+  const validationError = validateTransformSpec(transforms, lang);
 
   const hasActive = Boolean(
     transforms.target_fps != null ||
@@ -220,6 +248,12 @@ export function TransformToolboxPanel({
                 </select>
               </div>
             </div>
+
+            {validationError && (
+              <div role="alert" className="rounded-md border border-[var(--danger)]/35 bg-[var(--danger-soft)] px-2.5 py-1.5 text-[11px] text-[var(--danger)]">
+                {validationError}
+              </div>
+            )}
           </div>
         )}
       </div>

@@ -14,6 +14,7 @@ import {
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { cn } from '../../lib/utils';
+import { getEffectiveEpisodeStatus } from '../quality';
 import type { DecisionState, StudioEpisodeSummary, StudioRecipe } from '../types';
 
 export type FilterMode = 'all' | 'issues' | 'low' | 'kept' | 'dropped' | 'unreviewed';
@@ -50,8 +51,9 @@ export function EpisodeListRail({
     const decisions = recipe.decisions || {};
     const filtered = episodes.filter((ep) => {
       const dec: DecisionState = decisions[String(ep.episode_index)] ?? 'unreviewed';
-      if (filter === 'issues') return ep.issues.length > 0;
-      if (filter === 'low') return ep.score < 80;
+      const eff = getEffectiveEpisodeStatus(ep, recipe);
+      if (filter === 'issues') return ep.issues.length > 0 && eff.grade !== 'good';
+      if (filter === 'low') return eff.score < 80;
       if (filter === 'kept') return dec === 'keep';
       if (filter === 'dropped') return dec === 'drop';
       if (filter === 'unreviewed') return dec === 'unreviewed';
@@ -61,10 +63,12 @@ export function EpisodeListRail({
       return [...filtered].sort((a, b) => a.episode_index - b.episode_index);
     }
     const rank = { error: 0, warn: 1, good: 2 };
-    return [...filtered].sort(
-      (a, b) => rank[a.grade] - rank[b.grade] || a.score - b.score || a.episode_index - b.episode_index,
-    );
-  }, [episodes, recipe.decisions, filter, sortMode]);
+    return [...filtered].sort((a, b) => {
+      const ea = getEffectiveEpisodeStatus(a, recipe);
+      const eb = getEffectiveEpisodeStatus(b, recipe);
+      return rank[ea.grade] - rank[eb.grade] || ea.score - eb.score || a.episode_index - b.episode_index;
+    });
+  }, [episodes, recipe, filter, sortMode]);
 
   if (filteredEpisodesRef) {
     filteredEpisodesRef.current = visibleEpisodes.map((e) => e.episode_index);
@@ -184,6 +188,7 @@ export function EpisodeListRail({
               const decision = recipe.decisions?.[String(ep.episode_index)] ?? 'unreviewed';
               const trim = recipe.trims?.[String(ep.episode_index)];
               const segs = recipe.segments?.[String(ep.episode_index)];
+              const eff = getEffectiveEpisodeStatus(ep, recipe);
               const primaryIssue = ep.issues[0];
 
               return (
@@ -235,8 +240,8 @@ export function EpisodeListRail({
                         ) : null}
                       </div>
 
-                      <Badge variant={ep.grade === 'error' ? 'error' : ep.grade === 'warn' ? 'warn' : 'good'}>
-                        <span className="font-mono">{ep.score}</span>
+                      <Badge variant={eff.grade === 'error' ? 'error' : eff.grade === 'warn' ? 'warn' : 'good'}>
+                        <span className="font-mono">{eff.score}</span>
                       </Badge>
                     </div>
 

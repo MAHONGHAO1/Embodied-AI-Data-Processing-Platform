@@ -72,6 +72,7 @@ export function StepInspectOverview({
   const [confirmMassDrop, setConfirmMassDrop] = useState(false);
   const [didAutoDrop, setDidAutoDrop] = useState(false);
   const prevBadUndroppedRef = useRef<number>(0);
+  const prevDeepCompletedRef = useRef<number>(session.deep_scan.completed);
   const [newlyFoundAlert, setNewlyFoundAlert] = useState<number>(0);
 
   const stats = useMemo(() => computeDatasetOverviewStats(session), [session]);
@@ -97,13 +98,15 @@ export function StepInspectOverview({
   );
 
   useEffect(() => {
-    if (didAutoDrop && stats.badUndroppedCount > prevBadUndroppedRef.current) {
+    const deepProgressed = session.deep_scan.completed > prevDeepCompletedRef.current;
+    prevDeepCompletedRef.current = session.deep_scan.completed;
+    if (didAutoDrop && deepProgressed && stats.badUndroppedCount > prevBadUndroppedRef.current) {
       setNewlyFoundAlert(stats.badUndroppedCount);
     } else if (stats.badUndroppedCount === 0) {
       setNewlyFoundAlert(0);
     }
     prevBadUndroppedRef.current = stats.badUndroppedCount;
-  }, [didAutoDrop, stats.badUndroppedCount]);
+  }, [didAutoDrop, stats.badUndroppedCount, session.deep_scan.completed]);
 
   const s = session.summary;
   const scoreDisplay = s.avg_score_after;
@@ -119,13 +122,33 @@ export function StepInspectOverview({
   const ringCircumference = 2 * Math.PI * ringRadius;
   const ringDashOffset = ringCircumference * (1 - Math.max(0, Math.min(100, scoreDisplay)) / 100);
 
+  const projectedDropCount = useMemo(() => {
+    if (!dropBad) return 0;
+    const dec = session.recipe.decisions || {};
+    const rep = session.recipe.spike_repairs || {};
+    let count = 0;
+    for (const ep of session.episodes) {
+      const k = String(ep.episode_index);
+      if (dec[k] === 'drop') continue;
+      let nextRep = rep[k];
+      if (repairSpikes && !nextRep?.length && ep.metrics?.repairable_spikes?.length) {
+        nextRep = ep.metrics.repairable_spikes.map((r) => ({ column: r.column, frame: r.frame, dims: [...r.dims] }));
+      }
+      const projRecipe = nextRep?.length
+        ? { ...session.recipe, spike_repairs: { ...rep, [k]: nextRep } }
+        : session.recipe;
+      if (isEpisodeBadCandidate(ep, projRecipe)) count += 1;
+    }
+    return count;
+  }, [dropBad, repairSpikes, session.episodes, session.recipe]);
+
   const nothingLeftToAutoFix =
-    (!dropBad || stats.badUndroppedCount === 0) &&
+    (!dropBad || projectedDropCount === 0) &&
     (!trimIdle || stats.trimUnappliedCount === 0) &&
     (!repairSpikes || stats.spikeRepairUnappliedCount === 0);
 
   const pendingDropRatio =
-    dropBad && stats.totalEpisodes > 0 ? stats.badUndroppedCount / stats.totalEpisodes : 0;
+    dropBad && stats.totalEpisodes > 0 ? projectedDropCount / stats.totalEpisodes : 0;
 
   const executeAutoClean = async () => {
     setConfirmMassDrop(false);
@@ -135,7 +158,7 @@ export function StepInspectOverview({
   };
 
   const handleRunAutoClean = async () => {
-    if (dropBad && stats.badUndroppedCount > 0 && pendingDropRatio >= 0.2) {
+    if (dropBad && projectedDropCount > 0 && pendingDropRatio >= 0.2) {
       setConfirmMassDrop(true);
       return;
     }
@@ -146,6 +169,8 @@ export function StepInspectOverview({
     const ratio = stats.totalEpisodes > 0 ? stats.badUndroppedCount / stats.totalEpisodes : 0;
     if (stats.badUndroppedCount > 0 && ratio >= 0.2) {
       setDropBad(true);
+      setTrimIdle(false);
+      setRepairSpikes(false);
       setConfirmMassDrop(true);
       return;
     }
@@ -325,7 +350,7 @@ export function StepInspectOverview({
 
             {/* Compact Icon Facts Footer */}
             <div className="mt-5 grid grid-cols-3 gap-2 border-t border-[var(--border-subtle)] pt-3.5 text-xs text-[var(--fg-secondary)]">
-              <div className="flex items-center gap-1.5" title="保留轨迹 / 总轨迹数">
+              <div className="flex items-center gap-1.5" title={t('保留轨迹 / 总轨迹数', 'Kept / total episodes')}>
                 <Layers className="h-3.5 w-3.5 text-[var(--fg-muted)] shrink-0" />
                 <span className="font-mono font-semibold text-[var(--fg-primary)]">
                   {stats.keptEpisodes}/{stats.totalEpisodes}
@@ -349,7 +374,7 @@ export function StepInspectOverview({
               <button
                 type="button"
                 onClick={() => onOpenVideoReview('good')}
-                title="点击抽查健康数据"
+                title={t('点击抽查健康数据', 'Inspect healthy episodes')}
                 className="flex flex-col justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3.5 sm:p-4 text-left transition-colors hover:border-indigo-300 dark:hover:border-indigo-500/40 cursor-pointer"
               >
                 <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--fg-secondary)]">
@@ -445,8 +470,8 @@ export function StepInspectOverview({
                   const isBad = isEpisodeBadCandidate(ep, session.recipe);
                   const isTrim = isEpisodeTrimCandidate(ep);
                   const primaryLabel = ep.issues[0]
-                    ? getPlainRuleLabel(ep.issues[0].rule, ep.issues[0].label)
-                    : '健康';
+                    ? getPlainRuleLabel(ep.issues[0].rule, ep.issues[0].label, lang)
+                    : t('健康', 'Healthy');
 
                   let dotClass = 'bg-emerald-600 dark:bg-emerald-400';
                   let cellClass =
@@ -476,9 +501,10 @@ export function StepInspectOverview({
                       key={ep.episode_index}
                       type="button"
                       onClick={() => onOpenVideoReview('all', ep.episode_index)}
-                      title={`#${ep.episode_index} · ${ep.score} 分 · ${
-                        isDropped ? '已剔除' : isTrimmed ? '已裁剪' : primaryLabel
-                      }（点击看视频）`}
+                      title={t(
+                        `#${ep.episode_index} · ${ep.score} 分 · ${isDropped ? '已剔除' : isTrimmed ? '已裁剪' : primaryLabel}（点击看视频）`,
+                        `#${ep.episode_index} · ${ep.score}/100 · ${isDropped ? 'Dropped' : isTrimmed ? 'Trimmed' : primaryLabel} (click to inspect)`,
+                      )}
                       className={cn(
                         'flex h-8 items-center justify-center gap-1.5 rounded-lg border font-mono text-xs font-medium transition-all cursor-pointer',
                         cellClass,
@@ -577,8 +603,8 @@ export function StepInspectOverview({
                   <div className="space-y-0.5">
                     <div className="font-semibold">
                       {t(
-                        `确认整条剔除 ${stats.badUndroppedCount}/${stats.totalEpisodes} 条轨迹（占比 ${Math.round(pendingDropRatio * 100)}%）？`,
-                        `Drop ${stats.badUndroppedCount}/${stats.totalEpisodes} episodes (${Math.round(pendingDropRatio * 100)}%)?`,
+                        `确认整条剔除 ${projectedDropCount}/${stats.totalEpisodes} 条轨迹（占比 ${Math.round(pendingDropRatio * 100)}%）？`,
+                        `Drop ${projectedDropCount}/${stats.totalEpisodes} episodes (${Math.round(pendingDropRatio * 100)}%)?`,
                       )}
                     </div>
                     <div className="text-[11px] opacity-85">
@@ -593,7 +619,7 @@ export function StepInspectOverview({
                       {t('取消', 'Cancel')}
                     </Button>
                     <Button variant="danger" size="xs" disabled={busy} onClick={() => void executeAutoClean()}>
-                      {t(`确认剔除 ${stats.badUndroppedCount} 条`, `Confirm Drop ${stats.badUndroppedCount}`)}
+                      {t(`确认剔除 ${projectedDropCount} 条`, `Confirm Drop ${projectedDropCount}`)}
                     </Button>
                   </div>
                 </div>

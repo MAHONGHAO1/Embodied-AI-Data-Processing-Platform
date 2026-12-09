@@ -5,9 +5,11 @@ import {
   FolderSearch,
   GitBranch,
   Loader2,
+  Plus,
   RefreshCw,
   Search,
   Trash2,
+  X,
 } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../components/ui/dialog';
@@ -15,18 +17,20 @@ import { Input } from '../../components/ui/input';
 import { cn } from '../../lib/utils';
 import { studioApi } from '../api';
 import { useI18n } from '../i18n';
-import type { CatalogResponse } from '../types';
+import type { CatalogAsset, CatalogResponse } from '../types';
 import { DirectoryBrowserModal } from './DirectoryBrowserModal';
 
 interface AssetLibraryModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  browseEnabled?: boolean;
   onOpenDatasetPath: (path: string) => void;
 }
 
 export function AssetLibraryModal({
   open,
   onOpenChange,
+  browseEnabled = true,
   onOpenDatasetPath,
 }: AssetLibraryModalProps) {
   const { t } = useI18n();
@@ -37,8 +41,12 @@ export function AssetLibraryModal({
   const [loading, setLoading] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [browseOpen, setBrowseOpen] = useState(false);
+  const [editingTagAssetId, setEditingTagAssetId] = useState<string | null>(null);
+  const [newTagText, setNewTagText] = useState('');
+  const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const reqSeqRef = useRef(0);
+  const didInitOpenRef = useRef(false);
 
   const refresh = async (opts?: { q?: string; kind?: string }) => {
     const seq = ++reqSeqRef.current;
@@ -60,15 +68,26 @@ export function AssetLibraryModal({
   };
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      didInitOpenRef.current = false;
+      return;
+    }
     setQuery('');
     setKindFilter('');
+    setNotice('');
+    setEditingTagAssetId(null);
+    setNewTagText('');
+    didInitOpenRef.current = true;
     void refresh({ q: '', kind: '' });
   }, [open]);
 
-  // Debounce search query changes to avoid flooding /api/studio/catalog
+  // Debounce subsequent search/filter changes (skip the initial open reset)
   useEffect(() => {
     if (!open) return;
+    if (didInitOpenRef.current && query === '' && kindFilter === '') {
+      didInitOpenRef.current = false;
+      return;
+    }
     const timer = window.setTimeout(() => {
       void refresh({ q: query, kind: kindFilter });
     }, 200);
@@ -80,13 +99,36 @@ export function AssetLibraryModal({
     if (!p) return;
     setScanning(true);
     setError('');
+    setNotice('');
     try {
-      await studioApi.scanCatalog({ root_path: p, max_depth: 3 });
+      const scanned = await studioApi.scanCatalog({ root_path: p, max_depth: 3 });
+      const found = scanned.discovered_count ?? 0;
+      setNotice(
+        found > 0
+          ? t(`扫描完成：共发现 ${found} 个数据集并写入索引`, `Scan complete: indexed ${found} dataset(s)`)
+          : t('扫描完成：该目录下未发现受支持的数据集', 'Scan complete: no supported datasets found'),
+      );
       await refresh({ q: query, kind: kindFilter });
     } catch (err) {
       setError(err instanceof Error ? err.message : t('扫描目录失败', 'Scan failed'));
     } finally {
       setScanning(false);
+    }
+  };
+
+  const handleUpdateTags = async (asset: CatalogAsset, nextTags: string[]) => {
+    setError('');
+    try {
+      const updated = await studioApi.updateCatalogTags(asset.asset_id, nextTags);
+      setData((prev) =>
+        prev
+          ? { ...prev, assets: prev.assets.map((a) => (a.asset_id === asset.asset_id ? { ...a, tags: updated.tags } : a)) }
+          : prev,
+      );
+      setEditingTagAssetId(null);
+      setNewTagText('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('更新标签失败', 'Failed to update tags'));
     }
   };
 
@@ -120,7 +162,7 @@ export function AssetLibraryModal({
                 placeholder={t('输入本地盘或 NAS 共享目录路径一键扫描建库', 'Enter local or NAS root directory to scan & index')}
                 className="h-8 flex-1 min-w-[220px] text-xs"
               />
-              <Button type="button" variant="outline" size="sm" onClick={() => setBrowseOpen(true)}>
+              <Button type="button" variant="outline" size="sm" disabled={!browseEnabled} onClick={() => setBrowseOpen(true)}>
                 <FolderSearch className="h-3.5 w-3.5" />
                 <span>{t('浏览', 'Browse')}</span>
               </Button>
@@ -193,6 +235,11 @@ export function AssetLibraryModal({
                 {error}
               </div>
             )}
+            {notice && (
+              <div className="rounded-md border border-emerald-500/35 bg-[var(--ok-soft)] px-3 py-2 text-[var(--ok)]">
+                {notice}
+              </div>
+            )}
 
             {/* Asset Cards with Lineage */}
             <div className="max-h-[42vh] overflow-y-auto space-y-2">
@@ -230,13 +277,13 @@ export function AssetLibraryModal({
                         {asset.avg_score != null && (
                           <span className="font-mono text-[10px] text-[var(--ok)]">
                             {asset.avg_score_before != null ? `${asset.avg_score_before}→` : ''}
-                            {asset.avg_score}分
+                            {t(`${asset.avg_score}分`, `${asset.avg_score}/100`)}
                           </span>
                         )}
                       </div>
                       <div className="font-mono text-[10px] text-[var(--fg-muted)] truncate">{asset.path}</div>
                       <div className="flex flex-wrap items-center gap-2 text-[10px] text-[var(--fg-secondary)]">
-                        <span>{asset.episodes} eps · {asset.frames}f · {asset.disk_mb} MB</span>
+                        <span>{asset.episodes} eps · {asset.frames}f · {asset.disk_mb_truncated ? '≥' : ''}{asset.disk_mb} MB</span>
                         {asset.parent_name && (
                           <span className="inline-flex items-center gap-1 text-indigo-600 dark:text-indigo-400">
                             <GitBranch className="h-3 w-3" />
@@ -248,6 +295,66 @@ export function AssetLibraryModal({
                             <GitBranch className="h-3 w-3" />
                             <span>{t(`衍生 ${asset.children_ids.length} 份清洗版`, `${asset.children_ids.length} curated child(ren)`)}</span>
                           </span>
+                        )}
+                      </div>
+                      {/* Editable Asset Tags */}
+                      <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                        {(asset.tags || []).map((tg) => (
+                          <span
+                            key={tg}
+                            className="inline-flex items-center gap-0.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-1.5 py-0.5 text-[10px] text-[var(--fg-secondary)]"
+                          >
+                            <span>#{tg}</span>
+                            <button
+                              type="button"
+                              aria-label={t(`删除标签 ${tg}`, `Remove tag ${tg}`)}
+                              onClick={() => void handleUpdateTags(asset, asset.tags.filter((x) => x !== tg))}
+                              className="text-[var(--fg-muted)] hover:text-[var(--danger)] cursor-pointer"
+                            >
+                              <X className="h-2.5 w-2.5" />
+                            </button>
+                          </span>
+                        ))}
+                        {editingTagAssetId === asset.asset_id ? (
+                          <form
+                            className="inline-flex items-center gap-1"
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              const clean = newTagText.trim();
+                              if (clean) void handleUpdateTags(asset, [...asset.tags, clean]);
+                              else setEditingTagAssetId(null);
+                            }}
+                          >
+                            <Input
+                              value={newTagText}
+                              onChange={(e) => setNewTagText(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Escape') {
+                                  setEditingTagAssetId(null);
+                                  setNewTagText('');
+                                }
+                              }}
+                              placeholder={t('输入标签回车', 'Tag name')}
+                              aria-label={t('新增资产标签', 'Add asset tag')}
+                              autoFocus
+                              className="h-5 w-24 px-1.5 text-[10px]"
+                            />
+                            <Button type="submit" variant="outline" size="xs" className="h-5 px-1.5 text-[10px]">
+                              {t('保存', 'Add')}
+                            </Button>
+                          </form>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingTagAssetId(asset.asset_id);
+                              setNewTagText('');
+                            }}
+                            className="inline-flex items-center gap-0.5 rounded-full border border-dashed border-[var(--border-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--fg-muted)] hover:border-indigo-400 hover:text-[var(--fg-primary)] cursor-pointer"
+                          >
+                            <Plus className="h-2.5 w-2.5" />
+                            <span>{t('标签', 'Tag')}</span>
+                          </button>
                         )}
                       </div>
                     </div>

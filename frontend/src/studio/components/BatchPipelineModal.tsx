@@ -17,22 +17,24 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../componen
 import { Input } from '../../components/ui/input';
 import { studioApi } from '../api';
 import { useI18n } from '../i18n';
-import type { BatchQueueJob, BatchTemplate } from '../types';
+import type { AccelModeOption, BatchQueueJob, BatchTemplate } from '../types';
 import { DirectoryBrowserModal } from './DirectoryBrowserModal';
-import { TransformToolboxPanel } from './TransformToolboxPanel';
+import { TransformToolboxPanel, validateTransformSpec } from './TransformToolboxPanel';
 
 interface BatchPipelineModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   defaultExportRoot: string;
+  browseEnabled?: boolean;
 }
 
 export function BatchPipelineModal({
   open,
   onOpenChange,
   defaultExportRoot,
+  browseEnabled = true,
 }: BatchPipelineModalProps) {
-  const { t } = useI18n();
+  const { lang, t } = useI18n();
   const [sources, setSources] = useState<string[]>([]);
   const [newPath, setNewPath] = useState('');
   const [outputRoot, setOutputRoot] = useState('');
@@ -65,8 +67,10 @@ export function BatchPipelineModal({
     };
   }, [open]);
 
+  const isJobActive = activeJob?.status === 'running' || activeJob?.status === 'queued';
+
   useEffect(() => {
-    if (!open || !activeJob || activeJob.status !== 'running') return;
+    if (!open || !activeJob || !isJobActive) return;
     let alive = true;
     const timer = window.setInterval(() => {
       studioApi
@@ -80,7 +84,7 @@ export function BatchPipelineModal({
       alive = false;
       window.clearInterval(timer);
     };
-  }, [open, activeJob?.job_id, activeJob?.status]);
+  }, [open, activeJob?.job_id, isJobActive]);
 
   const addSource = (p: string) => {
     const clean = p.trim();
@@ -116,6 +120,15 @@ export function BatchPipelineModal({
 
   const handleStart = async () => {
     if (sources.length === 0 || !template) return;
+    const trErr = validateTransformSpec(template.export.transforms, lang);
+    if (trErr) {
+      setError(trErr);
+      return;
+    }
+    if (!Number.isInteger(template.export.min_frames) || template.export.min_frames < 1 || template.export.min_frames > 10000) {
+      setError(t('最短帧数 (min_frames) 必须是 1 到 10000 之间的整数', 'Min frames must be an integer between 1 and 10000'));
+      return;
+    }
     setStarting(true);
     setError('');
     try {
@@ -160,7 +173,7 @@ export function BatchPipelineModal({
                 <span className="font-semibold text-[var(--fg-primary)]">
                   {t(`1. 待处理数据集队列（已选 ${sources.length} 个）`, `1. Dataset Queue (${sources.length} selected)`)}
                 </span>
-                <Button type="button" variant="outline" size="xs" onClick={() => setBrowseKind('source')}>
+                <Button type="button" variant="outline" size="xs" disabled={!browseEnabled} onClick={() => setBrowseKind('source')}>
                   <FolderPlus className="h-3.5 w-3.5" />
                   <span>{t('浏览添加目录', 'Browse & Add')}</span>
                 </Button>
@@ -254,13 +267,71 @@ export function BatchPipelineModal({
                 <TransformToolboxPanel
                   exportFormat={template.export.export_format}
                   onExportFormatChange={(fmt) =>
-                    setTemplate({ ...template, export: { ...template.export, export_format: fmt } })
+                    setTemplate({
+                      ...template,
+                      export: {
+                        ...template.export,
+                        export_format: fmt,
+                        mode: fmt !== 'lerobot_v3' ? 'physical' : template.export.mode,
+                      },
+                    })
                   }
                   transforms={template.export.transforms}
-                  onTransformsChange={(tr) =>
-                    setTemplate({ ...template, export: { ...template.export, transforms: tr } })
-                  }
+                  onTransformsChange={(tr) => {
+                    const hasTr = Boolean(
+                      tr.target_fps != null ||
+                        tr.resize_width != null ||
+                        tr.resize_height != null ||
+                        (tr.unit_convert && tr.unit_convert !== 'none') ||
+                        (tr.action_mode && tr.action_mode !== 'keep'),
+                    );
+                    setTemplate({
+                      ...template,
+                      export: {
+                        ...template.export,
+                        transforms: tr,
+                        mode: hasTr ? 'physical' : template.export.mode,
+                      },
+                    });
+                  }}
                 />
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="space-y-1">
+                    <label className="text-[11px] text-[var(--fg-muted)]">{t('最短帧保护 (min_frames)', 'Min Frames')}</label>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={10000}
+                      value={template.export.min_frames}
+                      onChange={(e) =>
+                        setTemplate({
+                          ...template,
+                          export: { ...template.export, min_frames: Number(e.target.value) || 0 },
+                        })
+                      }
+                      className="h-8 text-xs"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] text-[var(--fg-muted)]">{t('加速引擎', 'Acceleration')}</label>
+                    <select
+                      value={template.export.accel_mode || 'auto'}
+                      onChange={(e) =>
+                        setTemplate({
+                          ...template,
+                          export: { ...template.export, accel_mode: e.target.value as AccelModeOption },
+                        })
+                      }
+                      className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 text-xs"
+                    >
+                      <option value="auto">{t('自动自适应', 'Auto')}</option>
+                      <option value="gpu">{t('优先 GPU', 'Prefer GPU')}</option>
+                      <option value="cpu_mp">{t('CPU 多进程', 'CPU Multi-Proc')}</option>
+                      <option value="cpu_compat">{t('CPU 兼容', 'CPU Compat')}</option>
+                    </select>
+                  </div>
+                </div>
 
                 <div className="flex gap-1.5">
                   <Input
@@ -269,7 +340,7 @@ export function BatchPipelineModal({
                     placeholder={`${t('批量输出根目录（留空默认：', 'Batch output root (default: ')}${defaultExportRoot})`}
                     className="h-8 text-xs"
                   />
-                  <Button type="button" variant="outline" size="sm" onClick={() => setBrowseKind('output')}>
+                  <Button type="button" variant="outline" size="sm" disabled={!browseEnabled} onClick={() => setBrowseKind('output')}>
                     {t('选目录', 'Browse')}
                   </Button>
                 </div>
@@ -283,7 +354,7 @@ export function BatchPipelineModal({
             )}
 
             <div className="flex items-center justify-end gap-2">
-              {activeJob?.status === 'running' && (
+              {isJobActive && (
                 <Button type="button" variant="outline" size="sm" onClick={() => void handleCancel()}>
                   <Square className="h-3.5 w-3.5 text-[var(--danger)]" />
                   <span>{t('停止剩余队列', 'Cancel Remaining')}</span>
@@ -293,10 +364,10 @@ export function BatchPipelineModal({
                 type="button"
                 variant="default"
                 size="sm"
-                disabled={starting || sources.length === 0 || !template || activeJob?.status === 'running'}
+                disabled={starting || sources.length === 0 || !template || isJobActive}
                 onClick={() => void handleStart()}
               >
-                {starting || activeJob?.status === 'running' ? (
+                {starting || isJobActive ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 ) : (
                   <Play className="h-3.5 w-3.5" />

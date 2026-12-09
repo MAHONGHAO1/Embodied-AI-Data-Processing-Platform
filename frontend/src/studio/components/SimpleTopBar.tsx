@@ -83,7 +83,7 @@ export function SimpleTopBar({
             type="button"
             onClick={() => onStepChange(1)}
             className="flex items-center gap-2 rounded-lg py-1 pr-1.5 text-left transition-opacity hover:opacity-80 cursor-pointer"
-            title="返回导入页"
+            title={t('返回导入页', 'Back to Import')}
           >
             <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-700 text-white dark:bg-indigo-500">
               <Zap className="h-3.5 w-3.5" />
@@ -92,7 +92,7 @@ export function SimpleTopBar({
             {appVersion && (
               <span
                 className="rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[var(--fg-muted)]"
-                title={`当前运行版本 v${appVersion}`}
+                title={t(`当前运行版本 v${appVersion}`, `Running version v${appVersion}`)}
               >
                 v{appVersion}
               </span>
@@ -235,7 +235,7 @@ export function SimpleTopBar({
             size="icon"
             onClick={onToggleTheme}
             title={theme === 'dark' ? t('切换浅色模式', 'Switch to light theme') : t('切换深色模式', 'Switch to dark theme')}
-            aria-label="切换主题"
+            aria-label={t('切换主题', 'Toggle theme')}
           >
             {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
           </Button>

@@ -20,13 +20,14 @@ import { Input } from '../../components/ui/input';
 import { cn } from '../../lib/utils';
 import type { AccelModeOption, ExportFormatOption, ExportResponse, StudioSessionSnapshot, StudioSettings, TransformSpec } from '../types';
 import { DirectoryBrowserModal } from './DirectoryBrowserModal';
-import { TransformToolboxPanel } from './TransformToolboxPanel';
+import { TransformToolboxPanel, validateTransformSpec } from './TransformToolboxPanel';
 
 interface ExportModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   session: StudioSessionSnapshot;
   defaultExportRoot: string;
+  browseEnabled?: boolean;
   globalSettings?: StudioSettings | null;
   onExport: (payload: {
     output_dir?: string;
@@ -46,6 +47,7 @@ export function ExportModal({
   onOpenChange,
   session,
   defaultExportRoot,
+  browseEnabled = true,
   globalSettings,
   onExport,
 }: ExportModalProps) {
@@ -71,6 +73,7 @@ export function ExportModal({
   const [result, setResult] = useState<ExportResponse | null>(null);
   const [error, setError] = useState('');
   const [copiedCmd, setCopiedCmd] = useState(false);
+  const [copiedHfCmd, setCopiedHfCmd] = useState(false);
   const [browseOpen, setBrowseOpen] = useState(false);
   const accelDirtyRef = useRef(false);
   const minFramesDirtyRef = useRef(false);
@@ -84,7 +87,7 @@ export function ExportModal({
       if (globalSettings?.accel_mode) setAccelMode(globalSettings.accel_mode);
       if (globalSettings?.default_min_frames != null) setMinFrames(String(globalSettings.default_min_frames));
     }
-  }, [open, globalSettings]);
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!globalSettings) return;
@@ -100,8 +103,25 @@ export function ExportModal({
     subtaskMode === 'split_episodes' && s.exported_episodes_split != null
       ? s.exported_episodes_split
       : s.episodes_after;
+  const formatLabel =
+    exportFormat === 'lerobot_v21' ? 'LeRobot v2.1' : exportFormat === 'aloha_hdf5' ? 'ALOHA HDF5' : 'LeRobot v3.0';
 
   const handleRunExport = async () => {
+    const trErr = validateTransformSpec(transforms, 'zh');
+    if (trErr) {
+      setError(trErr);
+      return;
+    }
+    const parsedMinFrames = Number(minFrames);
+    if (!minFrames.trim() || !Number.isInteger(parsedMinFrames) || parsedMinFrames < 1 || parsedMinFrames > 10000) {
+      setError('最短帧保护 (min_frames) 必须是 1 到 10000 之间的整数');
+      return;
+    }
+    const parsedValRatio = Number(valRatio);
+    if (!valRatio.trim() || !Number.isFinite(parsedValRatio) || parsedValRatio < 0 || parsedValRatio >= 0.5) {
+      setError('验证集切分比例 (val_ratio) 必须在 0 到 0.49 之间');
+      return;
+    }
     setExporting(true);
     setError('');
     setResult(null);
@@ -109,11 +129,11 @@ export function ExportModal({
       const res = await onExport({
         output_dir: outputDir.trim() || undefined,
         export_format: exportFormat,
-        mode,
+        mode: requiresPhysical ? 'physical' : mode,
         subtask_mode: subtaskMode,
-        min_frames: Math.max(1, Math.min(10000, Number(minFrames) || 1)),
+        min_frames: parsedMinFrames,
         skip_short: skipShort,
-        val_ratio: Math.max(0, Math.min(0.45, Number(valRatio) || 0)),
+        val_ratio: parsedValRatio,
         accel_mode: accelMode,
         transforms,
       });
@@ -262,10 +282,12 @@ export function ExportModal({
           <div className="mb-3 grid grid-cols-2 gap-2.5">
             <button
               type="button"
-              onClick={() => setMode('logical')}
+              disabled={requiresPhysical}
+              onClick={() => !requiresPhysical && setMode('logical')}
               className={cn(
-                'rounded-lg border p-2.5 text-left transition-all cursor-pointer',
-                mode === 'logical'
+                'rounded-lg border p-2.5 text-left transition-all',
+                requiresPhysical ? 'opacity-45 cursor-not-allowed' : 'cursor-pointer',
+                !requiresPhysical && mode === 'logical'
                   ? 'border-sky-500/60 bg-sky-500/10'
                   : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--border-strong)]',
               )}
@@ -278,7 +300,9 @@ export function ExportModal({
                 <Badge variant="accent">~0.2s</Badge>
               </div>
               <p className="mt-1 text-[11px] leading-relaxed text-[var(--fg-secondary)]">
-                硬链接原 MP4 零重编码损耗，精准收紧 v3.0 起止时间戳与干净 Parquet。
+                {requiresPhysical
+                  ? '已启用跨格式或后处理变换，必须使用物理重切编码。'
+                  : '硬链接原 MP4 零重编码损耗，精准收紧 v3.0 起止时间戳与干净 Parquet。'}
               </p>
             </button>
 
@@ -287,7 +311,7 @@ export function ExportModal({
               onClick={() => setMode('physical')}
               className={cn(
                 'rounded-lg border p-2.5 text-left transition-all cursor-pointer',
-                mode === 'physical'
+                requiresPhysical || mode === 'physical'
                   ? 'border-sky-500/60 bg-sky-500/10'
                   : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--border-strong)]',
               )}
@@ -429,7 +453,7 @@ export function ExportModal({
               onChange={(e) => setOutputDir(e.target.value)}
               placeholder={`留空默认写入 ${defaultExportRoot}`}
             />
-            <Button type="button" variant="secondary" size="sm" onClick={() => setBrowseOpen(true)}>
+            <Button type="button" variant="secondary" size="sm" disabled={!browseEnabled} onClick={() => setBrowseOpen(true)}>
               <FolderSearch className="h-3.5 w-3.5 text-sky-400" />
               <span>浏览…</span>
             </Button>
@@ -488,9 +512,29 @@ export function ExportModal({
               <span>·</span>
               <span className="inline-flex items-center gap-1 text-[var(--ok)]">
                 <ShieldCheck className="h-3.5 w-3.5" />
-                meta/stats.json 已重算 · 时间戳自检 {result.timestamp_verification?.ok ? 'PASS' : 'WARN'}
+                {result.timestamp_verification?.skipped_format
+                  ? `格式 ${result.export_format || formatLabel} · 时间戳校验 SKIPPED`
+                  : `meta/stats.json 已重算 · 时间戳自检 ${result.timestamp_verification?.ok ? 'PASS' : 'WARN'}`}
               </span>
             </div>
+            {result.hf_upload_command && (
+              <div className="mt-1 flex items-center justify-between gap-2 rounded border border-emerald-500/25 bg-[var(--bg-elevated)] px-2 py-1">
+                <code className="truncate font-mono text-[10px] text-[var(--fg-secondary)]">{result.hf_upload_command}</code>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(result.hf_upload_command || '').catch(() => {});
+                    setCopiedHfCmd(true);
+                    window.setTimeout(() => setCopiedHfCmd(false), 1800);
+                  }}
+                >
+                  {copiedHfCmd ? <Check className="h-3 w-3 text-[var(--ok)]" /> : <Copy className="h-3 w-3" />}
+                  <span>{copiedHfCmd ? '已复制' : '复制上传命令'}</span>
+                </Button>
+              </div>
+            )}
             {result.cross_device_copy && (
               <div className="text-[11px] text-amber-300">
                 ℹ 检测到跨磁盘导出，无法使用硬链接，已自动切换为安全文件拷贝（原目录仍 100% 只读）。
@@ -521,7 +565,7 @@ export function ExportModal({
           >
             {exporting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
             <span>
-              {exporting ? '正在导出 LeRobot v3.0…' : `一键导出 ${plannedEpisodes} 条干净 LeRobot v3.0`}
+              {exporting ? `正在导出 ${formatLabel}…` : `一键导出 ${plannedEpisodes} 条干净 ${formatLabel}`}
             </span>
           </Button>
         </div>

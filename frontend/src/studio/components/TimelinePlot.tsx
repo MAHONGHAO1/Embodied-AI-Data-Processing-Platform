@@ -38,6 +38,38 @@ export function TimelinePlot({
   const maxFrame = Math.max(0, episode.row_count - 1);
   const trimIn = trim ? trim[0] : 0;
   const trimOut = trim ? trim[1] : maxFrame;
+  const [trimInDraft, setTrimInDraft] = useState(String(trimIn));
+  const [trimOutDraft, setTrimOutDraft] = useState(String(trimOut));
+
+  useEffect(() => {
+    setTrimInDraft(String(trimIn));
+  }, [trimIn, episode.episode_index]);
+
+  useEffect(() => {
+    setTrimOutDraft(String(trimOut));
+  }, [trimOut, episode.episode_index]);
+
+  const commitTrimIn = (raw: string) => {
+    const parsed = Number(raw);
+    if (!raw.trim() || !Number.isFinite(parsed)) {
+      setTrimInDraft(String(trimIn));
+      return;
+    }
+    const v = Math.max(0, Math.min(trimOut, Math.round(parsed)));
+    setTrimInDraft(String(v));
+    onTrimChange(v === 0 && trimOut === maxFrame ? null : [v, trimOut]);
+  };
+
+  const commitTrimOut = (raw: string) => {
+    const parsed = Number(raw);
+    if (!raw.trim() || !Number.isFinite(parsed)) {
+      setTrimOutDraft(String(trimOut));
+      return;
+    }
+    const v = Math.max(trimIn, Math.min(maxFrame, Math.round(parsed)));
+    setTrimOutDraft(String(v));
+    onTrimChange(trimIn === 0 && v === maxFrame ? null : [trimIn, v]);
+  };
 
   const rawChannels = seriesMode === 'action' && episode.action_series.length > 0
     ? episode.action_series
@@ -236,7 +268,18 @@ export function TimelinePlot({
       u.destroy();
       plotRef.current = null;
     };
-  }, [episode.episode_index, episode.row_count, rawChannels, seriesMode, theme, shownCount, issueMarkers, maxFrame]);
+  }, [
+    episode.episode_index,
+    episode.row_count,
+    episode.metrics.suggested_trim_in,
+    episode.metrics.suggested_trim_out,
+    rawChannels,
+    seriesMode,
+    theme,
+    shownCount,
+    issueMarkers,
+    maxFrame,
+  ]);
 
   // Redraw playhead & trim overlay at 60fps without recreating uPlot
   useEffect(() => {
@@ -323,10 +366,11 @@ export function TimelinePlot({
             type="number"
             min={0}
             max={trimOut}
-            value={trimIn}
-            onChange={(e) => {
-              const v = Math.max(0, Math.min(trimOut, Number(e.target.value) || 0));
-              onTrimChange(v === 0 && trimOut === maxFrame ? null : [v, trimOut]);
+            value={trimInDraft}
+            onChange={(e) => setTrimInDraft(e.target.value)}
+            onBlur={() => commitTrimIn(trimInDraft)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') commitTrimIn(trimInDraft);
             }}
             className="h-6 w-14 rounded border border-[var(--border-strong)] bg-[var(--bg-panel)] px-1.5 text-center text-xs text-[var(--fg-primary)]"
           />
@@ -341,6 +385,7 @@ export function TimelinePlot({
             max={maxFrame}
             value={currentFrame}
             onChange={(e) => onSeekFrame(Number(e.target.value))}
+            onPointerUp={(e) => (e.currentTarget as HTMLInputElement).blur()}
             className="h-1.5 w-full accent-sky-400 cursor-pointer"
           />
         </div>
@@ -351,10 +396,11 @@ export function TimelinePlot({
             type="number"
             min={trimIn}
             max={maxFrame}
-            value={trimOut}
-            onChange={(e) => {
-              const v = Math.max(trimIn, Math.min(maxFrame, Number(e.target.value) || maxFrame));
-              onTrimChange(trimIn === 0 && v === maxFrame ? null : [trimIn, v]);
+            value={trimOutDraft}
+            onChange={(e) => setTrimOutDraft(e.target.value)}
+            onBlur={() => commitTrimOut(trimOutDraft)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') commitTrimOut(trimOutDraft);
             }}
             className="h-6 w-14 rounded border border-[var(--border-strong)] bg-[var(--bg-panel)] px-1.5 text-center text-xs text-[var(--fg-primary)]"
           />

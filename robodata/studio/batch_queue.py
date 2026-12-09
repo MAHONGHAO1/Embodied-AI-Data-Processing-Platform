@@ -17,19 +17,13 @@ import uuid
 from ..errors import explain_error
 from .engine import StudioManager
 from .exporters_extra import export_dataset_multiformat
-from .fs import normalize_user_path
+from .fs import normalize_user_path, reject_unc_path
 from .metrics import effective_episode_score_and_grade
-from .settings import normalize_accel_mode, resolve_default_export_root
+from .settings import load_settings, normalize_accel_mode, resolve_default_export_root
 from .transforms import VALID_EXPORT_FORMATS, normalize_transform_spec
 
 MAX_BATCH_JOBS = 20
 MAX_BATCH_SOURCES = 64
-
-
-def _reject_unc(raw: str) -> None:
-    s = str(raw or "").strip().strip('"').strip("'")
-    if s.startswith("\\\\") or s.startswith("//"):
-        raise ValueError("出于安全原因，禁止访问 UNC 网络共享路径")
 
 
 def _parse_bounded_float(val: Any, *, field: str, lo: float, hi: float) -> float:
@@ -45,6 +39,7 @@ def _parse_bounded_float(val: Any, *, field: str, lo: float, hi: float) -> float
 
 
 def default_batch_template() -> dict[str, Any]:
+    cfg = load_settings(sync_env=False)
     return {
         "name": "Standard Clean & Export",
         "schema_version": "robodata-template-v1",
@@ -59,10 +54,10 @@ def default_batch_template() -> dict[str, Any]:
             "export_format": "lerobot_v3",
             "mode": "logical",
             "subtask_mode": "split_episodes",
-            "min_frames": 16,
+            "min_frames": int(cfg.get("default_min_frames") or 16),
             "skip_short": True,
             "val_ratio": 0.0,
-            "accel_mode": "auto",
+            "accel_mode": str(cfg.get("accel_mode") or "auto"),
             "transforms": normalize_transform_spec(None),
         },
     }
@@ -95,17 +90,24 @@ def normalize_batch_template(raw: dict[str, Any] | None) -> dict[str, Any]:
             raise ValueError("模板 export_format 必须是 lerobot_v3、lerobot_v21 或 aloha_hdf5")
         tpl["export"]["export_format"] = fmt
         mode = str(ex.get("mode") or "logical").strip().lower()
-        tpl["export"]["mode"] = mode if mode in {"logical", "physical"} else "logical"
+        if mode not in {"logical", "physical"}:
+            raise ValueError("模板 export.mode 必须是 logical 或 physical")
+        tpl["export"]["mode"] = mode
         sm = str(ex.get("subtask_mode") or "split_episodes").strip().lower()
-        tpl["export"]["subtask_mode"] = sm if sm in {"split_episodes", "dense_task_index"} else "split_episodes"
+        if sm not in {"split_episodes", "dense_task_index"}:
+            raise ValueError("模板 export.subtask_mode 必须是 split_episodes 或 dense_task_index")
+        tpl["export"]["subtask_mode"] = sm
         if "min_frames" in ex and ex["min_frames"] is not None:
             if isinstance(ex["min_frames"], bool):
                 raise ValueError("min_frames 必须是整数")
-            tpl["export"]["min_frames"] = max(1, min(10000, int(ex["min_frames"])))
+            mf = int(ex["min_frames"])
+            if mf < 1 or mf > 10000:
+                raise ValueError("min_frames 必须在 1 到 10000 之间")
+            tpl["export"]["min_frames"] = mf
         if "skip_short" in ex:
             tpl["export"]["skip_short"] = bool(ex["skip_short"])
         if "val_ratio" in ex and ex["val_ratio"] is not None:
-            tpl["export"]["val_ratio"] = _parse_bounded_float(ex["val_ratio"], field="val_ratio", lo=0.0, hi=0.45)
+            tpl["export"]["val_ratio"] = _parse_bounded_float(ex["val_ratio"], field="val_ratio", lo=0.0, hi=0.49)
         if ex.get("accel_mode"):
             tpl["export"]["accel_mode"] = normalize_accel_mode(str(ex["accel_mode"]))
         tpl["export"]["transforms"] = normalize_transform_spec(ex.get("transforms"))
@@ -168,10 +170,9 @@ class BatchQueueManager:
         for raw_s in sources:
             if not str(raw_s or "").strip():
                 continue
-            _reject_unc(raw_s)
+            reject_unc_path(raw_s)
             p_obj = normalize_user_path(raw_s)
-            if str(p_obj).startswith("\\\\"):
-                raise ValueError("出于安全原因，禁止访问 UNC 网络共享路径")
+            reject_unc_path(str(p_obj))
             p = str(p_obj)
             if p not in seen:
                 seen.add(p)
@@ -182,10 +183,9 @@ class BatchQueueManager:
         tpl = normalize_batch_template(template)
         ts_tag = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
         if output_root and str(output_root).strip():
-            _reject_unc(output_root)
+            reject_unc_path(output_root)
             out_base = normalize_user_path(output_root)
-            if str(out_base).startswith("\\\\"):
-                raise ValueError("出于安全原因，禁止输出到 UNC 网络共享路径")
+            reject_unc_path(str(out_base))
         else:
             out_base = (Path(resolve_default_export_root()) / f"batch_{ts_tag}_{uuid.uuid4().hex[:4]}").resolve()
 
@@ -199,7 +199,7 @@ class BatchQueueManager:
         cancel_ev = threading.Event()
         job: dict[str, Any] = {
             "job_id": job_id,
-            "status": "running",
+            "status": "queued",
             "created_at": datetime.now(timezone.utc).isoformat(),
             "finished_at": None,
             "output_root": str(out_base),
@@ -244,6 +244,16 @@ class BatchQueueManager:
                 self._queue.task_done()
 
     def _run_job(self, job: dict[str, Any], out_base: Path, tpl: dict[str, Any], cancel_ev: threading.Event) -> None:
+        if cancel_ev.is_set():
+            with self._lock:
+                for it in job["items"]:
+                    it["status"] = "cancelled"
+                job["cancelled"] = True
+                job["status"] = "cancelled"
+                job["finished_at"] = datetime.now(timezone.utc).isoformat()
+            return
+        with self._lock:
+            job["status"] = "running"
         ac = tpl["auto_clean"]
         ex = tpl["export"]
         try:
@@ -279,7 +289,15 @@ class BatchQueueManager:
                 t0 = time.perf_counter()
                 session = None
                 try:
-                    session = mgr.open_dataset(kind="local", path=src_path, start_deep_scan=False)
+                    needs_deep = bool(ac.get("align_tail") or ac.get("drop_bad"))
+                    session = mgr.open_dataset(kind="local", path=src_path, start_deep_scan=needs_deep)
+                    if needs_deep and session.deep_scan_status == "running":
+                        deadline = time.perf_counter() + 60.0
+                        while session.deep_scan_status == "running" and time.perf_counter() < deadline:
+                            if cancel_ev.is_set():
+                                session._cancelled = True
+                                break
+                            time.sleep(0.05)
                     sid = session.session_id
                     if ac.get("align_tail"):
                         mgr.batch_action(sid, action="align_tail_mismatches")
@@ -300,10 +318,13 @@ class BatchQueueManager:
                             )
                         ratio = bad_count / max(1, len(ep_vals))
                         if bad_count > 0 and ratio <= float(ac.get("max_drop_ratio", 0.30)):
+                            mgr.batch_action(sid, action="drop_hard_errors")
                             mgr.batch_action(sid, action="drop_below_score", score_threshold=60)
 
                     session_meta, ep_cache, ep_list, recipe_copy = session.export_inputs()
                     out_dir = (out_base / _safe_slug(Path(src_path).name, idx)).resolve()
+                    if out_dir.exists():
+                        out_dir = (out_base / f"{_safe_slug(Path(src_path).name, idx)}_{uuid.uuid4().hex[:4]}").resolve()
                     res = export_dataset_multiformat(
                         source_root=session.root_path,
                         output_dir=out_dir,
@@ -369,10 +390,12 @@ class BatchQueueManager:
 
     def cancel_job(self, job_id: str) -> dict[str, Any]:
         with self._lock:
+            job = self._jobs.get(job_id)
             ev = self._cancel_events.get(job_id)
-            if ev is None:
+            if job is None or ev is None:
                 raise KeyError(f"找不到批处理任务：{job_id}")
-            ev.set()
+            if job["status"] in {"queued", "running"}:
+                ev.set()
         return self.get_job(job_id)
 
 

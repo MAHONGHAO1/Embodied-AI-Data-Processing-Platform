@@ -15,6 +15,7 @@ from ..errors import explain_error
 from .asset_catalog import delete_catalog_asset, list_catalog, scan_catalog_root, update_catalog_tags
 from .engine import get_studio_manager
 from .fs import is_remote_browse_allowed
+from .metrics import apply_spike_repairs_to_matrices
 from .spatial_viz import apply_depth_colormap_jpeg, extract_episode_trajectory_3d
 
 router_v19 = APIRouter(prefix="/api/studio", tags=["studio-v19"])
@@ -61,8 +62,27 @@ def get_episode_trajectory_3d(
             raise HTTPException(status_code=404, detail=f"找不到轨迹 #{episode_index}")
         state = ep_data.get("state")
         action = ep_data.get("action")
-        spike_frames = (ep_sum.get("metrics") or {}).get("spike_frames") or []
+        repairs = (session.recipe.get("spike_repairs") or {}).get(str(episode_index))
+        trim = (session.recipe.get("trims") or {}).get(str(episode_index))
+        raw_spikes = list((ep_sum.get("metrics") or {}).get("spike_frames") or [])
         feat_names = list(session.feature_names or [])
+
+    if state is not None and action is not None and repairs:
+        state, action, _ = apply_spike_repairs_to_matrices(state, action, repairs)
+        repaired_frames = {int(r["frame"]) for r in repairs if isinstance(r, dict) and r.get("frame") is not None}
+        raw_spikes = [f for f in raw_spikes if int(f) not in repaired_frames]
+
+    t_in = 0
+    if isinstance(trim, list) and len(trim) == 2:
+        n_rows = int(state.shape[0]) if state is not None and state.ndim == 2 else (int(action.shape[0]) if action is not None and action.ndim == 2 else 0)
+        if n_rows > 0:
+            t_in = max(0, min(n_rows - 1, int(trim[0])))
+            t_out = max(t_in, min(n_rows - 1, int(trim[1])))
+            if state is not None and state.ndim == 2 and state.shape[0] > t_out:
+                state = state[t_in : t_out + 1]
+            if action is not None and action.ndim == 2 and action.shape[0] > t_out:
+                action = action[t_in : t_out + 1]
+            raw_spikes = [int(f) - t_in for f in raw_spikes if t_in <= int(f) <= t_out]
 
     parsed_dims: list[int] | None = None
     if dims and dims.strip():
@@ -72,15 +92,19 @@ def get_episode_trajectory_3d(
             raise HTTPException(status_code=422, detail="dims 必须是逗号分隔的 3 个整数，例如 0,1,2") from exc
 
     try:
-        return extract_episode_trajectory_3d(
+        res = extract_episode_trajectory_3d(
             state,
             action,
             feature_names=feat_names,
-            spike_frames=spike_frames,
+            spike_frames=raw_spikes,
             dims=parsed_dims,
             source=source,
             max_points=max_points,
         )
+        if t_in > 0:
+            res["frame_indices"] = [int(i) + t_in for i in res["frame_indices"]]
+            res["jump_frames"] = [int(i) + t_in for i in res["jump_frames"]]
+        return res
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -92,7 +116,15 @@ def _render_colormap_cached(
     frame: int,
     colormap: str,
 ) -> bytes:
-    cache_key = (session_id, episode_index, camera, frame, colormap)
+    manager = get_studio_manager()
+    session = manager.get_session(session_id)
+    with session._lock:
+        ep = session.episodes.get(episode_index)
+        if ep is None:
+            raise KeyError(f"找不到轨迹 #{episode_index}")
+        max_f = max(0, int(ep.get("row_count") or 1) - 1)
+    clamped_frame = max(0, min(max_f, int(frame)))
+    cache_key = (session_id, episode_index, camera, clamped_frame, colormap)
     with _COLORMAP_CACHE_LOCK:
         hit = _COLORMAP_CACHE.get(cache_key)
         if hit is not None:
@@ -100,10 +132,8 @@ def _render_colormap_cached(
             return hit
 
     with _COLORMAP_CONCURRENCY:
-        manager = get_studio_manager()
-        session = manager.get_session(session_id)
         fetcher = manager.get_frame_jpeg if session.media_kind == "frames" else manager.get_video_frame_jpeg
-        raw_jpeg = fetcher(session_id, episode_index, camera, frame)
+        raw_jpeg = fetcher(session_id, episode_index, camera, clamped_frame)
         out_jpeg = apply_depth_colormap_jpeg(raw_jpeg, colormap)
 
     with _COLORMAP_CACHE_LOCK:

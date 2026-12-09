@@ -28,6 +28,7 @@ interface SettingsModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   theme: 'dark' | 'light';
+  browseEnabled?: boolean;
   onToggleTheme: () => void;
   onSettingsSaved: (resp: StudioSettingsResponse) => void;
 }
@@ -36,6 +37,7 @@ export function SettingsModal({
   open,
   onOpenChange,
   theme,
+  browseEnabled = true,
   onToggleTheme,
   onSettingsSaved,
 }: SettingsModalProps) {
@@ -82,8 +84,52 @@ export function SettingsModal({
     };
   }, [open]);
 
-  const handleSave = async (extra?: Record<string, unknown>): Promise<boolean> => {
+  const validateUrlField = (raw: string, allowLocalHttp: boolean, label: string): string | null => {
+    const s = raw.trim();
+    if (!s) return null;
+    if (s.startsWith('https://')) return null;
+    if (allowLocalHttp && /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(\/|$)/i.test(s)) return null;
+    return allowLocalHttp
+      ? t(`${label} 必须使用 https://（或本机 http://127.0.0.1 / http://localhost）`, `${label} must use https:// (or local http://127.0.0.1 / localhost)`)
+      : t(`${label} 必须以 https:// 开头`, `${label} must start with https://`);
+  };
+
+  const applyPartialPatch = async (patch: Record<string, unknown>, successMsg: string): Promise<boolean> => {
+    setSaving(true);
+    setError('');
+    setNotice('');
+    try {
+      const updated = await studioApi.patchSettings(patch);
+      setData(updated);
+      setDraft((prev) => (prev ? { ...prev, ...updated.settings } : updated.settings));
+      onSettingsSaved(updated);
+      setNotice(successMsg);
+      return true;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('保存失败', 'Failed to save settings'));
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSave = async (): Promise<boolean> => {
     if (!draft) return false;
+    const parsedMinFrames = Number(minFramesInput);
+    if (!minFramesInput.trim() || !Number.isInteger(parsedMinFrames) || parsedMinFrames < 1 || parsedMinFrames > 1000) {
+      setError(t('默认最短帧保护必须是 1 到 1000 之间的整数', 'Default min frames must be an integer between 1 and 1000'));
+      return false;
+    }
+    const hfErr = validateUrlField(draft.hf_endpoint || '', false, 'HF_ENDPOINT');
+    if (hfErr) {
+      setError(hfErr);
+      return false;
+    }
+    const vlmErr = validateUrlField(draft.vlm_base_url || '', true, 'VLM Base URL');
+    if (vlmErr) {
+      setError(vlmErr);
+      return false;
+    }
     setSaving(true);
     setError('');
     setNotice('');
@@ -94,18 +140,17 @@ export function SettingsModal({
         video_crf: draft.video_crf,
         default_export_dir: draft.default_export_dir,
         inspect_profile: draft.inspect_profile,
-        default_min_frames: Math.max(1, Math.min(1000, Number(minFramesInput) || draft.default_min_frames || 16)),
+        default_min_frames: parsedMinFrames,
         idle_trim_sensitivity: draft.idle_trim_sensitivity,
-        hf_endpoint: draft.hf_endpoint,
+        hf_endpoint: draft.hf_endpoint.trim(),
         default_ui_mode: draft.default_ui_mode,
         auto_save_html_report: draft.auto_save_html_report,
         auto_open_export_folder: draft.auto_open_export_folder,
         vlm_enabled: Boolean(draft.vlm_enabled),
-        vlm_base_url: draft.vlm_base_url || '',
-        vlm_model: draft.vlm_model || '',
+        vlm_base_url: (draft.vlm_base_url || '').trim(),
+        vlm_model: (draft.vlm_model || '').trim(),
         ...(hfTokenInput.trim() ? { hf_token: hfTokenInput.trim() } : {}),
         ...(vlmKeyInput.trim() ? { vlm_api_key: vlmKeyInput.trim() } : {}),
-        ...(extra || {}),
       };
       const updated = await studioApi.patchSettings(payload);
       setData(updated);
@@ -131,7 +176,7 @@ export function SettingsModal({
     try {
       const res = await studioApi.clearCache();
       setData((prev) => (prev ? { ...prev, cache: res.cache } : prev));
-      setNotice(t(`已清理临时缓存，释放 ${res.freed_mb} MB（已导出数据集不受影响）`, `Cleared cache (${res.freed_mb} MB freed; exports preserved)`));
+      setNotice(t(`已清理临时缓存，释放 ${res.freed_mb} MB（已导出数据集与筛选配方不受影响）`, `Cleared cache (${res.freed_mb} MB freed; exports & recipes preserved)`));
     } catch (err) {
       setError(err instanceof Error ? err.message : t('清理失败', 'Cache clear failed'));
     } finally {
@@ -140,12 +185,33 @@ export function SettingsModal({
   };
 
   const handleTestVlm = async () => {
+    if (!draft) return;
+    const baseUrl = (draft.vlm_base_url || '').trim();
+    const model = (draft.vlm_model || '').trim();
+    if (!baseUrl || !model) {
+      setError(t('请先填写 VLM 接口地址和模型名称', 'Enter VLM Base URL and model name first'));
+      return;
+    }
+    const vlmErr = validateUrlField(baseUrl, true, 'VLM Base URL');
+    if (vlmErr) {
+      setError(vlmErr);
+      return;
+    }
     setTestingVlm(true);
     setError('');
     setNotice('');
     try {
-      const saved = await handleSave();
-      if (!saved) return;
+      const vlmPatch: Record<string, unknown> = {
+        vlm_enabled: Boolean(draft.vlm_enabled),
+        vlm_base_url: baseUrl,
+        vlm_model: model,
+        ...(vlmKeyInput.trim() ? { vlm_api_key: vlmKeyInput.trim() } : {}),
+      };
+      const updated = await studioApi.patchSettings(vlmPatch);
+      setData(updated);
+      setDraft((prev) => (prev ? { ...prev, vlm_enabled: updated.settings.vlm_enabled, vlm_base_url: updated.settings.vlm_base_url, vlm_model: updated.settings.vlm_model, vlm_api_key_set: updated.settings.vlm_api_key_set, vlm_api_key_masked: updated.settings.vlm_api_key_masked } : updated.settings));
+      setVlmKeyInput('');
+      onSettingsSaved(updated);
       const res = await studioApi.testVlm();
       setNotice(t(`VLM 连通成功！模型 ${res.model} · 延迟 ${res.latency_ms} ms`, `VLM connected (${res.model} · ${res.latency_ms} ms)`));
     } catch (err) {
@@ -319,7 +385,7 @@ export function SettingsModal({
                             placeholder={draft.effective_export_root || t('留空使用工作区默认目录', 'Leave empty for default exports folder')}
                             className="h-9 text-xs"
                           />
-                          <Button type="button" variant="outline" size="sm" onClick={() => setBrowseOpen(true)}>
+                          <Button type="button" variant="outline" size="sm" disabled={!browseEnabled} onClick={() => setBrowseOpen(true)}>
                             <FolderSearch className="h-3.5 w-3.5" />
                             <span>{t('浏览…', 'Browse…')}</span>
                           </Button>
@@ -447,6 +513,9 @@ export function SettingsModal({
                           </select>
                         </div>
                       </div>
+                      <p className="text-[11px] text-[var(--fg-muted)]">
+                        {t('提示：修改「质检严苛度」或「发呆裁剪灵敏度」后，将在下次打开数据集时按新阈值重新评分。', 'Note: Strictness profile and idle sensitivity take effect the next time a dataset is opened.')}
+                      </p>
                     </div>
                   )}
 
@@ -476,7 +545,7 @@ export function SettingsModal({
                         <div className="flex items-center justify-between">
                           <label className="font-semibold text-[var(--fg-primary)]">{t('HuggingFace 私有仓库令牌 (HF_TOKEN)', 'HuggingFace Token (HF_TOKEN)')}</label>
                           {draft.hf_token_set && (
-                            <Button type="button" variant="ghost" size="xs" onClick={() => void handleSave({ clear_hf_token: true })}>
+                            <Button type="button" variant="ghost" size="xs" disabled={saving} onClick={() => void applyPartialPatch({ clear_hf_token: true }, t('已清除本地 HF 令牌', 'Cleared saved HF token'))}>
                               {t('清除已存令牌', 'Clear Token')}
                             </Button>
                           )}
@@ -568,7 +637,7 @@ export function SettingsModal({
                           <div className="flex items-center justify-between">
                             <label className="font-semibold text-[var(--fg-primary)]">{t('API 密钥（本地可留空）', 'API Key (optional for local)')}</label>
                             {draft.vlm_api_key_set && (
-                              <Button type="button" variant="ghost" size="xs" onClick={() => void handleSave({ clear_vlm_api_key: true })}>
+                              <Button type="button" variant="ghost" size="xs" disabled={saving} onClick={() => void applyPartialPatch({ clear_vlm_api_key: true }, t('已清除本地 VLM 密钥', 'Cleared saved VLM API key'))}>
                                 {t('清除', 'Clear')}
                               </Button>
                             )}
@@ -588,7 +657,7 @@ export function SettingsModal({
                       </div>
 
                       <div className="flex justify-end">
-                        <Button type="button" variant="outline" size="xs" disabled={saving || testingVlm || !draft.vlm_base_url || !draft.vlm_model} onClick={() => void handleTestVlm()}>
+                        <Button type="button" variant="outline" size="xs" disabled={saving || testingVlm || !draft.vlm_base_url?.trim() || !draft.vlm_model?.trim()} onClick={() => void handleTestVlm()}>
                           {testingVlm ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Zap className="h-3.5 w-3.5" />}
                           <span>{t('保存并测试 VLM 连通性', 'Save & Test Connection')}</span>
                         </Button>

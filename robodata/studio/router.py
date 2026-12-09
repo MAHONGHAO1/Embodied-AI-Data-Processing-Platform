@@ -33,6 +33,7 @@ from .fs import (
     is_remote_browse_allowed,
     list_recent_datasets,
     normalize_user_path,
+    reject_unc_path,
 )
 from .merge import merge_lerobot_datasets, probe_merge_sources
 from .settings import (
@@ -47,6 +48,15 @@ from .settings import (
 )
 
 router = APIRouter(prefix="/api/studio", tags=["studio"])
+
+
+def _guard_local_path(raw: str | None) -> Path:
+    if not is_remote_browse_allowed():
+        raise PermissionError("远程监听模式下默认禁止访问或写入服务端任意本地路径（可通过 --allow-remote-browse 开启）")
+    reject_unc_path(str(raw or ""))
+    resolved = normalize_user_path(str(raw or ""))
+    reject_unc_path(str(resolved))
+    return resolved
 
 
 class OpenDatasetRequest(BaseModel):
@@ -249,6 +259,7 @@ def list_sessions():
 async def probe_local_path(request: ProbeRequest):
     manager = get_studio_manager()
     try:
+        _guard_local_path(request.path)
         return await asyncio.to_thread(manager.probe_local, request.path)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=explain_error(exc)) from exc
@@ -264,6 +275,8 @@ async def probe_local_path(request: ProbeRequest):
 async def open_dataset(request: OpenDatasetRequest):
     manager = get_studio_manager()
     try:
+        if request.kind == "local" and request.path:
+            _guard_local_path(request.path)
         session = await asyncio.to_thread(
             manager.open_dataset,
             kind=request.kind,
@@ -478,6 +491,11 @@ def patch_curation(session_id: str, request: CurationPatchRequest):
             }
         repairs_dict = None
         if request.spike_repairs is not None:
+            for repairs in request.spike_repairs.values():
+                if repairs is not None:
+                    for item in repairs:
+                        if any(d < 0 for d in item.dims):
+                            raise ValueError("spike_repairs.dims 必须是非负整数下标")
             repairs_dict = {
                 k: ([r.model_dump() for r in v] if v is not None else None)
                 for k, v in request.spike_repairs.items()
@@ -529,7 +547,9 @@ async def export_dataset(session_id: str, request: ExportRequest):
 
     if request.output_dir and request.output_dir.strip():
         try:
-            out_path = normalize_user_path(request.output_dir)
+            out_path = _guard_local_path(request.output_dir)
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
     else:
@@ -560,6 +580,8 @@ async def export_dataset(session_id: str, request: ExportRequest):
 @router.post("/merge/probe")
 async def probe_merge_endpoint(request: MergeProbeRequest):
     try:
+        for src in request.sources:
+            _guard_local_path(src)
         return await asyncio.to_thread(probe_merge_sources, request.sources)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=explain_error(exc)) from exc
@@ -571,9 +593,19 @@ async def probe_merge_endpoint(request: MergeProbeRequest):
 
 @router.post("/merge/run")
 async def run_merge_endpoint(request: MergeRunRequest):
+    try:
+        for src in request.sources:
+            _guard_local_path(src)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     if request.output_dir and request.output_dir.strip():
         try:
-            out_path = normalize_user_path(request.output_dir)
+            out_path = _guard_local_path(request.output_dir)
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
     else:

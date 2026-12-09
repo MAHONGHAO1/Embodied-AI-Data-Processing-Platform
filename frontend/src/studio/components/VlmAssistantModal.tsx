@@ -215,30 +215,43 @@ export function VlmAssistantModal({
                 </div>
 
                 {searchRes && (
-                  <div className="max-h-40 overflow-y-auto space-y-1 pt-1">
-                    {searchRes.results.length === 0 ? (
-                      <div className="text-[var(--fg-muted)] py-2">{t('未命中匹配轨迹', 'No matching episodes')}</div>
-                    ) : (
-                      searchRes.results.map((hit) => (
-                        <button
-                          key={`${hit.episode_index}-${hit.frame_index}`}
-                          type="button"
-                          onClick={() => {
-                            onOpenChange(false);
-                            onJumpToEpisodeFrame(hit.episode_index, hit.frame_index);
-                          }}
-                          className="flex w-full items-center justify-between gap-2 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2.5 py-1.5 text-left hover:border-indigo-400 cursor-pointer"
-                        >
-                          <div className="min-w-0">
-                            <span className="font-mono font-semibold text-indigo-600 dark:text-indigo-400 mr-2">
-                              ep#{hit.episode_index} @ f#{hit.frame_index}
-                            </span>
-                            <span className="text-[var(--fg-primary)] truncate">{lang === 'en' ? hit.reason_en : hit.reason_zh}</span>
-                          </div>
-                          <span className="font-mono text-[10px] text-[var(--fg-muted)] shrink-0">{t(`${hit.score}分`, `${hit.score}/100`)}</span>
-                        </button>
-                      ))
-                    )}
+                  <div className="space-y-1 pt-1">
+                    <div className="text-[10px] text-[var(--fg-muted)]">
+                      {t(
+                        `共命中 ${searchRes.total_matches} 条（当前显示 ${searchRes.results.length} 条）`,
+                        `${searchRes.total_matches} total match(es) (showing ${searchRes.results.length})`,
+                      )}
+                    </div>
+                    <div className="max-h-40 overflow-y-auto space-y-1">
+                      {searchRes.results.length === 0 ? (
+                        <div className="text-[var(--fg-muted)] py-2">{t('未命中匹配轨迹', 'No matching episodes')}</div>
+                      ) : (
+                        searchRes.results.map((hit) => (
+                          <button
+                            key={`${hit.episode_index}-${hit.frame_index}`}
+                            type="button"
+                            onClick={() => {
+                              onOpenChange(false);
+                              onJumpToEpisodeFrame(hit.episode_index, hit.frame_index);
+                            }}
+                            className="flex w-full items-center justify-between gap-2 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2.5 py-1.5 text-left hover:border-indigo-400 cursor-pointer"
+                          >
+                            <div className="min-w-0">
+                              <span className="font-mono font-semibold text-indigo-600 dark:text-indigo-400 mr-2">
+                                ep#{hit.episode_index} @ f#{hit.frame_index}
+                              </span>
+                              {hit.decision === 'drop' && (
+                                <span className="mr-1.5 rounded bg-red-500/15 px-1 py-0.5 text-[9px] text-[var(--danger)]">
+                                  {t('已剔除', 'Dropped')}
+                                </span>
+                              )}
+                              <span className="text-[var(--fg-primary)] truncate">{lang === 'en' ? hit.reason_en : hit.reason_zh}</span>
+                            </div>
+                            <span className="font-mono text-[10px] text-[var(--fg-muted)] shrink-0">{t(`${hit.score}分`, `${hit.score}/100`)}</span>
+                          </button>
+                        ))
+                      )}
+                    </div>
                   </div>
                 )}
               </div>
@@ -256,11 +269,11 @@ export function VlmAssistantModal({
                     </Button>
                   </div>
                   {triageRes && (
-                    <div className="rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-2.5 space-y-1">
-                      <div className="flex items-center justify-between">
+                    <div className="rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-2.5 space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-1">
                         <span
                           className={cn(
-                            'rounded px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase',
+                            'rounded px-1.5 py-0.5 font-mono text-[10px] font-bold',
                             triageRes.verdict === 'success'
                               ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                               : triageRes.verdict === 'failure'
@@ -268,13 +281,37 @@ export function VlmAssistantModal({
                                 : 'bg-amber-500/15 text-[var(--warn)]',
                           )}
                         >
-                          {triageRes.verdict} ({Math.round(triageRes.confidence * 100)}%)
+                          {triageRes.verdict === 'success'
+                            ? t('成功', 'SUCCESS')
+                            : triageRes.verdict === 'failure'
+                              ? t('失败', 'FAILURE')
+                              : t('待复核', 'UNCERTAIN')}{' '}
+                          ({Math.round(triageRes.confidence * 100)}%)
                         </span>
-                        <span className="font-mono text-[10px] text-[var(--fg-muted)]">{triageRes.model}</span>
+                        <span
+                          className={cn(
+                            'rounded px-1.5 py-0.5 font-mono text-[10px]',
+                            triageRes.mode === 'vlm'
+                              ? 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300'
+                              : 'bg-slate-500/15 text-[var(--fg-muted)]',
+                          )}
+                        >
+                          {triageRes.mode === 'vlm'
+                            ? t(`VLM 视觉 · ${triageRes.model}`, `VLM · ${triageRes.model}`)
+                            : t('离线运动学降级', 'Offline Heuristic')}
+                        </span>
                       </div>
                       <p className="text-[11px] text-[var(--fg-primary)]">
                         {lang === 'en' ? triageRes.reason_en : triageRes.reason_zh}
                       </p>
+                      {triageRes.sampled_frames?.length > 0 && (
+                        <div className="font-mono text-[10px] text-[var(--fg-muted)]">
+                          {t(`抽帧：${triageRes.sampled_frames.map((f) => `#${f}`).join(', ')}`, `Keyframes: ${triageRes.sampled_frames.map((f) => `#${f}`).join(', ')}`)}
+                        </div>
+                      )}
+                      {triageRes.fallback_reason && (
+                        <div className="text-[10px] text-[var(--warn)]">{triageRes.fallback_reason}</div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -291,6 +328,28 @@ export function VlmAssistantModal({
                   </div>
                   {segRes && (
                     <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-[10px]">
+                        <span
+                          className={cn(
+                            'rounded px-1.5 py-0.5 font-mono',
+                            segRes.mode === 'vlm'
+                              ? 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300'
+                              : 'bg-slate-500/15 text-[var(--fg-muted)]',
+                          )}
+                        >
+                          {segRes.mode === 'vlm'
+                            ? t(`VLM 视觉 · ${segRes.model}`, `VLM · ${segRes.model}`)
+                            : t('离线运动学降级', 'Offline Heuristic')}
+                        </span>
+                        {segRes.sampled_frames?.length > 0 && (
+                          <span className="font-mono text-[var(--fg-muted)]">
+                            {t(`抽帧 ${segRes.sampled_frames.length} 张`, `${segRes.sampled_frames.length} keyframes`)}
+                          </span>
+                        )}
+                      </div>
+                      {segRes.fallback_reason && (
+                        <div className="text-[10px] text-[var(--warn)]">{segRes.fallback_reason}</div>
+                      )}
                       {segRes.segments.map((seg, i) => (
                         <div key={i} className="rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 py-1 text-[11px] flex justify-between gap-2">
                           <span className="font-mono text-indigo-600 dark:text-indigo-400 shrink-0">[{seg.start}..{seg.end}]</span>

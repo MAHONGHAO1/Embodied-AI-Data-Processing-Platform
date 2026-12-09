@@ -1,5 +1,19 @@
 # 变更记录
 
+## v2.0.1（2026-12-09）· 全仓功能审查、死代码清理与前后端一致性加固
+
+- **数据安全与核心功能缺陷修复（后端）**：
+  - **设置「一键清理缓存」不再误删筛选配方与字段映射**：`inspect_cache_usage` 与 `clear_ephemeral_caches` 改用独立 `_UI_CLEARABLE_CACHE_ENTRIES`（仅清 `hdf5_index`、`studio_demo_v1`、`studio_recent.json`），严格保留用户 `studio_recipes/` 与 `studio_mappings/`；
+  - **多格式/变换导出准确性全面修复（`transforms.py` / `exporters_extra.py`）**：`iter_episode_rgb_frames` 尊重 `to_timestamp` 上界防止共享 MP4 跨轨迹串帧，EOF 缺失超过 2 帧显式报错；修复 `lerobot_v3` 的 `data/chunk_index`、`lerobot_v21` 的 `video_info` 字段键与 `dense_task_index` 切段对齐；为 GPU 编码补齐 `yuv420p` 转换与首帧回退 `libx264`；`aloha_hdf5` 跳过无意义 GPU 探测并正确标注 `ALOHA HDF5 流式写入`；非 v3 格式报告 `ts_verify` 明确标注 `SKIPPED` 而非假 `PASS`；
+  - **批处理队列真实深检与坏片剔除（`batch_queue.py`）**：开启 `align_tail` 或 `drop_bad` 时自动等待 Stage-2 视频深度扫描完成；`drop_bad` 同时剔除硬故障与 `<60` 分轨迹；继承全局 `default_min_frames`/`accel_mode` 并严格校验模板参数；
+  - **质检预设与设置真生效（`metrics.py` / `engine.py` / `settings.py` / `merge.py`）**：`open_dataset` 单次读取配置并传入 `analyze_episode_table`（不再在每条轨迹内反复读盘和写 `os.environ`）；`inspect_profile` 同时控制 `high_action_jerk` 与 `gripper_chatter`；`idle_trim_sensitivity` 按帧率比例缩放阈值；修复 `clear_vlm_api_key` / `clear_hf_token` 环境变量清理与 `video_preset` 覆盖逻辑；
+  - **3D 轨迹、资产库、VLM 与路由一致性修复（`router*.py` / `spatial_viz.py` / `vlm_engine.py` / `asset_catalog.py` / `mcap_loader.py` / `rlds_loader.py` / `demo_data.py`）**：统一全量本地路径接口的远程访问保护与集中式 UNC 校验（`fs.py`）；`trajectory3d` 实时应用飞点修复与裁剪范围；`frame-colormap` 缓存前钳位帧号；`vlm/triage` 与 `vlm/search` 按有效分评判且修复 `"high quality"` 误命中 `high_action_jerk`；`asset_catalog` 识别 `MERGE_REPORT.json`、保留用户自定义标签并在重扫时自动清理已删除目录；MCAP 补齐 `16uc1`/`mono16` 深度图解码；RLDS 相机去重并重置步流任务名。
+- **前端交互、表单校验、未接线功能补全与死代码清理**：
+  - **补全未接线能力**：资产库弹窗（`AssetLibraryModal`）正式接入 `PATCH /api/studio/catalog/{id}/tags` 支持行内增删自定义标签并显示扫描计数；VLM 弹窗展示 `VLM 视觉` / `离线运动学降级` 模式徽章、抽帧列表与降级原因；专业模式导出补全 Toast 反馈与 HF 上传命令复制；
+  - **修复高频交互与状态漂移**：修复 `default_ui_mode` 启动即被 `localStorage` 覆盖的问题；`useCurationSession` 乐观更新失败自动回滚并阻止误报绿 Toast；`useSessionStream` 断流自动降级轮询；修复拖拽 `<input type="range">` 导致专业模式快捷键失效；保留批处理/合并弹窗草稿状态；专业模式轨迹列表与诊断栏改用 `getEffectiveEpisodeStatus` 实时同步修复后得分；
+  - **表单校验与一致性**：导出/变换/合并/设置/目录浏览器统一补齐 `target_fps`、配对 `resize_width/height`、`min_frames`、`val_ratio`、`https://` URL 与非法目录名校验；跨格式或启用变换时禁用极速硬链接按钮；设置中清除凭证与测试 VLM 仅局部 PATCH 对应字段；
+  - **清理死代码与无用依赖**：删除后端死函数 `probe_hardware_h264_encoder`、重复 UNC 辅助函数及无效字段回退；移除前端未使用的 `@radix-ui/react-tabs`、`@radix-ui/react-tooltip`、未导出使用的 `DialogTrigger`/`DialogClose` 与重复死分支。
+
 ## v2.0.0（2026-12-09）· 旗舰 2.0：可插拔 VLM 多模态 AI 数据助手（2×2 关键帧拼图推理、自动切段、自然语言语义检索）
 
 - **可插拔 VLM 多模态引擎（`vlm_engine.py` + `router_v20.py` + `VlmAssistantModal.tsx`，零新增重型 SDK 依赖）**：

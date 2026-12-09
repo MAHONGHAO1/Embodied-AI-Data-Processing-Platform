@@ -234,7 +234,12 @@ def _detect_head_tail_idle(
     trim_in = max(0, idle_head - cushion) if idle_head >= max(4, cushion + 2) else 0
     trim_out = min(n - 1, (n - 1) - max(0, idle_tail - cushion)) if idle_tail >= max(4, cushion + 2) else n - 1
 
-    min_idle_frames = max(8, int(round(fps * 0.5)))
+    if sens == "sensitive":
+        min_idle_frames = max(6, int(round(fps * 0.3)))
+    elif sens == "conservative":
+        min_idle_frames = max(12, int(round(fps * 0.8)))
+    else:
+        min_idle_frames = max(8, int(round(fps * 0.5)))
     has_trim = (trim_in > 0 or trim_out < n - 1) and (trim_out - trim_in + 1) >= max(8, int(n * 0.2))
     flagged = has_trim and (idle_ratio >= ratio_thresh or total_idle >= max(min_idle_frames, min_flag_frames))
 
@@ -310,6 +315,8 @@ def _detect_gripper_chatter(
     state: np.ndarray | None,
     feature_names: list[str] | None,
     fps: float,
+    *,
+    profile: str = "balanced",
 ) -> dict[str, Any]:
     """Detect rapid open/close hesitation oscillations on gripper channels."""
     mat = action if (action is not None and np.isfinite(action).all()) else state
@@ -383,9 +390,15 @@ def _detect_gripper_chatter(
 
     duration_s = max(1.0, mat.shape[0] / max(float(fps), 1.0))
     reversal_rate_per_s = best_total / duration_s
-    # Require either a genuine short-window burst (>=4 in 2s) OR high sustained reversal density
-    # so long 60-120s multi-step pick-and-place episodes aren't falsely flagged as "chatter".
-    flagged = best_window >= 4 or (best_total >= 7 and reversal_rate_per_s >= 0.45)
+    prof = str(profile or "balanced").strip().lower()
+    if prof == "strict":
+        flagged = best_window >= 3 or (best_total >= 5 and reversal_rate_per_s >= 0.35)
+    elif prof == "relaxed":
+        flagged = best_window >= 6 or (best_total >= 9 and reversal_rate_per_s >= 0.60)
+    else:
+        # Require either a genuine short-window burst (>=4 in 2s) OR high sustained reversal density
+        # so long 60-120s multi-step pick-and-place episodes aren't falsely flagged as "chatter".
+        flagged = best_window >= 4 or (best_total >= 7 and reversal_rate_per_s >= 0.45)
     return {
         "reversals": int(best_total),
         "window_max_reversals": int(best_window),
@@ -436,6 +449,8 @@ def analyze_episode_table(
     feature_names: list[str] | None = None,
     max_step_delta: float = 0.0,
     expected_length: int | None = None,
+    inspect_profile: str | None = None,
+    idle_trim_sensitivity: str | None = None,
 ) -> dict[str, Any]:
     """Run all 10 table integrity rules + 3 teleoperation soft metrics in milliseconds."""
     issues: list[dict[str, Any]] = []
@@ -621,11 +636,14 @@ def analyze_episode_table(
     spike_targets = detect_all_spike_targets(state_mat, action_mat, max_step_delta=max_step_delta)
     repairable_spikes = detect_repairable_spikes(state_mat, action_mat, max_step_delta=max_step_delta)
 
-    from .settings import load_settings
-
-    _cfg = load_settings()
-    _idle_sens = str(_cfg.get("idle_trim_sensitivity") or "normal")
-    _inspect_prof = str(_cfg.get("inspect_profile") or "balanced")
+    if idle_trim_sensitivity is None or inspect_profile is None:
+        from .settings import load_settings
+        _cfg = load_settings(sync_env=False)
+        _idle_sens = str(idle_trim_sensitivity or _cfg.get("idle_trim_sensitivity") or "normal")
+        _inspect_prof = str(inspect_profile or _cfg.get("inspect_profile") or "balanced")
+    else:
+        _idle_sens = str(idle_trim_sensitivity)
+        _inspect_prof = str(inspect_profile)
 
     # 11. NEW Soft Metric #1: head_tail_idle
     idle = _detect_head_tail_idle(state_mat, action_mat, fps, sensitivity=_idle_sens)
@@ -654,7 +672,7 @@ def analyze_episode_table(
         )
 
     # 13. NEW Soft Metric #3: gripper_chatter
-    chatter = _detect_gripper_chatter(action_mat, state_mat, feature_names, fps)
+    chatter = _detect_gripper_chatter(action_mat, state_mat, feature_names, fps, profile=_inspect_prof)
     if chatter["flagged"]:
         first_chatter = chatter["chatter_frames"][0] if chatter["chatter_frames"] else 0
         add_issue(

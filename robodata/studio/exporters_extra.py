@@ -95,13 +95,22 @@ def _plan_kept_segments(
             for si, seg in enumerate(clipped):
                 seg_len = seg["end"] - seg["start"] + 1
                 candidates.append((seg["start"], seg["end"], [seg["task"]] * seg_len, f"ep#{ep_idx}.seg{si}"))
+        elif clipped:
+            c_in, c_out = clipped[0]["start"], clipped[-1]["end"]
+            seg_len = c_out - c_in + 1
+            frame_tasks = [clipped[0]["task"]] * seg_len
+            prev_task, prev_end = clipped[0]["task"], c_in - 1
+            for seg in clipped:
+                if seg["start"] > prev_end + 1:
+                    for gf in range(prev_end + 1, seg["start"]):
+                        frame_tasks[gf - c_in] = prev_task
+                for f in range(seg["start"], seg["end"] + 1):
+                    frame_tasks[f - c_in] = seg["task"]
+                prev_task, prev_end = seg["task"], seg["end"]
+            candidates.append((c_in, c_out, frame_tasks, f"ep#{ep_idx}"))
         else:
             seg_len = t_out - t_in + 1
-            frame_tasks = [base_task] * seg_len
-            for seg in clipped:
-                for f in range(seg["start"], seg["end"] + 1):
-                    frame_tasks[f - t_in] = seg["task"]
-            candidates.append((t_in, t_out, frame_tasks, f"ep#{ep_idx}"))
+            candidates.append((t_in, t_out, [base_task] * seg_len, f"ep#{ep_idx}"))
 
         for c_in, c_out, f_tasks, label in candidates:
             pick = resample_indices(c_out - c_in + 1, src_fps, target_fps)
@@ -194,7 +203,7 @@ def export_dataset_multiformat(
     export_format: str = "lerobot_v3",
     mode: str = "logical",
     subtask_mode: str = "split_episodes",
-    min_frames: int = 16,
+    min_frames: int | None = None,
     skip_short: bool = True,
     val_ratio: float = 0.0,
     accel_mode: str | None = None,
@@ -208,9 +217,16 @@ def export_dataset_multiformat(
     fmt = str(export_format or "lerobot_v3").strip().lower()
     if fmt not in VALID_EXPORT_FORMATS:
         raise ValueError("export_format 必须是 lerobot_v3、lerobot_v21 或 aloha_hdf5")
+    if mode not in {"logical", "physical"}:
+        raise ValueError("导出模式必须是 logical 或 physical")
+    if subtask_mode not in {"split_episodes", "dense_task_index"}:
+        raise ValueError("subtask_mode 必须是 split_episodes 或 dense_task_index")
+    if not math.isfinite(float(val_ratio)) or val_ratio < 0.0 or val_ratio >= 0.5:
+        raise ValueError("验证集切分比例 val_ratio 必须在 [0.0, 0.5) 之间")
     spec = normalize_transform_spec(transforms)
     src_fps = float(session_meta.get("fps") or 30.0)
-    saved_cfg = load_settings()
+    saved_cfg = load_settings(sync_env=False)
+    eff_min_frames = max(1, int(min_frames if min_frames is not None else saved_cfg.get("default_min_frames") or 16))
     target = normalize_user_path(output_dir)
     hf_cmd = build_hf_upload_command(target, saved_cfg.get("hf_endpoint", ""))
 
@@ -219,7 +235,7 @@ def export_dataset_multiformat(
         res = export_clean_lerobot_v3(
             session_meta, episodes_data, episodes_summary, recipe,
             output_dir=target, mode=mode, subtask_mode=subtask_mode,
-            min_frames=min_frames, skip_short=skip_short, val_ratio=val_ratio,
+            min_frames=eff_min_frames, skip_short=skip_short, val_ratio=val_ratio,
             accel_mode=accel_mode, video_preset=video_preset, video_crf=video_crf,
             auto_save_html=auto_save_html, progress_cb=progress_cb,
         )
@@ -244,7 +260,7 @@ def export_dataset_multiformat(
     kept_plan, skipped_short = _plan_kept_segments(
         episodes_summary=episodes_summary, episodes_data=episodes_data, recipe=recipe,
         src_fps=src_fps, target_fps=spec.get("target_fps"), subtask_mode=subtask_mode,
-        min_frames=min_frames, skip_short=skip_short, cameras=cameras, media_kind=media_kind,
+        min_frames=eff_min_frames, skip_short=skip_short, cameras=cameras, media_kind=media_kind,
     )
 
     export_fps = float(spec["target_fps"]) if spec.get("target_fps") else float(max(1, int(round(src_fps))))
@@ -265,28 +281,41 @@ def export_dataset_multiformat(
     total_planned_frames = sum(int(pick.size) for _, _, _, pick, _, _ in kept_plan)
     exec_plan = select_export_execution_plan(
         accel_mode=resolved_accel, effective_mode="physical", media_kind=media_kind,
-        cameras=cameras, total_frames=total_planned_frames,
+        cameras=[] if fmt == "aloha_hdf5" else cameras, total_frames=total_planned_frames,
         dims_by_cam=out_dims, export_fps=export_fps, has_compressed_hdf5_frames=False,
     )
+    if fmt == "aloha_hdf5":
+        exec_plan = {**exec_plan, "preview_label_zh": "ALOHA HDF5 流式写入", "preview_label_en": "ALOHA HDF5 streaming write"}
     cpu_count = int(exec_plan["cpu_count"])
     x264_threads = max(1, cpu_count // max(1, len(cameras)))
     pref_codecs = exec_plan.get("preferred_codecs") or {}
     pref_opts = exec_plan.get("preferred_opts") or {}
+    active_accel_zh = str(exec_plan["preview_label_zh"])
+    active_accel_en = str(exec_plan["preview_label_en"])
+    runtime_fallback: str | None = None
+    last_progress_emit = 0.0
 
-    def _emit(stage: str, *, eps_done: int, frames_done: int, detail: str = "") -> None:
+    def _emit(stage: str, *, eps_done: int, frames_done: int, episode_index: int | None = None, detail: str = "", force: bool = False) -> None:
+        nonlocal last_progress_emit
         if progress_cb is None:
             return
-        elapsed_s = max(1e-3, time.perf_counter() - started)
+        now = time.perf_counter()
+        if not force and (now - last_progress_emit) < 0.15:
+            return
+        last_progress_emit = now
+        elapsed_s = max(1e-3, now - started)
         cur_fps = round(frames_done / elapsed_s, 1) if frames_done > 0 else 0.0
         rem = max(0, total_planned_frames - frames_done)
         eta = round(rem / cur_fps, 1) if cur_fps > 0.1 and rem > 0 else 0.0
-        progress_cb({
+        payload: dict[str, Any] = {
             "stage": stage, "completed": eps_done, "total": total_steps,
             "completed_frames": frames_done, "total_frames": total_planned_frames,
             "fps": cur_fps, "eta_seconds": eta, "detail": detail,
-            "accel_label": str(exec_plan["preview_label_zh"]),
-            "accel_label_en": str(exec_plan["preview_label_en"]),
-        })
+            "accel_label": active_accel_zh, "accel_label_en": active_accel_en,
+        }
+        if episode_index is not None:
+            payload["episode_index"] = episode_index
+        progress_cb(payload)
 
     created_target = not target.exists()
     export_failed = False
@@ -330,7 +359,7 @@ def export_dataset_multiformat(
             (target / "meta").mkdir(parents=True, exist_ok=True)
 
         for new_ep_idx, (old_ep_idx, t_in, t_out, pick, frame_tasks, _ep_sum) in enumerate(kept_plan):
-            _emit("exporting", eps_done=new_ep_idx, frames_done=global_frame, detail=f"ep #{old_ep_idx} ({fmt})")
+            _emit("exporting", eps_done=new_ep_idx, frames_done=global_frame, episode_index=old_ep_idx, detail=f"ep #{old_ep_idx} ({fmt})", force=(new_ep_idx == 0))
             cached = episodes_data[old_ep_idx]
             st_raw, ac_raw, _ = apply_spike_repairs_to_matrices(
                 cached["state"], cached["action"], spike_repairs_map.get(str(old_ep_idx)),
@@ -370,7 +399,7 @@ def export_dataset_multiformat(
             ep_row: dict[str, Any] = {
                 "episode_index": new_ep_idx, "tasks": ep_unique_tasks, "length": out_len,
                 "dataset_from_index": global_frame, "dataset_to_index": global_frame + out_len,
-                "data/chunk_index": new_ep_idx // 1000, "data/file_index": 0,
+                "data/chunk_index": 0 if fmt == "lerobot_v3" else (new_ep_idx // 1000), "data/file_index": 0,
             }
 
             if fmt == "lerobot_v3":
@@ -385,9 +414,31 @@ def export_dataset_multiformat(
                         if v3_stats[cam].should_sample(global_frame + lf):
                             v3_stats[cam].add_rgb(rgb)
                         vf = av.VideoFrame.from_ndarray(rgb, format="rgb24")
+                        if actual_codecs.get(cam) != "libx264":
+                            vf = vf.reformat(format="yuv420p")
                         vf.pts = global_frame + lf
-                        for pkt in v3_streams[cam].encode(vf):
-                            v3_containers[cam].mux(pkt)
+                        try:
+                            for pkt in v3_streams[cam].encode(vf):
+                                v3_containers[cam].mux(pkt)
+                        except Exception as enc_exc:
+                            if global_frame + lf == 0 and actual_codecs.get(cam) != "libx264":
+                                v3_containers[cam].close()
+                                out_p = target / "videos" / cam / "chunk-000" / "file-000.mp4"
+                                out_p.unlink(missing_ok=True)
+                                c2, s2, _ = open_h264_output_stream(
+                                    out_p, width=w, height=h, export_fps=export_fps, preset=eff_preset,
+                                    x264_threads=x264_threads, video_crf=eff_crf, preferred_codec="libx264",
+                                )
+                                v3_containers[cam], v3_streams[cam], actual_codecs[cam] = c2, s2, "libx264"
+                                runtime_fallback = f"{pref_codecs.get(cam) or 'hw'} 帧编码回退 libx264 ({type(enc_exc).__name__})"
+                                active_accel_zh = "CPU 多线程 (libx264 · GPU 回退)"
+                                active_accel_en = "CPU multithread (libx264 · GPU fallback)"
+                                vf2 = av.VideoFrame.from_ndarray(rgb, format="rgb24")
+                                vf2.pts = 0
+                                for pkt in s2.encode(vf2):
+                                    c2.mux(pkt)
+                            else:
+                                raise
                     ep_row[f"videos/{cam}/chunk_index"] = 0
                     ep_row[f"videos/{cam}/file_index"] = 0
                     ep_row[f"videos/{cam}/from_timestamp"] = new_from
@@ -435,9 +486,30 @@ def export_dataset_multiformat(
                             if acc.should_sample(pts):
                                 acc.add_rgb(rgb)
                             vf = av.VideoFrame.from_ndarray(rgb, format="rgb24")
+                            if used != "libx264":
+                                vf = vf.reformat(format="yuv420p")
                             vf.pts = pts
-                            for pkt in s_out.encode(vf):
-                                c_out.mux(pkt)
+                            try:
+                                for pkt in s_out.encode(vf):
+                                    c_out.mux(pkt)
+                            except Exception as enc_exc:
+                                if pts == 0 and used != "libx264":
+                                    c_out.close()
+                                    v_out.unlink(missing_ok=True)
+                                    c_out, s_out, used = open_h264_output_stream(
+                                        v_out, width=w, height=h, export_fps=export_fps, preset=eff_preset,
+                                        x264_threads=x264_threads, video_crf=eff_crf, preferred_codec="libx264",
+                                    )
+                                    pref_codecs = {**pref_codecs, cam: "libx264"}
+                                    runtime_fallback = f"{used} 帧编码回退 libx264 ({type(enc_exc).__name__})"
+                                    active_accel_zh = "CPU 多线程 (libx264 · GPU 回退)"
+                                    active_accel_en = "CPU multithread (libx264 · GPU fallback)"
+                                    vf2 = av.VideoFrame.from_ndarray(rgb, format="rgb24")
+                                    vf2.pts = 0
+                                    for pkt in s_out.encode(vf2):
+                                        c_out.mux(pkt)
+                                else:
+                                    raise
                         for pkt in s_out.encode():
                             c_out.mux(pkt)
                     finally:
@@ -487,7 +559,7 @@ def export_dataset_multiformat(
         stats_warnings: list[dict[str, Any]] = []
         ts_verify: dict[str, Any] = {"ok": True, "checked_segments": 0, "max_duration_drift_s": 0.0, "skipped_format": fmt}
 
-        _emit("writing_parquet", eps_done=total_steps, frames_done=global_frame, detail="metadata")
+        _emit("writing_parquet", eps_done=total_steps, frames_done=global_frame, detail="metadata", force=True)
         if fmt == "lerobot_v3":
             all_ep_arr = np.concatenate(ep_idx_parts)
             all_frame_arr = np.concatenate(frame_idx_parts)
@@ -541,6 +613,7 @@ def export_dataset_multiformat(
                 src_features=src_features, first_ep_meta=episodes_data[kept_plan[0][0]],
                 cameras=cameras, effective_mode="physical", phys_dims=out_dims,
                 export_fps=export_fps, state_dim=state_dim, action_dim=action_dim,
+                video_info_key="video_info",
             )
             total_chunks = max(1, math.ceil(len(new_episode_rows) / 1000))
             v21_info: dict[str, Any] = {
@@ -573,13 +646,13 @@ def export_dataset_multiformat(
 
         accel_summary = build_acceleration_summary(
             plan=exec_plan, effective_mode="physical", actual_codecs=actual_codecs,
-            process_worker_count=0, runtime_fallback=None,
+            process_worker_count=0, runtime_fallback=runtime_fallback,
         )
         summary = compute_before_after_summary(episodes_summary, recipe, repo_or_path=str(source_root))
         elapsed_ms = round((time.perf_counter() - started) * 1000.0, 1)
         write_export_quality_reports(
             target, effective_mode=f"physical:{fmt}", subtask_mode=subtask_mode, accel_summary=accel_summary,
-            min_frames=min_frames, skipped_short=skipped_short, splits=splits, link_modes={"encode"},
+            min_frames=eff_min_frames, skipped_short=skipped_short, splits=splits, link_modes={"encode"},
             elapsed_ms=elapsed_ms, stats_warnings=stats_warnings, ts_verify=ts_verify, summary=summary,
             recipe={**recipe, "export_format": fmt, "transforms": spec},
             exported_episodes=len(new_episode_rows), global_frame=global_frame, tasks_count=len(tasks_list),
@@ -590,7 +663,7 @@ def export_dataset_multiformat(
                 elapsed_ms=elapsed_ms, exported_episodes=len(new_episode_rows),
                 global_frame=global_frame, summary=summary, ts_verify=ts_verify,
             )
-        _emit("done", eps_done=total_steps, frames_done=global_frame, detail="done")
+        _emit("done", eps_done=total_steps, frames_done=global_frame, detail="done", force=True)
     except BaseException:
         export_failed = True
         raise

@@ -86,11 +86,17 @@ export function DirectoryBrowserModal({
 
   const handleConfirmCurrent = () => {
     if (!data) return;
-    const chosen =
-      mode === 'output_dir' && newFolderName.trim()
-        ? joinPath(data.current_path, newFolderName, data.os_family)
-        : data.current_path;
-    onSelect(chosen);
+    if (mode === 'output_dir' && newFolderName.trim()) {
+      const folder = newFolderName.trim();
+      if (folder === '.' || folder === '..' || /[/\\:*?"<>|]/.test(folder) || folder.includes('..')) {
+        setError(t('新建子目录名不能包含 ..、/、\\ 或非法文件名字符 (: * ? " < > |)', 'Subfolder name cannot contain .., /, \\, or illegal filename characters'));
+        return;
+      }
+      onSelect(joinPath(data.current_path, folder, data.os_family));
+      onOpenChange(false);
+      return;
+    }
+    onSelect(data.current_path);
     onOpenChange(false);
   };
 

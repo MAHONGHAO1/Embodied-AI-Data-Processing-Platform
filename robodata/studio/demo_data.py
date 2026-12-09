@@ -20,6 +20,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from ..config import runtime_home
+from .lerobot_stats import write_lerobot_v3_tasks_parquet
 
 DEMO_VERSION = "studio-demo-v1"
 DEMO_FPS = 20
@@ -329,12 +330,9 @@ def _build_studio_demo(root: Path, marker: Path) -> Path:
     })
     pq.write_table(data_table, root / "data" / "chunk-000" / "file-000.parquet")
 
-    # Write meta/episodes & meta/tasks parquet
+    # Write meta/episodes & meta/tasks parquet (official v3.0 index-based tasks.parquet)
     pq.write_table(pa.Table.from_pylist(episode_rows), root / "meta" / "episodes" / "chunk-000" / "file-000.parquet")
-    pq.write_table(
-        pa.Table.from_pylist([{"task_index": i, "task": text} for i, text in enumerate(tasks_list)]),
-        root / "meta" / "tasks.parquet",
-    )
+    write_lerobot_v3_tasks_parquet(root / "meta" / "tasks.parquet", tasks_list)
 
     # Write meta/info.json
     features = {

@@ -446,7 +446,17 @@ def load_rlds_dataset(
     if not state_key:
         raise ValueError("RLDS 字段映射必须指定关节状态字段 (state_key)")
 
-    cam_map = {k: _cam_name_from_rlds_key(k) for k in cam_keys}
+    cam_map: dict[str, str] = {}
+    used_cams: set[str] = set()
+    for k in cam_keys:
+        base = _cam_name_from_rlds_key(k)
+        cand = base
+        idx = 2
+        while cand in used_cams:
+            cand = f"{base}_{idx}"
+            idx += 1
+        used_cams.add(cand)
+        cam_map[k] = cand
     cameras = [cam_map[k] for k in cam_keys]
     raw_episodes: list[tuple[str, np.ndarray, np.ndarray, np.ndarray | None, dict[str, list[Any]]]] = []
 
@@ -457,7 +467,7 @@ def load_rlds_dataset(
     step_task = meta_dir.name
 
     def _flush_step_episode() -> None:
-        nonlocal step_buf_s, step_buf_a, step_buf_ts, step_buf_cams
+        nonlocal step_buf_s, step_buf_a, step_buf_ts, step_buf_cams, step_task
         if not step_buf_s:
             return
         s_mat = np.vstack(step_buf_s).astype(np.float32)
@@ -466,6 +476,7 @@ def load_rlds_dataset(
         raw_episodes.append((step_task, s_mat, a_mat, ts_np, step_buf_cams))
         step_buf_s, step_buf_a, step_buf_ts = [], [], []
         step_buf_cams = {k: [] for k in cam_keys}
+        step_task = meta_dir.name
 
     for shard_idx, shard in enumerate(shards, start=1):
         if progress_cb is not None:

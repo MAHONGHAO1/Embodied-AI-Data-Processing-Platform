@@ -18,7 +18,7 @@ from .batch_queue import default_batch_template, get_batch_queue_manager, normal
 from .engine import get_studio_manager
 from .export_pipeline import format_export_progress
 from .exporters_extra import export_dataset_multiformat
-from .fs import is_remote_browse_allowed, normalize_user_path
+from .fs import is_remote_browse_allowed, normalize_user_path, reject_unc_path
 from .settings import resolve_default_export_root
 
 router_v18 = APIRouter(prefix="/api/studio", tags=["studio-v18"])
@@ -27,17 +27,14 @@ router_v18 = APIRouter(prefix="/api/studio", tags=["studio-v18"])
 def _check_local_path_allowed(raw: str | None) -> Path:
     if not is_remote_browse_allowed():
         raise PermissionError("远程监听模式下默认禁止指定任意服务端文件系统路径（可通过 --allow-remote-browse 开启）")
-    text = str(raw or "").strip().strip('"').strip("'")
-    if text.startswith("\\\\") or text.startswith("//"):
-        raise ValueError("出于安全原因，禁止访问 UNC 网络共享路径")
-    resolved = normalize_user_path(text)
-    if str(resolved).startswith("\\\\"):
-        raise ValueError("出于安全原因，禁止访问 UNC 网络共享路径")
+    reject_unc_path(str(raw or ""))
+    resolved = normalize_user_path(str(raw or ""))
+    reject_unc_path(str(resolved))
     return resolved
 
 
 class TransformSpecModel(BaseModel):
-    target_fps: float | None = Field(default=None, ge=1.0, le=240.0)
+    target_fps: int | None = Field(default=None, ge=1, le=240)
     resize_width: int | None = Field(default=None, ge=32, le=3840)
     resize_height: int | None = Field(default=None, ge=32, le=3840)
     crop_mode: Literal["none", "center"] = "none"
@@ -51,9 +48,9 @@ class AdvancedExportRequest(BaseModel):
     export_format: Literal["lerobot_v3", "lerobot_v21", "aloha_hdf5"] = "lerobot_v3"
     mode: Literal["logical", "physical"] = "logical"
     subtask_mode: Literal["split_episodes", "dense_task_index"] = "split_episodes"
-    min_frames: int = Field(default=16, ge=1, le=10000)
+    min_frames: int | None = Field(default=None, ge=1, le=10000)
     skip_short: bool = True
-    val_ratio: float = Field(default=0.0, ge=0.0, le=0.45)
+    val_ratio: float = Field(default=0.0, ge=0.0, le=0.49)
     accel_mode: Literal["auto", "gpu", "cpu_mp", "cpu_compat", "compat"] | None = None
     video_preset: Literal["ultrafast", "veryfast", "fast"] | None = None
     video_crf: int | None = Field(default=None, ge=18, le=28)
@@ -61,7 +58,7 @@ class AdvancedExportRequest(BaseModel):
 
 
 class BatchQueueStartRequest(BaseModel):
-    sources: list[str]
+    sources: list[str] = Field(min_length=1, max_length=64)
     output_root: str | None = None
     template: dict[str, Any] | None = None
 

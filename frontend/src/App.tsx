@@ -73,27 +73,42 @@ function StudioWorkbench() {
   const [pendingProbe, setPendingProbe] = useState<FormatProbe | null>(null);
   const [exportModal, setExportModal] = useState<boolean>(false);
   const [mergeModal, setMergeModal] = useState<boolean>(false);
+  const [mergeMounted, setMergeMounted] = useState<boolean>(false);
   const [batchModal, setBatchModal] = useState<boolean>(false);
+  const [batchMounted, setBatchMounted] = useState<boolean>(false);
   const [catalogModal, setCatalogModal] = useState<boolean>(false);
   const [vlmModal, setVlmModal] = useState<boolean>(false);
   const [relabelModal, setRelabelModal] = useState<boolean>(false);
   const [settingsModal, setSettingsModal] = useState<boolean>(false);
   const [globalSettings, setGlobalSettings] = useState<StudioSettings | null>(null);
   const [defaultExportRoot, setDefaultExportRoot] = useState<string>('~/.cache/robodata/exports');
-  const [appVersion, setAppVersion] = useState<string>('2.0.0');
+  const [appVersion, setAppVersion] = useState<string>('2.0.1');
   const [browseEnabled, setBrowseEnabled] = useState<boolean>(true);
   const [osFamily, setOsFamily] = useState<'windows' | 'macos' | 'linux'>('linux');
   const [toast, setToast] = useState<string>('');
   const bootedRef = useRef(false);
+  const settingsLoadedRef = useRef(false);
+
+  const openMergeModal = useCallback(() => {
+    setMergeMounted(true);
+    setMergeModal(true);
+  }, []);
+
+  const openBatchModal = useCallback(() => {
+    setBatchMounted(true);
+    setBatchModal(true);
+  }, []);
+
+  const switchUiMode = useCallback((next: StudioUiMode) => {
+    setUiMode(next);
+    window.localStorage.setItem('robodata-studio-ui-mode', next);
+    hadSavedUiModeRef.current = true;
+  }, []);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
     window.localStorage.setItem('robodata-studio-theme', theme);
   }, [theme]);
-
-  useEffect(() => {
-    window.localStorage.setItem('robodata-studio-ui-mode', uiMode);
-  }, [uiMode]);
 
   const showToast = useCallback((msg: string) => setToast(msg), []);
 
@@ -132,7 +147,7 @@ function StudioWorkbench() {
     studioApi
       .health()
       .then((h) => {
-        if (h.default_export_root) setDefaultExportRoot(h.default_export_root);
+        if (h.default_export_root && !settingsLoadedRef.current) setDefaultExportRoot(h.default_export_root);
         if (h.version) setAppVersion(h.version);
         if (typeof h.browse_enabled === 'boolean') setBrowseEnabled(h.browse_enabled);
         if (h.os_family) setOsFamily(h.os_family);
@@ -151,6 +166,7 @@ function StudioWorkbench() {
       .getSettings()
       .then((res) => {
         if (res?.settings) {
+          settingsLoadedRef.current = true;
           setGlobalSettings(res.settings);
           if (res.settings.effective_export_root) setDefaultExportRoot(res.settings.effective_export_root);
           if (!hadSavedUiModeRef.current && (res.settings.default_ui_mode === 'pro' || res.settings.default_ui_mode === 'simple')) {
@@ -222,9 +238,9 @@ function StudioWorkbench() {
             onToggleTheme={() => setTheme((th) => (th === 'dark' ? 'light' : 'dark'))}
             onSwitchToPro={() => {
               cur.setPlaying(false);
-              setUiMode('pro');
+              switchUiMode('pro');
             }}
-            onOpenBatchClick={() => setBatchModal(true)}
+            onOpenBatchClick={openBatchModal}
             onOpenCatalogClick={() => setCatalogModal(true)}
             onOpenVlmClick={() => setVlmModal(true)}
             onOpenSettingsClick={() => setSettingsModal(true)}
@@ -239,7 +255,7 @@ function StudioWorkbench() {
               osFamily={osFamily}
               onClearError={() => cur.setOpenError('')}
               onOpenDataset={(payload) => void cur.handleOpenDataset(payload)}
-              onOpenMergeClick={() => setMergeModal(true)}
+              onOpenMergeClick={openMergeModal}
               onContinueCurrent={() => {
                 setWizardStep(2);
                 setReviewSubView('overview');
@@ -351,6 +367,7 @@ function StudioWorkbench() {
               session={session}
               insights={cur.datasetInsights}
               defaultExportRoot={defaultExportRoot}
+              browseEnabled={browseEnabled}
               globalSettings={globalSettings}
               exportResult={cur.lastExportResult}
               onExport={async (payload) => {
@@ -379,15 +396,15 @@ function StudioWorkbench() {
             onToggleTheme={() => setTheme((th) => (th === 'dark' ? 'light' : 'dark'))}
             onSwitchToSimple={() => {
               cur.setPlaying(false);
-              setUiMode('simple');
+              switchUiMode('simple');
               if (session && wizardStep === 1) {
                 setWizardStep(2);
                 setReviewSubView('overview');
               }
             }}
             onOpenDatasetClick={() => setOpenModal(true)}
-            onOpenMergeClick={() => setMergeModal(true)}
-            onOpenBatchClick={() => setBatchModal(true)}
+            onOpenMergeClick={openMergeModal}
+            onOpenBatchClick={openBatchModal}
             onOpenCatalogClick={() => setCatalogModal(true)}
             onOpenVlmClick={() => setVlmModal(true)}
             onEditMappingClick={
@@ -543,6 +560,7 @@ function StudioWorkbench() {
                     currentFrame={cur.currentFrame}
                     cameras={session.cameras}
                     episode={episodeDetail}
+                    recipe={session.recipe}
                     onJumpToFrame={(frame) => {
                       cur.setPlaying(false);
                       cur.setCurrentFrame(frame);
@@ -601,9 +619,12 @@ function StudioWorkbench() {
             onOpenChange={setExportModal}
             session={session}
             defaultExportRoot={defaultExportRoot}
+            browseEnabled={browseEnabled}
             globalSettings={globalSettings}
             onExport={async (payload) => {
               const res = await studioApi.exportDataset(session.session_id, payload);
+              cur.setLastExportResult(res);
+              showToast(tr(`导出成功！已生成 ${res.episodes_exported} 条干净数据`, `Export complete: ${res.episodes_exported} clean episodes`));
               if (globalSettings?.auto_open_export_folder && res?.output_dir) {
                 void studioApi.openFolder(res.output_dir).catch(() => {});
               }
@@ -617,11 +638,21 @@ function StudioWorkbench() {
             open={settingsModal}
             onOpenChange={setSettingsModal}
             theme={theme}
+            browseEnabled={browseEnabled}
             onToggleTheme={() => setTheme((th) => (th === 'dark' ? 'light' : 'dark'))}
             onSettingsSaved={(res) => {
+              const prevDefaultMode = globalSettings?.default_ui_mode;
               setGlobalSettings(res.settings);
               if (res.settings.effective_export_root) {
                 setDefaultExportRoot(res.settings.effective_export_root);
+              }
+              if (
+                res.settings.default_ui_mode &&
+                res.settings.default_ui_mode !== prevDefaultMode
+              ) {
+                window.localStorage.removeItem('robodata-studio-ui-mode');
+                hadSavedUiModeRef.current = false;
+                setUiMode(res.settings.default_ui_mode);
               }
               showToast(tr('全局设置已保存', 'Global settings saved'));
             }}
@@ -667,22 +698,25 @@ function StudioWorkbench() {
           <AssetLibraryModal
             open={catalogModal}
             onOpenChange={setCatalogModal}
+            browseEnabled={browseEnabled}
             onOpenDatasetPath={(p) => void cur.handleOpenDataset({ kind: 'local', path: p })}
           />
         )}
 
-        {batchModal && (
+        {batchMounted && (
           <BatchPipelineModal
             open={batchModal}
             onOpenChange={setBatchModal}
             defaultExportRoot={defaultExportRoot}
+            browseEnabled={browseEnabled}
           />
         )}
 
-        {mergeModal && (
+        {mergeMounted && (
           <MergeModal
             open={mergeModal}
             onOpenChange={setMergeModal}
+            browseEnabled={browseEnabled}
             initialSourcePath={
               session && (session.source_kind === 'local' || session.source_kind === 'demo')
                 ? session.root_path

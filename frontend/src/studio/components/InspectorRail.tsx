@@ -3,7 +3,8 @@ import { AlertTriangle, Box, CheckCircle2, Crosshair, Keyboard, Scissors, Shield
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { cn } from '../../lib/utils';
-import type { StudioEpisodeDetail } from '../types';
+import { getEffectiveEpisodeStatus } from '../quality';
+import type { StudioEpisodeDetail, StudioRecipe } from '../types';
 
 const SpatialTrajectory3D = lazy(() =>
   import('./SpatialTrajectory3D').then((m) => ({ default: m.SpatialTrajectory3D })),
@@ -14,6 +15,7 @@ interface InspectorRailProps {
   currentFrame?: number;
   cameras?: string[];
   episode: StudioEpisodeDetail;
+  recipe?: StudioRecipe;
   onJumpToFrame: (frame: number) => void;
   onAdoptSuggestedTrim: () => void;
 }
@@ -33,9 +35,10 @@ const SHORTCUTS: Array<[string, string]> = [
   [IS_MAC ? '⌘ + Z' : 'Ctrl + Z', '撤销上一步操作'],
 ];
 
-export function InspectorRail({ sessionId, currentFrame = 0, cameras = [], episode, onJumpToFrame, onAdoptSuggestedTrim }: InspectorRailProps) {
+export function InspectorRail({ sessionId, currentFrame = 0, cameras = [], episode, recipe, onJumpToFrame, onAdoptSuggestedTrim }: InspectorRailProps) {
   const [show3D, setShow3D] = useState(false);
   const m = episode.metrics;
+  const eff = getEffectiveEpisodeStatus(episode, recipe);
   const idleRatio = m?.idle_ratio ?? 0;
   const idleHead = m?.idle_head_frames ?? 0;
   const idleTail = m?.idle_tail_frames ?? 0;
@@ -46,9 +49,9 @@ export function InspectorRail({ sessionId, currentFrame = 0, cameras = [], episo
   const freezeRuns = m?.camera_freeze_runs ?? [];
   const hasSuggestedTrim = m?.suggested_trim_in != null && m?.suggested_trim_out != null;
   const scoreColor =
-    episode.grade === 'error'
+    eff.grade === 'error'
       ? 'text-[var(--danger)]'
-      : episode.grade === 'warn'
+      : eff.grade === 'warn'
         ? 'text-[var(--warn)]'
         : 'text-[var(--ok)]';
 
@@ -88,13 +91,13 @@ export function InspectorRail({ sessionId, currentFrame = 0, cameras = [], episo
             <div className="text-[11px] font-medium text-[var(--fg-muted)]">综合演示质量分</div>
             <div className="mt-0.5 flex items-baseline gap-1.5">
               <span className={cn('font-mono text-3xl font-bold leading-none', scoreColor)}>
-                {episode.score}
+                {eff.score}
               </span>
               <span className="text-xs text-[var(--fg-muted)]">/ 100</span>
             </div>
           </div>
-          <Badge variant={episode.grade === 'error' ? 'error' : episode.grade === 'warn' ? 'warn' : 'good'}>
-            {episode.grade === 'error' ? '存在硬故障' : episode.grade === 'warn' ? '建议洗片/裁剪' : '高质量轨迹'}
+          <Badge variant={eff.grade === 'error' ? 'error' : eff.grade === 'warn' ? 'warn' : 'good'}>
+            {eff.grade === 'error' ? '存在硬故障' : eff.grade === 'warn' ? '建议洗片/裁剪' : '高质量轨迹'}
           </Badge>
         </div>
 

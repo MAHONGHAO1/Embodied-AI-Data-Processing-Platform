@@ -39,6 +39,32 @@ def detect_os_family() -> str:
     return "linux"
 
 
+def strip_path_quotes(raw: str | Path) -> str:
+    """Iteratively strip surrounding whitespace and matching quotes from a user-supplied path."""
+    text = str(raw or "").strip()
+    while len(text) >= 2 and text[0] == text[-1] and text[0] in {'"', "'"}:
+        text = text[1:-1].strip()
+    return text
+
+
+def is_unc_or_device_path(raw: str | Path) -> bool:
+    """True when raw path (even with mixed slashes or nested quotes) is a Windows UNC/device path."""
+    cleaned = strip_path_quotes(raw)
+    if not cleaned:
+        return False
+    return cleaned.replace("/", "\\").startswith("\\\\")
+
+
+def reject_unc_path(raw: str | Path) -> str:
+    """Validate raw path string before resolve() so Windows SMB/NTLM connections are never triggered."""
+    cleaned = strip_path_quotes(raw)
+    if not cleaned:
+        raise ValueError("路径不能为空")
+    if is_unc_or_device_path(cleaned):
+        raise ValueError("出于安全原因，禁止访问 UNC 网络共享或设备路径")
+    return cleaned
+
+
 def normalize_user_path(raw: str | Path) -> Path:
     """Normalize user-pasted filesystem paths safely across Windows/macOS/Linux.
 
@@ -48,9 +74,7 @@ def normalize_user_path(raw: str | Path) -> Path:
     - Tilde (`~`) home directory expansion
     - macOS/Linux terminal drag-and-drop escaped spaces (`/Users/a/my\\ data`) when unescaped path exists
     """
-    text = str(raw).strip()
-    if len(text) >= 2 and text[0] == text[-1] and text[0] in {'"', "'"}:
-        text = text[1:-1].strip()
+    text = strip_path_quotes(raw)
     if not text:
         raise ValueError("路径不能为空")
 

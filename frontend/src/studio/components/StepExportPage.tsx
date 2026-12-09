@@ -24,12 +24,13 @@ import { generateHtmlQualityReport } from '../quality';
 import type { AccelModeOption, DatasetInsights, ExportFormatOption, ExportProgressResponse, ExportResponse, StudioSessionSnapshot, StudioSettings, TransformSpec } from '../types';
 import { DirectoryBrowserModal } from './DirectoryBrowserModal';
 import { ExportResultCard } from './ExportResultCard';
-import { TransformToolboxPanel } from './TransformToolboxPanel';
+import { TransformToolboxPanel, validateTransformSpec } from './TransformToolboxPanel';
 
 interface StepExportPageProps {
   session: StudioSessionSnapshot;
   insights?: DatasetInsights | null;
   defaultExportRoot: string;
+  browseEnabled?: boolean;
   globalSettings?: StudioSettings | null;
   exportResult: ExportResponse | null;
   onExport: (payload: {
@@ -54,6 +55,7 @@ export function StepExportPage({
   session,
   insights,
   defaultExportRoot,
+  browseEnabled = true,
   globalSettings,
   exportResult,
   onExport,
@@ -163,17 +165,32 @@ export function StepExportPage({
       : s.episodes_after;
 
   const handleRunExport = async () => {
+    const trErr = validateTransformSpec(transforms, lang);
+    if (trErr) {
+      setError(trErr);
+      return;
+    }
+    const parsedMinFrames = Number(minFrames);
+    if (!minFrames.trim() || !Number.isInteger(parsedMinFrames) || parsedMinFrames < 1 || parsedMinFrames > 10000) {
+      setError(t('最短帧数 (min_frames) 必须是 1 到 10000 之间的整数', 'Min frames must be an integer between 1 and 10000'));
+      return;
+    }
+    const parsedValRatio = Number(valRatio);
+    if (!valRatio.trim() || !Number.isFinite(parsedValRatio) || parsedValRatio < 0 || parsedValRatio >= 0.5) {
+      setError(t('验证集比例 (val_ratio) 必须在 0 到 0.49 之间', 'Validation split ratio must be between 0 and 0.49'));
+      return;
+    }
     setExporting(true);
     setError('');
     try {
       await onExport({
         output_dir: outputDir.trim() || undefined,
         export_format: exportFormat,
-        mode,
+        mode: requiresPhysical ? 'physical' : mode,
         subtask_mode: subtaskMode,
-        min_frames: Math.max(1, Math.min(10000, Number(minFrames) || 1)),
+        min_frames: parsedMinFrames,
         skip_short: skipShort,
-        val_ratio: Math.max(0, Math.min(0.45, Number(valRatio) || 0)),
+        val_ratio: parsedValRatio,
         accel_mode: accelMode,
         transforms,
       });
@@ -374,30 +391,57 @@ export function StepExportPage({
                 </div>
               )}
 
-              {/* LeRobot v3.0 Deliverable Structure Self-Check */}
+              {/* Deliverable Structure Self-Check (adapts to v3.0 / v2.1 / ALOHA HDF5) */}
               <div className="border-t border-[var(--border-subtle)] pt-3 space-y-2">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-[var(--fg-primary)]">{t('LeRobot v3.0 交付包结构', 'LeRobot v3.0 Deliverable Structure')}</span>
+                  <span className="font-semibold text-[var(--fg-primary)]">
+                    {exportFormat === 'lerobot_v21'
+                      ? t('LeRobot v2.1 交付包结构', 'LeRobot v2.1 Deliverable Structure')
+                      : exportFormat === 'aloha_hdf5'
+                        ? t('ALOHA HDF5 交付包结构', 'ALOHA HDF5 Deliverable Structure')
+                        : t('LeRobot v3.0 交付包结构', 'LeRobot v3.0 Deliverable Structure')}
+                  </span>
                   <span className="font-mono text-[11px] text-emerald-700 dark:text-emerald-400">
                     {exportResult ? t('已验证 ✓', 'Verified ✓') : t('就绪', 'Ready')}
                   </span>
                 </div>
                 <div className="grid grid-cols-2 gap-1.5">
-                  {[
-                    { name: 'meta/info.json', label: t('格式元数据', 'Schema info') },
-                    { name: 'meta/stats.json', label: t('q01/q99 统计', 'q01/q99 stats') },
-                    { name: 'meta/tasks.parquet', label: t('任务指令表', 'Task table') },
-                    { name: 'data/chunk-*', label: t('Parquet 轨迹', 'Parquet data') },
-                    { name: 'videos/', label: mode === 'logical' ? t('零拷贝硬链接', 'Zero-copy link') : t('重切 H.264', 'Re-cut H.264') },
-                    {
-                      name: t('PTS 时间戳容差', 'PTS Tolerance'),
-                      label: exportResult
-                        ? exportResult.timestamp_verification?.ok
-                          ? 'PASS'
-                          : 'WARN'
-                        : t('导出时自检', 'Auto-verify'),
-                    },
-                  ].map((item) => (
+                  {(exportFormat === 'aloha_hdf5'
+                    ? [
+                        { name: 'episode_*.hdf5', label: t('逐条 HDF5', 'Per-ep HDF5') },
+                        { name: 'observations/qpos', label: t('关节状态', 'Joint qpos') },
+                        { name: 'observations/images', label: t('RGB 相机流', 'RGB streams') },
+                        { name: 'action', label: t('动作序列', 'Action array') },
+                        { name: 'QUALITY_REPORT.json', label: t('质检报告', 'Quality JSON') },
+                        { name: 'QUALITY_REPORT.html', label: t('可视化报告', 'HTML report') },
+                      ]
+                    : exportFormat === 'lerobot_v21'
+                      ? [
+                          { name: 'meta/info.json', label: t('v2.1 元数据', 'v2.1 info') },
+                          { name: 'meta/episodes.jsonl', label: t('轨迹索引', 'Episodes JSONL') },
+                          { name: 'meta/tasks.jsonl', label: t('任务指令', 'Tasks JSONL') },
+                          { name: 'meta/episodes_stats.jsonl', label: t('逐条统计', 'Episode stats') },
+                          { name: 'data/chunk-*/episode_*', label: t('逐条 Parquet', 'Per-ep Parquet') },
+                          { name: 'videos/chunk-*/*.mp4', label: t('重切 H.264', 'Re-cut H.264') },
+                        ]
+                      : [
+                          { name: 'meta/info.json', label: t('格式元数据', 'Schema info') },
+                          { name: 'meta/stats.json', label: t('q01/q99 统计', 'q01/q99 stats') },
+                          { name: 'meta/tasks.parquet', label: t('任务指令表', 'Task table') },
+                          { name: 'data/chunk-*', label: t('Parquet 轨迹', 'Parquet data') },
+                          { name: 'videos/', label: !requiresPhysical && mode === 'logical' ? t('零拷贝硬链接', 'Zero-copy link') : t('重切 H.264', 'Re-cut H.264') },
+                          {
+                            name: t('PTS 时间戳容差', 'PTS Tolerance'),
+                            label: exportResult
+                              ? exportResult.timestamp_verification?.skipped_format
+                                ? 'SKIPPED'
+                                : exportResult.timestamp_verification?.ok
+                                  ? 'PASS'
+                                  : 'WARN'
+                              : t('导出时自检', 'Auto-verify'),
+                          },
+                        ]
+                  ).map((item) => (
                     <div
                       key={item.name}
                       className="flex items-center justify-between gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[11px]"
@@ -435,7 +479,7 @@ export function StepExportPage({
                         type="button"
                         variant="outline"
                         size="md"
-                        disabled={exporting}
+                        disabled={exporting || !browseEnabled}
                         onClick={() => setBrowseOpen(true)}
                         className="h-10 shrink-0 px-3.5 text-sm"
                       >
@@ -461,12 +505,12 @@ export function StepExportPage({
                         <div className="grid grid-cols-2 gap-2">
                           <button
                             type="button"
-                            disabled={isFrameSource}
-                            onClick={() => setMode('logical')}
+                            disabled={requiresPhysical}
+                            onClick={() => !requiresPhysical && setMode('logical')}
                             className={cn(
                               'flex items-center gap-1.5 rounded-lg border px-3 py-2 text-left font-medium',
-                              isFrameSource ? 'opacity-45 cursor-not-allowed' : 'cursor-pointer',
-                              mode === 'logical'
+                              requiresPhysical ? 'opacity-45 cursor-not-allowed' : 'cursor-pointer',
+                              !requiresPhysical && mode === 'logical'
                                 ? 'border-indigo-500 bg-indigo-50/70 text-indigo-800 dark:bg-indigo-500/15 dark:text-indigo-200'
                                 : 'border-[var(--border-subtle)] bg-[var(--bg-panel)]',
                             )}
@@ -480,7 +524,7 @@ export function StepExportPage({
                             onClick={() => setMode('physical')}
                             className={cn(
                               'flex items-center gap-1.5 rounded-lg border px-3 py-2 text-left font-medium cursor-pointer',
-                              mode === 'physical'
+                              requiresPhysical || mode === 'physical'
                                 ? 'border-indigo-500 bg-indigo-50/70 text-indigo-800 dark:bg-indigo-500/15 dark:text-indigo-200'
                                 : 'border-[var(--border-subtle)] bg-[var(--bg-panel)]',
                             )}
@@ -662,7 +706,7 @@ export function StepExportPage({
                       className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--danger)]/30 bg-[var(--danger-soft)] px-3.5 py-2 text-xs text-[var(--danger)]"
                     >
                       <span>{error}</span>
-                      {onAlignTailMismatches && /帧数|frame/i.test(error) && (
+                      {onAlignTailMismatches && (s.tail_mismatch_unaligned ?? 0) > 0 && /帧数|frame/i.test(error) && (
                         <Button
                           type="button"
                           variant="outline"

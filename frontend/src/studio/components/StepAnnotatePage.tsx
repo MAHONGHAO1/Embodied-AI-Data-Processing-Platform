@@ -124,8 +124,11 @@ export function StepAnnotatePage({
 
   useEffect(() => {
     setTaskDraft(currentTaskText);
-    setTaskSavedFlash(false);
   }, [selectedEp, currentTaskText]);
+
+  useEffect(() => {
+    setTaskSavedFlash(false);
+  }, [selectedEp]);
 
   useEffect(() => {
     setSegDrafts(currentSegments.map((s) => s.task));
@@ -405,6 +408,18 @@ export function StepAnnotatePage({
                           {taskSavedFlash ? <Check className="h-3.5 w-3.5" /> : null}
                           <span>{taskSavedFlash ? t('已存', 'Saved') : t('保存', 'Save')}</span>
                         </Button>
+                        {Boolean(taskOverrides[String(selectedEp)]) && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => onTaskChange('')}
+                            title={t('清除覆写并恢复原始任务指令', 'Restore original task label')}
+                            className="h-9 shrink-0 text-xs"
+                          >
+                            {t('恢复原指令', 'Reset')}
+                          </Button>
+                        )}
                       </div>
 
                       {/* Full Native Aspect-Ratio Video Preview */}

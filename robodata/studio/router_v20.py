@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from ..errors import explain_error
 from .engine import get_studio_manager
 from .fs import is_remote_browse_allowed
+from .metrics import effective_episode_score_and_grade
 from .vlm_engine import (
     semantic_search_episodes,
     test_vlm_connection,
@@ -41,13 +42,19 @@ def _sample_episode_keyframes(session_id: str, episode_index: int, camera: str |
         if ep is None:
             raise KeyError(f"找不到轨迹 #{episode_index}")
         n = int(ep.get("row_count") or 0)
+        trim = (session.recipe.get("trims") or {}).get(str(episode_index))
         cam = camera if (camera and camera in session.cameras) else (session.cameras[0] if session.cameras else None)
     if not cam or n <= 0:
         return [], []
-    if n <= 4:
-        indices = list(range(n))
+    lo, hi = 0, n - 1
+    if isinstance(trim, list) and len(trim) == 2:
+        lo = max(0, min(n - 1, int(trim[0])))
+        hi = max(lo, min(n - 1, int(trim[1])))
+    span = hi - lo + 1
+    if span <= 4:
+        indices = list(range(lo, hi + 1))
     else:
-        indices = sorted({0, n // 3, (2 * n) // 3, n - 1})
+        indices = sorted({lo, lo + span // 3, lo + (2 * span) // 3, hi})
     fetcher = manager.get_frame_jpeg if session.media_kind == "frames" else manager.get_video_frame_jpeg
     frames: list[bytes] = []
     valid_indices: list[int] = []
@@ -88,14 +95,16 @@ async def vlm_triage_endpoint(session_id: str, request: VlmEpisodeRequest):
         ep_sum = session.episodes.get(request.episode_index)
         if ep_sum is None:
             raise HTTPException(status_code=404, detail=f"找不到轨迹 #{request.episode_index}")
-        ep_copy = dict(ep_sum)
+        eff_score, eff_grade = effective_episode_score_and_grade(ep_sum, session.recipe)
+        ep_copy = {**dict(ep_sum), "score": eff_score, "grade": eff_grade}
         task = str((session.recipe.get("task_overrides") or {}).get(str(request.episode_index)) or ep_sum.get("task") or "robot demonstration")
 
     def _run():
         with _VLM_CONCURRENCY:
             # Skip video decoding entirely when VLM is disabled / offline heuristic mode
             frames, indices = _sample_episode_keyframes(session_id, request.episode_index, request.camera) if vlm_ready else ([], [])
-            res = vlm_triage_episode(ep_summary=ep_copy, task=task, frame_jpegs=frames, frame_indices=indices)
+            fb_reason = "未能解码视频关键帧，已自动降级为离线运动学复核" if (vlm_ready and not frames) else None
+            res = vlm_triage_episode(ep_summary=ep_copy, task=task, frame_jpegs=frames, frame_indices=indices, fallback_reason=fb_reason)
             return {"episode_index": request.episode_index, "sampled_frames": indices, **res}
 
     try:
@@ -131,9 +140,10 @@ async def vlm_auto_segment_endpoint(session_id: str, request: VlmEpisodeRequest)
     def _run():
         with _VLM_CONCURRENCY:
             frames, indices = _sample_episode_keyframes(session_id, request.episode_index, request.camera) if vlm_ready else ([], [])
+            fb_reason = "未能解码视频关键帧，已自动降级为离线运动学分段" if (vlm_ready and not frames) else None
             res = vlm_auto_segment_episode(
                 state=state, action=action, n_frames=n_frames, base_task=task,
-                frame_jpegs=frames, frame_indices=indices,
+                frame_jpegs=frames, frame_indices=indices, fallback_reason=fb_reason,
             )
             return {"episode_index": request.episode_index, "sampled_frames": indices, **res}
 

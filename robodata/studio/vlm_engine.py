@@ -17,11 +17,15 @@ import requests
 
 from .curation import normalize_segments
 from .fs import is_remote_browse_allowed
-from .metrics import episode_min_stream_frames
+from .metrics import effective_episode_score_and_grade, episode_min_stream_frames
 from .settings import load_settings, validate_vlm_base_url, verify_resolved_vlm_host
 
 MAX_VLM_RESPONSE_BYTES = 1_048_576  # 1 MiB response cap
 MAX_VLM_SEGMENTS = 16
+_GENERIC_RULE_STOP_TOKENS = {
+    "high", "low", "bad", "good", "score", "quality", "frame", "frames",
+    "video", "action", "state", "signal", "camera", "error", "warn", "check",
+}
 
 _SEMANTIC_SYNONYMS: dict[str, tuple[str, ...]] = {
     "idle": ("idle", "head_tail_idle", "dead-zone", "发呆", "静止", "死区", "停顿", "空白"),
@@ -248,16 +252,22 @@ def vlm_triage_episode(
     frame_jpegs: list[bytes],
     frame_indices: list[int],
     cfg: dict[str, Any] | None = None,
+    fallback_reason: str | None = None,
 ) -> dict[str, Any]:
     """Run visual outcome verification via VLM 2x2 montage, or fall back cleanly offline."""
     ready, base_url, model, api_key = vlm_runtime_config(cfg)
     if not ready or not frame_jpegs:
-        return _offline_triage(ep_summary, task)
+        out = _offline_triage(ep_summary, task)
+        if fallback_reason:
+            out["fallback_reason"] = fallback_reason
+        return out
 
     try:
         montage = build_episode_montage_jpeg(frame_jpegs, frame_indices)
     except ValueError:
-        return _offline_triage(ep_summary, task)
+        out = _offline_triage(ep_summary, task)
+        out["fallback_reason"] = fallback_reason or "关键帧图片损坏，已自动降级为离线运动学复核"
+        return out
 
     b64 = base64.b64encode(montage).decode("ascii")
     safe_task = _safe_prompt_task(task)
@@ -355,15 +365,19 @@ def vlm_auto_segment_episode(
     frame_jpegs: list[bytes],
     frame_indices: list[int],
     cfg: dict[str, Any] | None = None,
+    fallback_reason: str | None = None,
 ) -> dict[str, Any]:
     """Propose non-destructive subtask segments via VLM montage or offline kinematics fallback."""
     ready, base_url, model, api_key = vlm_runtime_config(cfg)
     if not ready or not frame_jpegs or n_frames < 6:
-        return {
+        out: dict[str, Any] = {
             "mode": "offline_heuristic",
             "model": "offline-kinematics",
             "segments": _offline_auto_segments(state, action, n_frames, base_task),
         }
+        if fallback_reason:
+            out["fallback_reason"] = fallback_reason
+        return out
 
     try:
         montage = build_episode_montage_jpeg(frame_jpegs, frame_indices)
@@ -371,6 +385,7 @@ def vlm_auto_segment_episode(
         return {
             "mode": "offline_heuristic",
             "model": "offline-kinematics",
+            "fallback_reason": fallback_reason or "关键帧图片损坏，已自动降级为离线运动学分段",
             "segments": _offline_auto_segments(state, action, n_frames, base_task),
         }
 
@@ -436,7 +451,10 @@ def semantic_search_episodes(
     q = str(query or "").strip().lower()
     if not q:
         raise ValueError("请输入搜索关键词或自然语言描述")
-    tokens = [tok for tok in re.split(r"[\s,，、;；]+", q) if len(tok) >= 2 or not tok.isascii() or tok.startswith("#")]
+    tokens = [
+        tok for tok in re.split(r"[\s,，、;；]+", q)
+        if len(tok) >= 2 or not tok.isascii() or tok.startswith("#") or tok.isdigit()
+    ]
     active_concepts: set[str] = set()
     for concept, syns in _SEMANTIC_SYNONYMS.items():
         if any(_synonym_in_query(s, q) for s in syns):
@@ -444,6 +462,7 @@ def semantic_search_episodes(
 
     task_overrides = recipe.get("task_overrides") or {}
     segments_map = recipe.get("segments") or {}
+    decisions_map = recipe.get("decisions") or {}
     results: list[dict[str, Any]] = []
 
     def _set_jump(cur_jump: int, cand: Any) -> int:
@@ -460,8 +479,8 @@ def semantic_search_episodes(
         task = str(task_overrides.get(str(ep_idx)) or ep.get("task") or "").strip()
         ep_segs = segments_map.get(str(ep_idx)) or []
         seg_text = " ".join(str(s.get("task") or "") for s in ep_segs if isinstance(s, dict))
-        grade = str(ep.get("grade") or "good")
-        ep_score = int(ep.get("score") or 0)
+        ep_score, grade = effective_episode_score_and_grade(ep, recipe)
+        decision = str(decisions_map.get(str(ep_idx)) or "unreviewed")
         issues = ep.get("issues") or []
         metrics = ep.get("metrics") or {}
 
@@ -470,28 +489,29 @@ def semantic_search_episodes(
         reasons_zh: list[str] = []
         reasons_en: list[str] = []
 
-        # Exact episode reference (#N / ep#N) or task / subtask text match
-        if q in {f"#{ep_idx}", f"ep#{ep_idx}", f"ep{ep_idx}"}:
+        # Exact episode reference (#N / ep#N / N) or task / subtask text match
+        if q in {str(ep_idx), f"#{ep_idx}", f"ep#{ep_idx}", f"ep{ep_idx}"}:
             rel += 6.0
             reasons_zh.append(f"轨迹编号 #{ep_idx}")
             reasons_en.append(f"episode #{ep_idx}")
 
         hay_task = f"{task} {seg_text}".lower()
         for tok in tokens:
-            if tok in {f"#{ep_idx}", f"ep#{ep_idx}"}:
+            if tok in {str(ep_idx), f"#{ep_idx}", f"ep#{ep_idx}"}:
                 rel += 4.0
                 reasons_zh.append(f"轨迹 #{ep_idx}")
                 reasons_en.append(f"episode #{ep_idx}")
-            elif tok in hay_task:
+            elif len(tok) >= 2 and tok not in _GENERIC_RULE_STOP_TOKENS and tok in hay_task:
                 rel += 3.0
                 reasons_zh.append(f"任务匹配「{tok}」")
                 reasons_en.append(f"task matches '{tok}'")
 
-        # Issue rule & message match
+        # Issue rule & message match (skip generic English adjectives like 'high'/'good' to prevent 'high quality' matching 'high_action_jerk')
+        specific_tokens = [tok for tok in tokens if (not tok.isascii() or (len(tok) >= 3 and tok not in _GENERIC_RULE_STOP_TOKENS))]
         for iss in issues:
             rule = str(iss.get("rule") or "").lower()
             msg = str(iss.get("message") or "").lower()
-            if any(tok in rule or tok in msg for tok in tokens):
+            if any(tok == rule or (len(tok) >= 3 and tok in rule) or tok in msg for tok in specific_tokens):
                 rel += 4.0
                 jump_frame = _set_jump(jump_frame, iss.get("frame_index"))
                 reasons_zh.append(f"命中规则 {iss.get('rule')}")
@@ -547,12 +567,15 @@ def semantic_search_episodes(
             reasons_en.append(f"high quality ({ep_score}/100)")
 
         if rel > 0:
+            if decision == "drop":
+                rel = max(0.1, rel - 0.5)
             results.append({
                 "episode_index": ep_idx,
                 "frame_index": max(0, jump_frame),
                 "relevance": round(rel, 2),
                 "score": ep_score,
                 "grade": grade,
+                "decision": decision,
                 "task": task,
                 "reason_zh": " · ".join(dict.fromkeys(reasons_zh))[:160],
                 "reason_en": " · ".join(dict.fromkeys(reasons_en))[:160],

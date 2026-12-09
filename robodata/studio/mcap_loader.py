@@ -80,7 +80,16 @@ class McapFrameProvider:
         h = int(ros_msg.height)
         w = int(ros_msg.width)
         enc = str(getattr(ros_msg, "encoding", "rgb8")).lower()
-        buf = np.frombuffer(bytes(ros_msg.data), dtype=np.uint8)
+        raw_bytes = bytes(ros_msg.data)
+        if enc in ("16uc1", "mono16"):
+            arr16 = np.frombuffer(raw_bytes, dtype=np.uint16)
+            if h <= 0 or w <= 0 or arr16.size < h * w:
+                raise ValueError(f"ROS 16-bit Image 像素缓冲区长度不足（期望 >= {h * w}，实际 {arr16.size}）")
+            depth = arr16[: h * w].reshape(h, w).astype(np.float32)
+            hi = float(np.percentile(depth, 98)) if depth.size else 1.0
+            norm = np.clip(depth * (255.0 / max(hi, 1.0)), 0, 255).astype(np.uint8)
+            return np.stack([norm, norm, norm], axis=-1), None
+        buf = np.frombuffer(raw_bytes, dtype=np.uint8)
         channels = 3 if enc in ("rgb8", "bgr8") else 4 if enc in ("rgba8", "bgra8") else 1 if enc == "mono8" else 0
         if channels == 0:
             raise ValueError(f"暂不支持的 ROS Image 编码格式：{enc}")

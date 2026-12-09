@@ -219,12 +219,7 @@ export function CameraStage({
     ? episode.cameras.filter((c) => c.name === soloCamera)
     : episode.cameras;
 
-  const gridCols =
-    visibleCameras.length <= 1
-      ? 'grid-cols-1'
-      : visibleCameras.length === 2
-        ? 'grid-cols-2'
-        : 'grid-cols-2';
+  const gridCols = visibleCameras.length <= 1 ? 'grid-cols-1' : 'grid-cols-2';
 
   const curTimeS = targetTimeForFrame(currentFrame);
 
@@ -318,7 +313,7 @@ export function CameraStage({
             variant={decision === 'keep' ? 'success' : 'secondary'}
             size="xs"
             onClick={() => onSetDecision(decision === 'keep' ? 'unreviewed' : 'keep')}
-            title="保留当前轨迹并跳下一条 (快捷键 K)"
+            title="保留当前轨迹（快捷键 K 保留并自动跳下一条）"
           >
             <Check className="h-3 w-3" />
             <span>保留 (K)</span>
@@ -327,7 +322,7 @@ export function CameraStage({
             variant={decision === 'drop' ? 'danger' : 'secondary'}
             size="xs"
             onClick={() => onSetDecision(decision === 'drop' ? 'unreviewed' : 'drop')}
-            title="剔除当前坏片并跳下一条 (快捷键 X)"
+            title="剔除当前坏片（快捷键 X 剔除并自动跳下一条）"
           >
             <X className="h-3 w-3" />
             <span>剔除 (X)</span>
@@ -398,7 +393,7 @@ export function CameraStage({
                 onLoadedMetadata={(e) => {
                   const el = e.currentTarget;
                   el.playbackRate = playbackRate;
-                  el.currentTime = cam.segment_start + targetTimeForFrame(lastFrameRef.current);
+                  el.currentTime = clampCameraTime(cam, targetTimeForFrame(lastFrameRef.current));
                 }}
                 onError={() => {
                   if (cam.fallback_frame_url) {

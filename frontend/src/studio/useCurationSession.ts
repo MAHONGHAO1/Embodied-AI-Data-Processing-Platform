@@ -194,9 +194,10 @@ export function useCurationSession({
         spike_repairs?: Record<string, SpikeRepairEntry[] | null>;
       },
       recordUndo = true,
-    ) => {
-      if (!session) return;
+    ): Promise<boolean> => {
+      if (!session) return Promise.resolve(false);
       const targetSessionId = session.session_id;
+      const prevRecipeSnapshot = session.recipe;
       if (recordUndo) {
         const inverse: UndoEntry = {};
         if (patch.decisions) {
@@ -280,10 +281,12 @@ export function useCurationSession({
         return { ...prev, recipe: nextRecipe };
       });
 
-      patchQueueRef.current = patchQueueRef.current
+      let succeeded = false;
+      const nextOp = patchQueueRef.current
         .then(async () => {
           const res = await studioApi.patchCuration(targetSessionId, patch);
           if (!res?.recipe || !res?.summary) return;
+          succeeded = true;
           setSession((prev) =>
             prev && prev.session_id === targetSessionId
               ? { ...prev, recipe: res.recipe, summary: res.summary }
@@ -294,12 +297,23 @@ export function useCurationSession({
           }
         })
         .catch((err) => {
+          succeeded = false;
+          setSession((prev) =>
+            prev && prev.session_id === targetSessionId
+              ? { ...prev, recipe: prevRecipeSnapshot }
+              : prev,
+          );
+          if (recordUndo) {
+            setUndoStack((stack) => stack.slice(0, -1));
+          }
           showToast(
             err instanceof Error
               ? tr(`保存标记失败：${err.message}`, `Failed to save: ${err.message}`)
               : tr('保存标记失败', 'Failed to save curation'),
           );
         });
+      patchQueueRef.current = nextOp;
+      return nextOp.then(() => succeeded);
     },
     [session, showToast, qc, tr],
   );
@@ -416,17 +430,27 @@ export function useCurationSession({
       const targetSessionId = session.session_id;
       const key = String(episodeIndex);
       const prevSegs = session.recipe.segments?.[key] ?? null;
-      const res = await studioApi.patchCuration(targetSessionId, {
-        segments: { [key]: nextSegments },
+      let errOut: unknown = null;
+      const nextOp = patchQueueRef.current.then(async () => {
+        try {
+          const res = await studioApi.patchCuration(targetSessionId, {
+            segments: { [key]: nextSegments },
+          });
+          if (res?.recipe && res?.summary) {
+            setUndoStack((stack) => [...stack.slice(-24), { segments: { [key]: prevSegs } }]);
+            setSession((prev) =>
+              prev && prev.session_id === targetSessionId
+                ? { ...prev, recipe: res.recipe, summary: res.summary }
+                : prev,
+            );
+          }
+        } catch (err) {
+          errOut = err;
+        }
       });
-      if (res?.recipe && res?.summary) {
-        setUndoStack((stack) => [...stack.slice(-24), { segments: { [key]: prevSegs } }]);
-        setSession((prev) =>
-          prev && prev.session_id === targetSessionId
-            ? { ...prev, recipe: res.recipe, summary: res.summary }
-            : prev,
-        );
-      }
+      patchQueueRef.current = nextOp;
+      await nextOp;
+      if (errOut) throw errOut;
     },
     [session],
   );
@@ -486,8 +510,8 @@ export function useCurationSession({
     }
     setBusyBatch(true);
     try {
-      applyCurationPatch({ trims: trimsPatch }, true);
-      await patchQueueRef.current.catch(() => {});
+      const ok = await applyCurationPatch({ trims: trimsPatch }, true);
+      if (!ok) return 0;
       showToast(
         tr(
           `已按最短相机流安全截齐 ${count} 条轨迹的尾部帧（支持撤销）`,
@@ -583,8 +607,8 @@ export function useCurationSession({
         if (droppedAdded > 0) patch.decisions = decisionsPatch;
         if (trimmedAdded > 0) patch.trims = trimsPatch;
         if (repairedAdded > 0) patch.spike_repairs = repairsPatch;
-        applyCurationPatch(patch, true);
-        await patchQueueRef.current.catch(() => {});
+        const ok = await applyCurationPatch(patch, true);
+        if (!ok) return;
         const partsZh: string[] = [];
         const partsEn: string[] = [];
         if (repairedAdded > 0) {
@@ -625,8 +649,8 @@ export function useCurationSession({
       }
       setBusyBatch(true);
       try {
-        applyCurationPatch({ decisions: decisionsPatch }, true);
-        await patchQueueRef.current.catch(() => {});
+        const ok = await applyCurationPatch({ decisions: decisionsPatch }, true);
+        if (!ok) return;
         showToast(tr(`已保留每组首条并剔除 ${added} 条重复轨迹（支持撤销）`, `Kept first per group and dropped ${added} duplicate episodes (undoable)`));
       } finally {
         setBusyBatch(false);

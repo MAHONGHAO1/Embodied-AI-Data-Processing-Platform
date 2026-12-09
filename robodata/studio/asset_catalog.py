@@ -12,7 +12,7 @@ from typing import Any
 import uuid
 
 from ..config import runtime_home
-from .fs import normalize_user_path
+from .fs import is_unc_or_device_path, normalize_user_path, strip_path_quotes
 
 _CATALOG_LOCK = threading.Lock()
 _SKIP_DIR_NAMES = {".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", "dist", "build"}
@@ -23,21 +23,6 @@ def catalog_file_path(base_dir: Path | None = None) -> Path:
     root = (base_dir or runtime_home()).resolve()
     root.mkdir(parents=True, exist_ok=True)
     return root / "studio_catalog.json"
-
-
-def _strip_quotes(raw: str) -> str:
-    s = str(raw or "").strip()
-    while len(s) >= 2 and s[0] == s[-1] and s[0] in {'"', "'"}:
-        s = s[1:-1].strip()
-    return s
-
-
-def _is_unc_or_device_path(raw: str) -> bool:
-    s = _strip_quotes(raw)
-    if not s:
-        return False
-    norm = s.replace("/", "\\")
-    return norm.startswith("\\\\")
 
 
 def _norm_path_key(path_str: str) -> str:
@@ -64,21 +49,23 @@ def _is_link_or_junction(entry_or_path: Any) -> bool:
     return False
 
 
-def _dir_size_mb(path: Path, *, max_files: int = 2000) -> float:
+def _dir_size_mb(path: Path, *, max_files: int = 2000) -> tuple[float, bool]:
     total = 0
     count = 0
     if path.is_file():
         try:
-            return round(path.stat().st_size / (1024.0 ** 2), 2)
+            return round(path.stat().st_size / (1024.0 ** 2), 2), False
         except OSError:
-            return 0.0
+            return 0.0, False
     stack: list[Path] = [path]
+    truncated = False
     while stack and count < max_files:
         cur = stack.pop()
         try:
             with os.scandir(cur) as it:
                 for entry in it:
                     if count >= max_files:
+                        truncated = True
                         break
                     if _is_link_or_junction(entry):
                         continue
@@ -92,24 +79,26 @@ def _dir_size_mb(path: Path, *, max_files: int = 2000) -> float:
                         continue
         except OSError:
             continue
-    return round(total / (1024.0 ** 2), 2)
+    return round(total / (1024.0 ** 2), 2), truncated
 
 
 def _read_quality_report(ds_dir: Path) -> dict[str, Any] | None:
-    qr = ds_dir / "QUALITY_REPORT.json"
-    if not qr.is_file():
-        return None
-    try:
-        data = json.loads(qr.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else None
-    except (OSError, ValueError):
-        return None
+    for fname in ("QUALITY_REPORT.json", "MERGE_REPORT.json"):
+        qr = ds_dir / fname
+        if qr.is_file():
+            try:
+                data = json.loads(qr.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    return data
+            except (OSError, ValueError):
+                continue
+    return None
 
 
 def _sanitize_untrusted_source_root(raw_src: str) -> str:
     """Normalize source_root from untrusted QUALITY_REPORT.json WITHOUT calling Path.resolve() (no SMB SSRF)."""
-    cleaned = _strip_quotes(raw_src)
-    if not cleaned or _is_unc_or_device_path(cleaned):
+    cleaned = strip_path_quotes(raw_src)
+    if not cleaned or is_unc_or_device_path(cleaned):
         return ""
     if "://" in cleaned:
         return ""
@@ -185,11 +174,15 @@ def _inspect_candidate_dir(cur: Path, entries: list[os.DirEntry[str]]) -> dict[s
                 episodes_before = int(ba["episodes_before"])
             except (TypeError, ValueError):
                 pass
-        source_root = _sanitize_untrusted_source_root(str(rec.get("source_root") or ba.get("repo_or_path") or ""))
+        raw_src = rec.get("source_root")
+        if not raw_src and isinstance(qr.get("sources"), list) and qr["sources"]:
+            raw_src = qr["sources"][0]
+        source_root = _sanitize_untrusted_source_root(str(raw_src or ""))
 
     tags = [fmt, kind]
     if robot_type:
         tags.append(robot_type[:32])
+    size_mb, size_trunc = _dir_size_mb(cur)
 
     return {
         "asset_id": _asset_id_for(cur),
@@ -201,7 +194,8 @@ def _inspect_candidate_dir(cur: Path, entries: list[os.DirEntry[str]]) -> dict[s
         "episodes": episodes,
         "frames": frames,
         "fps": round(fps, 2),
-        "disk_mb": _dir_size_mb(cur),
+        "disk_mb": size_mb,
+        "disk_mb_truncated": size_trunc,
         "avg_score": avg_score,
         "avg_score_before": avg_score_before,
         "episodes_before": episodes_before,
@@ -243,7 +237,7 @@ def _compute_lineage(assets: list[dict[str, Any]]) -> tuple[list[dict[str, Any]]
 
     for a in assets:
         raw_src = str(a.get("source_root") or "").strip()
-        if not raw_src or _is_unc_or_device_path(raw_src):
+        if not raw_src or is_unc_or_device_path(raw_src):
             continue
         parent = by_path.get(_norm_path_key(raw_src))
         if parent is not None and parent["asset_id"] != a["asset_id"]:
@@ -284,11 +278,11 @@ def scan_catalog_root(
     base_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Scan a local/NAS directory tree safely (bounded dirs, anti-UNC, anti-symlink/junction loops)."""
-    raw = _strip_quotes(root_path)
-    if _is_unc_or_device_path(raw):
+    raw = strip_path_quotes(root_path)
+    if is_unc_or_device_path(raw):
         raise ValueError("出于安全原因，禁止扫描 UNC 网络共享或设备路径")
     root = normalize_user_path(raw)
-    if _is_unc_or_device_path(str(root)):
+    if is_unc_or_device_path(str(root)):
         raise ValueError("出于安全原因，禁止扫描 UNC 网络共享路径")
     if not root.is_dir():
         raise FileNotFoundError(f"扫描目录不存在：{root}")
@@ -341,6 +335,7 @@ def scan_catalog_root(
                     if suf in {".hdf5", ".h5", ".mcap", ".bag"}:
                         child = Path(entry.path)
                         fmt = "hdf5" if suf in {".hdf5", ".h5"} else ("mcap" if suf == ".mcap" else "ros1_bag")
+                        f_mb, f_trunc = _dir_size_mb(child)
                         discovered.append({
                             "asset_id": _asset_id_for(child),
                             "path": str(child.resolve()),
@@ -351,7 +346,8 @@ def scan_catalog_root(
                             "episodes": 0,
                             "frames": 0,
                             "fps": 0.0,
-                            "disk_mb": _dir_size_mb(child),
+                            "disk_mb": f_mb,
+                            "disk_mb_truncated": f_trunc,
                             "avg_score": None,
                             "avg_score_before": None,
                             "episodes_before": None,
@@ -365,13 +361,28 @@ def scan_catalog_root(
     _walk(root, 0)
 
     cat_path = catalog_file_path(base_dir)
+    root_norm = _norm_path_key(str(root))
     with _CATALOG_LOCK:
         stored = _load_catalog_unlocked(cat_path)
+        discovered_ids = {item["asset_id"] for item in discovered}
+        # Prune vanished entries under the rescanned root so deleted datasets don't stay stale
+        stale_ids = [
+            aid for aid, prev in stored.items()
+            if aid not in discovered_ids
+            and _norm_path_key(str(prev.get("path") or "")).startswith(root_norm)
+            and not Path(str(prev.get("path") or "")).exists()
+        ]
+        for aid in stale_ids:
+            stored.pop(aid, None)
         for item in discovered:
             aid = item["asset_id"]
             prev = stored.get(aid)
             if prev and isinstance(prev.get("tags"), list):
-                item["tags"] = sorted(set(item["tags"]) | set(str(t) for t in prev["tags"]))
+                if prev.get("user_edited_tags"):
+                    item["tags"] = [str(t) for t in prev["tags"]]
+                    item["user_edited_tags"] = True
+                else:
+                    item["tags"] = sorted(set(item["tags"]) | set(str(t) for t in prev["tags"]))
             stored[aid] = item
         _save_catalog_unlocked(cat_path, stored)
 
@@ -437,6 +448,7 @@ def update_catalog_tags(asset_id: str, tags: list[str], *, base_dir: Path | None
         if asset_id not in stored:
             raise KeyError(f"资产不存在：{asset_id}")
         stored[asset_id]["tags"] = clean_tags
+        stored[asset_id]["user_edited_tags"] = True
         _save_catalog_unlocked(cat_path, stored)
         return dict(stored[asset_id])
 

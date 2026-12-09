@@ -78,7 +78,7 @@ def normalize_transform_spec(raw: dict[str, Any] | None) -> dict[str, Any]:
     crop_mode = str(raw.get("crop_mode") or "none").strip().lower()
     if crop_mode not in VALID_CROP_MODES:
         raise ValueError("crop_mode 必须是 none 或 center")
-    spec["crop_mode"] = crop_mode
+    spec["crop_mode"] = crop_mode if (rw is not None and rh is not None) else "none"
 
     unit_convert = str(raw.get("unit_convert") or "none").strip().lower()
     if unit_convert not in VALID_UNIT_CONVERTS:
@@ -117,9 +117,11 @@ def has_video_transform(spec: dict[str, Any], src_fps: float) -> bool:
 
 
 def has_any_transform(spec: dict[str, Any], src_fps: float) -> bool:
+    unit_dims = spec.get("unit_dims")
+    unit_active = spec.get("unit_convert", "none") != "none" and (unit_dims is None or len(unit_dims) > 0)
     return (
         has_video_transform(spec, src_fps)
-        or spec.get("unit_convert", "none") != "none"
+        or unit_active
         or spec.get("action_mode", "keep") != "keep"
     )
 
@@ -247,6 +249,12 @@ def iter_episode_rgb_frames(
     src_mp4 = Path(cached["camera_paths"][cam]).resolve()
     seg = (cached.get("camera_segments") or {}).get(cam) or {}
     src_from = _finite_float_or(seg.get("from_timestamp"), 0.0)
+    raw_to = seg.get("to_timestamp")
+    src_to: float | None = None
+    if raw_to is not None:
+        parsed_to = _finite_float_or(raw_to, -1.0)
+        if parsed_to > src_from:
+            src_to = parsed_to
     targets = [int(t_in + i) for i in pick_idx.tolist()]
     max_local = max(targets)
     start_s = max(0.0, src_from + (t_in / max(src_fps, 1.0)) - 0.1)
@@ -269,6 +277,8 @@ def iter_episode_rgb_frames(
             if frame.pts is None:
                 continue
             ts = float(frame.pts) * tb
+            if src_to is not None and ts > src_to + (1.5 / max(src_fps, 1.0)):
+                break
             local_f = int(round((ts - src_from) * src_fps))
             if local_f < t_in - 1:
                 continue
@@ -295,8 +305,9 @@ def iter_episode_rgb_frames(
         if cursor == 0 and last_rgb is None:
             raise RuntimeError(f"无法从视频 {src_mp4.name} 解码目标区间 [{t_in}, {t_out}] 的帧")
         if cursor < n_targets:
-            if last_rgb is None:
-                raise RuntimeError(f"视频 {src_mp4.name} 在区间 [{t_in}, {t_out}] 帧数不足（缺 {n_targets - cursor} 帧）")
+            missing = n_targets - cursor
+            if last_rgb is None or missing > 2:
+                raise RuntimeError(f"视频 {src_mp4.name} 在区间 [{t_in}, {t_out}] 帧数不足（缺 {missing} 帧）")
             while cursor < n_targets:
                 yield last_rgb
                 cursor += 1

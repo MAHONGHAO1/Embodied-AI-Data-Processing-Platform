@@ -30,6 +30,8 @@ export function SpatialTrajectory3D({
   const [depthCam, setDepthCam] = useState<string>('');
   const [colormap, setColormap] = useState<'turbo' | 'inferno'>('turbo');
   const [throttledFrame, setThrottledFrame] = useState<number>(currentFrame);
+  const [trajError, setTrajError] = useState<string>('');
+  const [depthError, setDepthError] = useState<boolean>(false);
   const lastDepthTickRef = useRef<number>(0);
   const dragRef = useRef<{ x: number; y: number; yaw: number; pitch: number } | null>(null);
 
@@ -38,6 +40,15 @@ export function SpatialTrajectory3D({
       setDepthCam('');
     }
   }, [cameras, depthCam]);
+
+  // Immediately sync frame & clear error whenever depth camera / episode / colormap changes
+  useEffect(() => {
+    setDepthError(false);
+    if (depthCam) {
+      lastDepthTickRef.current = Date.now();
+      setThrottledFrame(currentFrame);
+    }
+  }, [depthCam, episodeIndex, colormap]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Throttle depth colormap requests to ~6-7 fps during playback to avoid connection/thread starvation
   useEffect(() => {
@@ -70,18 +81,22 @@ export function SpatialTrajectory3D({
 
   useEffect(() => {
     let alive = true;
+    setTrajError('');
     studioApi
       .getTrajectory3D(sessionId, episodeIndex, { source })
       .then((res) => {
         if (alive) setData(res);
       })
-      .catch(() => {
-        if (alive) setData(null);
+      .catch((err) => {
+        if (alive) {
+          setData(null);
+          setTrajError(err instanceof Error ? err.message : t('加载 3D 轨迹失败', 'Failed to load 3D trajectory'));
+        }
       });
     return () => {
       alive = false;
     };
-  }, [sessionId, episodeIndex, source]);
+  }, [sessionId, episodeIndex, source, t]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -105,7 +120,7 @@ export function SpatialTrajectory3D({
     if (!data || data.points.length === 0) {
       ctx.fillStyle = '#94a3b8';
       ctx.font = '11px sans-serif';
-      ctx.fillText('No 3D trajectory points', 14, h * 0.5);
+      ctx.fillText(trajError || t('暂无 3D 轨迹点', 'No 3D trajectory points'), 14, h * 0.5);
       return;
     }
 
@@ -191,7 +206,7 @@ export function SpatialTrajectory3D({
     ctx.arc(hx, hy, 5.2, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
-  }, [data, yaw, pitch, zoom, currentFrame]);
+  }, [data, yaw, pitch, zoom, currentFrame, trajError, t]);
 
   return (
     <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-2.5 space-y-2 text-xs">
@@ -297,11 +312,18 @@ export function SpatialTrajectory3D({
             </div>
           </div>
           {depthCam && (
-            <img
-              src={studioApi.colormapFrameUrl(sessionId, episodeIndex, depthCam, throttledFrame, colormap)}
-              alt={`${depthCam} ${colormap}`}
-              className="w-full rounded border border-[var(--border-subtle)] object-contain max-h-36 bg-black"
-            />
+            depthError ? (
+              <div className="rounded border border-[var(--danger)]/35 bg-[var(--danger-soft)] px-2.5 py-2 text-[11px] text-[var(--danger)]">
+                {t('伪彩深度帧渲染失败，该相机流可能缺失或无法解码', 'Failed to render colormap frame for this camera')}
+              </div>
+            ) : (
+              <img
+                src={studioApi.colormapFrameUrl(sessionId, episodeIndex, depthCam, throttledFrame, colormap)}
+                alt={`${depthCam} ${colormap}`}
+                onError={() => setDepthError(true)}
+                className="w-full rounded border border-[var(--border-subtle)] object-contain max-h-36 bg-black"
+              />
+            )
           )}
         </div>
       )}

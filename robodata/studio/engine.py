@@ -285,6 +285,8 @@ class StudioManager:
             episodes_cache: dict[int, dict[str, Any]] = {}
             total_eps_to_scan = len(all_indices)
             scanned_eps = 0
+            _cfg = load_settings(sync_env=False)
+            _prof, _sens = str(_cfg.get("inspect_profile") or "balanced"), str(_cfg.get("idle_trim_sensitivity") or "normal")
 
             for shard_path, ep_list in shard_to_eps.items():
                 table = pq.read_table(shard_path)
@@ -344,11 +346,8 @@ class StudioManager:
                     raw_expected_len = ep_meta_entry.get("length")
                     expected_len = int(raw_expected_len) if isinstance(raw_expected_len, (int, np.integer)) and not isinstance(raw_expected_len, bool) else None
                     analyzed = analyze_episode_table(
-                        ep_idx,
-                        ep_cols,
-                        fps=fps,
-                        feature_names=feature_names,
-                        expected_length=expected_len,
+                        ep_idx, ep_cols, fps=fps, feature_names=feature_names,
+                        expected_length=expected_len, inspect_profile=_prof, idle_trim_sensitivity=_sens,
                     )
                     task_text = _extract_task_text(metadata, ep_meta_entry)
                     cpaths = ep_cam_paths[ep_idx]
@@ -508,14 +507,10 @@ class StudioManager:
         all_indices: list[int] = []
 
         total_ep_items = len(ep_items)
+        _cfg = load_settings(sync_env=False)
+        _prof, _sens = str(_cfg.get("inspect_profile") or "balanced"), str(_cfg.get("idle_trim_sensitivity") or "normal")
         for idx_i, item in enumerate(ep_items, start=1):
-            self._set_open_progress(
-                active=True,
-                stage="scanning_table",
-                completed=idx_i,
-                total=total_ep_items,
-                detail=str(item.get("task") or idx_i),
-            )
+            self._set_open_progress(active=True, stage="scanning_table", completed=idx_i, total=total_ep_items, detail=str(item.get("task") or idx_i))
             ep_idx = int(item["episode_index"])
             all_indices.append(ep_idx)
             n_frames = int(item["state"].shape[0])
@@ -527,10 +522,7 @@ class StudioManager:
                 "action": item["action"],
             }
             analyzed = analyze_episode_table(
-                ep_idx,
-                ep_cols,
-                fps=fps,
-                feature_names=feature_names,
+                ep_idx, ep_cols, fps=fps, feature_names=feature_names, inspect_profile=_prof, idle_trim_sensitivity=_sens,
             )
             # Immediate Stage-1 frame-count shortfall detection for HDF5 / MCAP streams
             providers = item.get("frame_providers") or {}
@@ -588,13 +580,16 @@ class StudioManager:
         recipe_id = hashlib.sha256(recipe_seed.encode("utf-8")).hexdigest()[:16]
         session_id = f"{recipe_id}-{uuid.uuid4().hex[:6]}"
         recipe = load_recipe(recipe_id, root, self._recipe_cache_root)
+        st_dim = int(ep_items[0]["state"].shape[1]) if ep_items and ep_items[0]["state"].ndim == 2 else len(feature_names)
+        ac_dim = int(ep_items[0]["action"].shape[1]) if ep_items and ep_items[0]["action"].ndim == 2 else st_dim
+        ac_names = feature_names if ac_dim == len(feature_names) else [f"action_{i}" for i in range(ac_dim)]
         info = {
             "codebase_version": loaded["format_version"],
             "robot_type": loaded["robot"],
             "fps": fps,
             "features": {
-                "observation.state": {"dtype": "float32", "shape": [len(feature_names)], "names": feature_names},
-                "action": {"dtype": "float32", "shape": [len(feature_names)], "names": feature_names},
+                "observation.state": {"dtype": "float32", "shape": [st_dim], "names": feature_names},
+                "action": {"dtype": "float32", "shape": [ac_dim], "names": ac_names},
             },
         }
 
