@@ -461,6 +461,9 @@ def _state_from_directory(directory: Path, *, mark_interrupted: bool = True) -> 
         age = (datetime.now(timezone.utc) - datetime.fromisoformat(state["started_at"])).total_seconds()
         dead = not _alive(pid, state.get("coordinator_identity")) if pid else age > 20
         if dead:
+            latest = _read_json(directory / "state.json")
+            if isinstance(latest, dict) and latest.get("status") not in ACTIVE_STATUSES:
+                return latest
             message = "后台协调进程已退出；此前完成的阶段结果和日志仍保留"
             if mark_interrupted:
                 _terminate_identity(state.get("worker_pid"), state.get("worker_identity"))
