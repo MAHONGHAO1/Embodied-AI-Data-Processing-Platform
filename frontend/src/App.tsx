@@ -18,7 +18,7 @@ import {
   type StudioUiMode,
   type WizardStep,
 } from './studio/quality';
-import type { FormatProbe } from './studio/types';
+import type { FormatProbe, StudioSettings } from './studio/types';
 import { useCurationSession } from './studio/useCurationSession';
 import { useStudioShortcuts } from './studio/useStudioShortcuts';
 
@@ -30,6 +30,7 @@ const InspectorRail = lazy(() => import('./studio/components/InspectorRail').the
 const MergeModal = lazy(() => import('./studio/components/MergeModal').then((m) => ({ default: m.MergeModal })));
 const OpenDatasetModal = lazy(() => import('./studio/components/OpenDatasetModal').then((m) => ({ default: m.OpenDatasetModal })));
 const RelabelModal = lazy(() => import('./studio/components/RelabelModal').then((m) => ({ default: m.RelabelModal })));
+const SettingsModal = lazy(() => import('./studio/components/SettingsModal').then((m) => ({ default: m.SettingsModal })));
 const SubtaskBar = lazy(() => import('./studio/components/SubtaskBar').then((m) => ({ default: m.SubtaskBar })));
 const TimelinePlot = lazy(() => import('./studio/components/TimelinePlot').then((m) => ({ default: m.TimelinePlot })));
 
@@ -58,6 +59,7 @@ function StudioWorkbench() {
     const saved = window.localStorage.getItem('robodata-studio-ui-mode');
     return saved === 'pro' ? 'pro' : 'simple';
   });
+  const hadSavedUiModeRef = useRef(Boolean(window.localStorage.getItem('robodata-studio-ui-mode')));
   const [wizardStep, setWizardStep] = useState<WizardStep>(1);
   const [reviewSubView, setReviewSubView] = useState<'overview' | 'video'>('overview');
   const [reviewPreset, setReviewPreset] = useState<ReviewPresetFilter>('issues');
@@ -69,8 +71,10 @@ function StudioWorkbench() {
   const [exportModal, setExportModal] = useState<boolean>(false);
   const [mergeModal, setMergeModal] = useState<boolean>(false);
   const [relabelModal, setRelabelModal] = useState<boolean>(false);
+  const [settingsModal, setSettingsModal] = useState<boolean>(false);
+  const [globalSettings, setGlobalSettings] = useState<StudioSettings | null>(null);
   const [defaultExportRoot, setDefaultExportRoot] = useState<string>('~/.cache/robodata/exports');
-  const [appVersion, setAppVersion] = useState<string>('1.4.0');
+  const [appVersion, setAppVersion] = useState<string>('1.7.0');
   const [browseEnabled, setBrowseEnabled] = useState<boolean>(true);
   const [osFamily, setOsFamily] = useState<'windows' | 'macos' | 'linux'>('linux');
   const [toast, setToast] = useState<string>('');
@@ -137,10 +141,22 @@ function StudioWorkbench() {
         }
       })
       .catch(() => {});
+    studioApi
+      .getSettings()
+      .then((res) => {
+        if (res?.settings) {
+          setGlobalSettings(res.settings);
+          if (res.settings.effective_export_root) setDefaultExportRoot(res.settings.effective_export_root);
+          if (!hadSavedUiModeRef.current && (res.settings.default_ui_mode === 'pro' || res.settings.default_ui_mode === 'simple')) {
+            setUiMode(res.settings.default_ui_mode);
+          }
+        }
+      })
+      .catch(() => {});
   }, [cur.handleOpenDataset]);
 
   useStudioShortcuts({
-    enabled: Boolean(session && !openModal && !exportModal && !mappingModal && !mergeModal && !relabelModal),
+    enabled: Boolean(session && !openModal && !exportModal && !mappingModal && !mergeModal && !relabelModal && !settingsModal),
     uiMode,
     wizardStep,
     reviewSubView,
@@ -202,6 +218,7 @@ function StudioWorkbench() {
               cur.setPlaying(false);
               setUiMode('pro');
             }}
+            onOpenSettingsClick={() => setSettingsModal(true)}
           />
 
           {wizardStep === 1 || !session ? (
@@ -325,16 +342,21 @@ function StudioWorkbench() {
               session={session}
               insights={cur.datasetInsights}
               defaultExportRoot={defaultExportRoot}
+              globalSettings={globalSettings}
               exportResult={cur.lastExportResult}
               onExport={async (payload) => {
                 const res = await studioApi.exportDataset(session.session_id, payload);
                 cur.setLastExportResult(res);
                 showToast(tr(`导出成功！已生成 ${res.episodes_exported} 条干净数据`, `Export complete: ${res.episodes_exported} clean episodes`));
+                if (globalSettings?.auto_open_export_folder) {
+                  void studioApi.openFolder(res.output_dir).catch(() => {});
+                }
                 return res;
               }}
               onAlignTailMismatches={cur.handleAlignTailMismatches}
               onResetAll={() => void cur.handleBatchAction('reset_all')}
               onOpenExportedDataset={(outDir) => void cur.handleOpenDataset({ kind: 'local', path: outDir })}
+              onOpenSettingsClick={() => setSettingsModal(true)}
               onBack={() => setWizardStep(3)}
             />
           )}
@@ -362,6 +384,7 @@ function StudioWorkbench() {
                 : undefined
             }
             onOpenExportClick={() => setExportModal(true)}
+            onOpenSettingsClick={() => setSettingsModal(true)}
             inspectorOpen={inspectorOpen}
             onToggleInspector={() => setInspectorOpen((v) => !v)}
             canUndo={cur.canUndo}
@@ -563,7 +586,30 @@ function StudioWorkbench() {
             onOpenChange={setExportModal}
             session={session}
             defaultExportRoot={defaultExportRoot}
-            onExport={(payload) => studioApi.exportDataset(session.session_id, payload)}
+            globalSettings={globalSettings}
+            onExport={async (payload) => {
+              const res = await studioApi.exportDataset(session.session_id, payload);
+              if (globalSettings?.auto_open_export_folder && res?.output_dir) {
+                void studioApi.openFolder(res.output_dir).catch(() => {});
+              }
+              return res;
+            }}
+          />
+        )}
+
+        {settingsModal && (
+          <SettingsModal
+            open={settingsModal}
+            onOpenChange={setSettingsModal}
+            theme={theme}
+            onToggleTheme={() => setTheme((th) => (th === 'dark' ? 'light' : 'dark'))}
+            onSettingsSaved={(res) => {
+              setGlobalSettings(res.settings);
+              if (res.settings.effective_export_root) {
+                setDefaultExportRoot(res.settings.effective_export_root);
+              }
+              showToast(tr('全局设置已保存', 'Global settings saved'));
+            }}
           />
         )}
 

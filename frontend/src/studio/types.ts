@@ -274,8 +274,53 @@ export interface TimestampVerification {
   issues: string[];
 }
 
+export type AccelModeOption = 'auto' | 'gpu' | 'cpu_mp' | 'cpu_compat' | 'compat';
+
+export interface StudioSettings {
+  accel_mode: AccelModeOption;
+  video_preset: 'ultrafast' | 'veryfast' | 'fast';
+  video_crf: number;
+  default_export_dir: string;
+  effective_export_root?: string;
+  inspect_profile: 'balanced' | 'strict' | 'relaxed';
+  default_min_frames: number;
+  idle_trim_sensitivity: 'normal' | 'sensitive' | 'conservative';
+  hf_endpoint: string;
+  hf_token_set: boolean;
+  hf_token_masked: string;
+  default_ui_mode: 'simple' | 'pro';
+  auto_save_html_report: boolean;
+  auto_open_export_folder: boolean;
+}
+
+export interface HardwareProfile {
+  os_family: 'windows' | 'macos' | 'linux';
+  platform: string;
+  cpu_count: number;
+  available_mem_gb: number | null;
+  gpu_available: boolean;
+  gpu_codec: string | null;
+  gpu_reason_zh: string;
+  gpu_reason_en: string;
+  multiprocess_eligible: boolean;
+  multiprocess_reason_zh: string;
+  multiprocess_reason_en: string;
+}
+
+export interface CacheUsageSummary {
+  cache_root: string;
+  total_mb: number;
+  items: Array<{ name: string; size_mb: number; exists: boolean }>;
+}
+
+export interface StudioSettingsResponse {
+  settings: StudioSettings;
+  hardware: HardwareProfile;
+  cache: CacheUsageSummary;
+}
+
 export interface ExportAccelerationInfo {
-  accel_mode: 'auto' | 'compat';
+  accel_mode: AccelModeOption;
   backend: string;
   hw_accelerated: boolean;
   hw_partial_fallback?: boolean;

@@ -1,4 +1,4 @@
-import { Check, Moon, SlidersHorizontal, Sun, Zap } from 'lucide-react';
+import { Check, Moon, Settings, SlidersHorizontal, Sun, Zap } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { cn } from '../../lib/utils';
 import { useI18n } from '../i18n';
@@ -14,6 +14,7 @@ interface SimpleTopBarProps {
   onStepChange: (next: WizardStep) => void;
   onToggleTheme: () => void;
   onSwitchToPro: () => void;
+  onOpenSettingsClick?: () => void;
 }
 
 interface StepDef {
@@ -43,6 +44,7 @@ export function SimpleTopBar({
   onStepChange,
   onToggleTheme,
   onSwitchToPro,
+  onOpenSettingsClick,
 }: SimpleTopBarProps) {
   const { lang, toggleLang, t } = useI18n();
   const summary = session?.summary;
@@ -192,6 +194,18 @@ export function SimpleTopBar({
           >
             {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
           </Button>
+
+          {onOpenSettingsClick && (
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={onOpenSettingsClick}
+              title={t('全局设置（硬件加速、导出目录、缓存、HF 镜像）', 'Global Settings (Hardware accel, export dir, cache, HF mirror)')}
+              aria-label={t('全局设置', 'Settings')}
+            >
+              <Settings className="h-4 w-4" />
+            </Button>
+          )}
         </div>
       </div>
 

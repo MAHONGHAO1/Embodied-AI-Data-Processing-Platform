@@ -153,7 +153,7 @@ def fetch_hf_dataset(
     *,
     revision: str = "main",
     cache_dir: Path | None = None,
-    endpoint: str = DEFAULT_ENDPOINT,
+    endpoint: str | None = None,
     proxy: str | None = None,
     episodes: str | None = None,
     max_episodes: int | None = None,
@@ -164,6 +164,7 @@ def fetch_hf_dataset(
     repo = _validate_repo_id(repo_id)
     if max_episodes is not None and max_episodes < 1:
         raise ValueError("--max-episodes must be >= 1")
+    endpoint = (endpoint or os.environ.get("HF_ENDPOINT") or DEFAULT_ENDPOINT).strip().rstrip("/")
 
     session = _session(proxy)
     repo_info = _resolve_repo_info(session, endpoint, repo, revision)

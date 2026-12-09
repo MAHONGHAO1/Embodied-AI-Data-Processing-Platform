@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -18,7 +18,7 @@ import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../../components/ui/dialog';
 import { Input } from '../../components/ui/input';
 import { cn } from '../../lib/utils';
-import type { ExportResponse, StudioSessionSnapshot } from '../types';
+import type { AccelModeOption, ExportResponse, StudioSessionSnapshot, StudioSettings } from '../types';
 import { DirectoryBrowserModal } from './DirectoryBrowserModal';
 
 interface ExportModalProps {
@@ -26,6 +26,7 @@ interface ExportModalProps {
   onOpenChange: (open: boolean) => void;
   session: StudioSessionSnapshot;
   defaultExportRoot: string;
+  globalSettings?: StudioSettings | null;
   onExport: (payload: {
     output_dir?: string;
     mode: 'logical' | 'physical';
@@ -33,7 +34,7 @@ interface ExportModalProps {
     min_frames: number;
     skip_short: boolean;
     val_ratio: number;
-    accel_mode?: 'auto' | 'compat';
+    accel_mode?: AccelModeOption;
   }) => Promise<ExportResponse>;
 }
 
@@ -42,13 +43,14 @@ export function ExportModal({
   onOpenChange,
   session,
   defaultExportRoot,
+  globalSettings,
   onExport,
 }: ExportModalProps) {
   const isFrameSource = session.media_kind === 'frames';
   const [mode, setMode] = useState<'logical' | 'physical'>(isFrameSource ? 'physical' : 'logical');
-  const [accelMode, setAccelMode] = useState<'auto' | 'compat'>('auto');
+  const [accelMode, setAccelMode] = useState<AccelModeOption>(() => globalSettings?.accel_mode || 'auto');
   const [subtaskMode, setSubtaskMode] = useState<'split_episodes' | 'dense_task_index'>('split_episodes');
-  const [minFrames, setMinFrames] = useState('16');
+  const [minFrames, setMinFrames] = useState(() => String(globalSettings?.default_min_frames ?? 16));
   const [skipShort, setSkipShort] = useState(true);
   const [valRatio, setValRatio] = useState('0');
   const [outputDir, setOutputDir] = useState('');
@@ -57,13 +59,27 @@ export function ExportModal({
   const [error, setError] = useState('');
   const [copiedCmd, setCopiedCmd] = useState(false);
   const [browseOpen, setBrowseOpen] = useState(false);
+  const accelDirtyRef = useRef(false);
+  const minFramesDirtyRef = useRef(false);
 
   useEffect(() => {
     if (open) {
       setResult(null);
       setError('');
+      accelDirtyRef.current = false;
+      minFramesDirtyRef.current = false;
+      if (globalSettings?.accel_mode) setAccelMode(globalSettings.accel_mode);
+      if (globalSettings?.default_min_frames != null) setMinFrames(String(globalSettings.default_min_frames));
     }
-  }, [open]);
+  }, [open, globalSettings]);
+
+  useEffect(() => {
+    if (!globalSettings) return;
+    if (!accelDirtyRef.current && globalSettings.accel_mode) setAccelMode(globalSettings.accel_mode);
+    if (!minFramesDirtyRef.current && globalSettings.default_min_frames != null) {
+      setMinFrames(String(globalSettings.default_min_frames));
+    }
+  }, [globalSettings]);
 
   const s = session.summary;
   const hasSegments = (s.segmented_episodes ?? 0) > 0;
@@ -279,37 +295,35 @@ export function ExportModal({
           <div className="mb-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-2.5 text-xs space-y-1.5">
             <div className="flex items-center justify-between text-[11px] text-[var(--fg-muted)]">
               <span>加速引擎</span>
-              <span>
-                {accelMode === 'auto'
-                  ? '按本机 CPU/内存/显卡自动择优，异常无缝回退'
-                  : '强制单进程 CPU 线程编码（最高兼容性）'}
-              </span>
+              <span>默认继承全局设置，可单次临时覆盖</span>
             </div>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => setAccelMode('auto')}
-                className={cn(
-                  'rounded-md border px-2.5 py-1.5 text-left font-medium cursor-pointer',
-                  accelMode === 'auto'
-                    ? 'border-sky-500/60 bg-sky-500/10 text-[var(--fg-primary)]'
-                    : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--fg-secondary)]',
-                )}
-              >
-                自动自适应（推荐）
-              </button>
-              <button
-                type="button"
-                onClick={() => setAccelMode('compat')}
-                className={cn(
-                  'rounded-md border px-2.5 py-1.5 text-left font-medium cursor-pointer',
-                  accelMode === 'compat'
-                    ? 'border-sky-500/60 bg-sky-500/10 text-[var(--fg-primary)]'
-                    : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--fg-secondary)]',
-                )}
-              >
-                纯 CPU 兼容模式
-              </button>
+            <div className="grid grid-cols-4 gap-1.5">
+              {([
+                { id: 'auto', label: '自动自适应' },
+                { id: 'gpu', label: '优先 GPU' },
+                { id: 'cpu_mp', label: 'CPU 多进程' },
+                { id: 'cpu_compat', label: 'CPU 兼容' },
+              ] as const).map((opt) => {
+                const active = accelMode === opt.id || (opt.id === 'cpu_compat' && accelMode === 'compat');
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      accelDirtyRef.current = true;
+                      setAccelMode(opt.id);
+                    }}
+                    className={cn(
+                      'rounded-md border px-2 py-1.5 text-center font-medium cursor-pointer text-[11px]',
+                      active
+                        ? 'border-sky-500/60 bg-sky-500/10 text-[var(--fg-primary)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--fg-secondary)]',
+                    )}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
             </div>
           </div>
         )}
@@ -334,7 +348,10 @@ export function ExportModal({
               max={10000}
               aria-label="最短帧保护"
               value={minFrames}
-              onChange={(e) => setMinFrames(e.target.value)}
+              onChange={(e) => {
+                minFramesDirtyRef.current = true;
+                setMinFrames(e.target.value);
+              }}
             />
           </div>
           <div className="space-y-1">

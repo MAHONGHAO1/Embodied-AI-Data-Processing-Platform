@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -8,14 +8,11 @@ import {
   ChevronRight,
   Copy,
   Download,
-  ExternalLink,
-  FileText,
   FolderSearch,
   HardDrive,
   Loader2,
   RotateCcw,
   ShieldCheck,
-  Sparkles,
   Zap,
 } from 'lucide-react';
 import { Button } from '../../components/ui/button';
@@ -24,13 +21,15 @@ import { cn } from '../../lib/utils';
 import { studioApi } from '../api';
 import { useI18n } from '../i18n';
 import { generateHtmlQualityReport } from '../quality';
-import type { DatasetInsights, ExportProgressResponse, ExportResponse, StudioSessionSnapshot } from '../types';
+import type { AccelModeOption, DatasetInsights, ExportProgressResponse, ExportResponse, StudioSessionSnapshot, StudioSettings } from '../types';
 import { DirectoryBrowserModal } from './DirectoryBrowserModal';
+import { ExportResultCard } from './ExportResultCard';
 
 interface StepExportPageProps {
   session: StudioSessionSnapshot;
   insights?: DatasetInsights | null;
   defaultExportRoot: string;
+  globalSettings?: StudioSettings | null;
   exportResult: ExportResponse | null;
   onExport: (payload: {
     output_dir?: string;
@@ -39,11 +38,12 @@ interface StepExportPageProps {
     min_frames: number;
     skip_short: boolean;
     val_ratio: number;
-    accel_mode?: 'auto' | 'compat';
+    accel_mode?: AccelModeOption;
   }) => Promise<ExportResponse>;
   onAlignTailMismatches?: () => Promise<number>;
   onResetAll: () => void;
   onOpenExportedDataset: (outputDir: string) => void;
+  onOpenSettingsClick?: () => void;
   onBack: () => void;
 }
 
@@ -51,20 +51,34 @@ export function StepExportPage({
   session,
   insights,
   defaultExportRoot,
+  globalSettings,
   exportResult,
   onExport,
   onAlignTailMismatches,
   onResetAll,
   onOpenExportedDataset,
+  onOpenSettingsClick,
   onBack,
 }: StepExportPageProps) {
   const { lang, t } = useI18n();
   const isFrameSource = session.media_kind === 'frames';
   const [outputDir, setOutputDir] = useState('');
   const [mode, setMode] = useState<'logical' | 'physical'>(isFrameSource ? 'physical' : 'logical');
-  const [accelMode, setAccelMode] = useState<'auto' | 'compat'>('auto');
+  const [accelMode, setAccelMode] = useState<AccelModeOption>(() => globalSettings?.accel_mode || 'auto');
   const [subtaskMode, setSubtaskMode] = useState<'split_episodes' | 'dense_task_index'>('split_episodes');
-  const [minFrames, setMinFrames] = useState('16');
+  const [minFrames, setMinFrames] = useState(() => String(globalSettings?.default_min_frames ?? 16));
+  const accelDirtyRef = useRef(false);
+  const minFramesDirtyRef = useRef(false);
+
+  useEffect(() => {
+    if (!globalSettings) return;
+    if (!accelDirtyRef.current && globalSettings.accel_mode) {
+      setAccelMode(globalSettings.accel_mode);
+    }
+    if (!minFramesDirtyRef.current && globalSettings.default_min_frames != null) {
+      setMinFrames(String(globalSettings.default_min_frames));
+    }
+  }, [globalSettings]);
   const [skipShort, setSkipShort] = useState(true);
   const [valRatio, setValRatio] = useState('0');
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -464,38 +478,44 @@ export function StepExportPage({
                         {(isFrameSource || mode === 'physical') && (
                           <div className="space-y-1.5">
                             <div className="flex items-center justify-between text-[11px] text-[var(--fg-muted)]">
-                              <span>{t('加速引擎', 'Acceleration Engine')}</span>
-                              <span>
-                                {accelMode === 'auto'
-                                  ? t('按本机多核/显卡自动择优，失败无缝回退', 'Auto-adapt CPU/GPU, safe fallback')
-                                  : t('强制单进程 CPU 线程编码（最高兼容性）', 'Force CPU threads (max compatibility)')}
-                              </span>
+                              <span>{t('加速引擎（本次覆盖）', 'Acceleration Engine (Override)')}</span>
+                              {onOpenSettingsClick && (
+                                <button
+                                  type="button"
+                                  onClick={onOpenSettingsClick}
+                                  className="text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                                >
+                                  {t('查看硬件自检 / 全局设置', 'Hardware check & global settings')}
+                                </button>
+                              )}
                             </div>
-                            <div className="grid grid-cols-2 gap-2">
-                              <button
-                                type="button"
-                                onClick={() => setAccelMode('auto')}
-                                className={cn(
-                                  'rounded-lg border px-3 py-1.5 text-left font-medium cursor-pointer',
-                                  accelMode === 'auto'
-                                    ? 'border-indigo-500 bg-indigo-50/70 text-indigo-800 dark:bg-indigo-500/15 dark:text-indigo-200'
-                                    : 'border-[var(--border-subtle)] bg-[var(--bg-panel)]',
-                                )}
-                              >
-                                {t('自动自适应（推荐）', 'Auto Adaptive (Recommended)')}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setAccelMode('compat')}
-                                className={cn(
-                                  'rounded-lg border px-3 py-1.5 text-left font-medium cursor-pointer',
-                                  accelMode === 'compat'
-                                    ? 'border-indigo-500 bg-indigo-50/70 text-indigo-800 dark:bg-indigo-500/15 dark:text-indigo-200'
-                                    : 'border-[var(--border-subtle)] bg-[var(--bg-panel)]',
-                                )}
-                              >
-                                {t('纯 CPU 兼容模式', 'CPU Compat Mode')}
-                              </button>
+                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                              {([
+                                { id: 'auto', zh: '自动自适应', en: 'Auto' },
+                                { id: 'gpu', zh: '优先 GPU', en: 'Prefer GPU' },
+                                { id: 'cpu_mp', zh: 'CPU 多进程', en: 'CPU Multi-Proc' },
+                                { id: 'cpu_compat', zh: 'CPU 兼容', en: 'CPU Compat' },
+                              ] as const).map((opt) => {
+                                const active = accelMode === opt.id || (opt.id === 'cpu_compat' && accelMode === 'compat');
+                                return (
+                                  <button
+                                    key={opt.id}
+                                    type="button"
+                                    onClick={() => {
+                                      accelDirtyRef.current = true;
+                                      setAccelMode(opt.id);
+                                    }}
+                                    className={cn(
+                                      'rounded-lg border px-2 py-1.5 text-center font-medium cursor-pointer text-[11px]',
+                                      active
+                                        ? 'border-indigo-500 bg-indigo-50/70 text-indigo-800 dark:bg-indigo-500/15 dark:text-indigo-200'
+                                        : 'border-[var(--border-subtle)] bg-[var(--bg-panel)]',
+                                    )}
+                                  >
+                                    {lang === 'en' ? opt.en : opt.zh}
+                                  </button>
+                                );
+                              })}
                             </div>
                           </div>
                         )}
@@ -508,7 +528,10 @@ export function StepExportPage({
                               min={1}
                               max={10000}
                               value={minFrames}
-                              onChange={(e) => setMinFrames(e.target.value)}
+                              onChange={(e) => {
+                                minFramesDirtyRef.current = true;
+                                setMinFrames(e.target.value);
+                              }}
                               className="h-8 text-xs"
                             />
                             <label className="inline-flex items-center gap-1 text-[11px] text-[var(--fg-muted)] cursor-pointer">
@@ -694,80 +717,15 @@ export function StepExportPage({
                 </section>
               )}
 
-              {/* Post-Export Result Card + 3 Closure Actions */}
+              {/* Post-Export Result Card + 4 Closure Actions */}
               {exportResult && (
-                <section className="rounded-xl border border-emerald-500/30 bg-[var(--ok-soft)] p-4 space-y-3">
-                  <div className="flex items-start gap-2.5">
-                    <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-[var(--ok)]" />
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <div className="text-sm font-bold text-[var(--ok)]">
-                        {t(
-                          `导出成功！已生成 ${exportResult.episodes_exported} 条干净训练集（${exportResult.frames_exported} 帧 · ${exportResult.elapsed_ms} ms）`,
-                          `Export complete! Generated ${exportResult.episodes_exported} clean episodes (${exportResult.frames_exported} frames · ${exportResult.elapsed_ms} ms)`,
-                        )}
-                      </div>
-                      <div className="font-mono text-[11px] text-[var(--fg-primary)] break-all">
-                        {exportResult.output_dir}
-                      </div>
-                      {exportResult.acceleration && (
-                        <div className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/25 bg-[var(--bg-panel)] px-2 py-0.5 font-mono text-[10px] text-[var(--fg-secondary)]">
-                          <Zap className="h-3 w-3 text-indigo-600 dark:text-indigo-400" />
-                          <span>
-                            {lang === 'en'
-                              ? exportResult.acceleration.label_en
-                              : exportResult.acceleration.label_zh}
-                          </span>
-                        </div>
-                      )}
-                      {exportResult.cross_device_copy && (
-                        <div className="text-[11px] text-[var(--warn)]">
-                          {t('跨盘导出已自动切换为安全文件拷贝', 'Cross-drive export automatically fell back to safe file copy')}
-                        </div>
-                      )}
-                      {exportResult.stats_warnings && exportResult.stats_warnings.length > 0 && (
-                        <div className="space-y-0.5 pt-1 text-[11px] text-[var(--warn)]">
-                          {exportResult.stats_warnings.map((w, i) => (
-                            <div key={i} className="flex items-start gap-1">
-                              <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
-                              <span>{w.message}</span>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                    <Button
-                      variant="default"
-                      size="md"
-                      onClick={() => onOpenExportedDataset(exportResult.output_dir)}
-                    >
-                      <ExternalLink className="h-3.5 w-3.5" />
-                      <span>{t('打开洗完的数据再看一眼', 'Reopen Exported Dataset')}</span>
-                    </Button>
-
-                    <Button
-                      variant="outline"
-                      size="md"
-                      onClick={() => void handleCopyPath(exportResult.output_dir)}
-                      className="bg-[var(--bg-panel)]"
-                    >
-                      {copiedPath ? <Check className="h-3.5 w-3.5 text-[var(--ok)]" /> : <Copy className="h-3.5 w-3.5" />}
-                      <span>{copiedPath ? t('已复制 ✓', 'Copied ✓') : t('复制保存路径', 'Copy Output Path')}</span>
-                    </Button>
-
-                    <Button
-                      variant="outline"
-                      size="md"
-                      onClick={handleDownloadHtmlReport}
-                      className="bg-[var(--bg-panel)]"
-                    >
-                      <FileText className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
-                      <span>{t('下载体检报告', 'Download HTML Report')}</span>
-                    </Button>
-                  </div>
-                </section>
+                <ExportResultCard
+                  exportResult={exportResult}
+                  copiedPath={copiedPath}
+                  onCopyPath={(text) => void handleCopyPath(text)}
+                  onOpenExportedDataset={onOpenExportedDataset}
+                  onDownloadHtmlReport={handleDownloadHtmlReport}
+                />
               )}
             </div>
           </div>

@@ -6,6 +6,7 @@ import {
   Moon,
   PanelRightClose,
   PanelRightOpen,
+  Settings,
   SlidersHorizontal,
   Sparkles,
   Sun,
@@ -28,6 +29,7 @@ interface TopBarProps {
   onOpenMergeClick: () => void;
   onEditMappingClick?: () => void;
   onOpenExportClick: () => void;
+  onOpenSettingsClick?: () => void;
   inspectorOpen: boolean;
   onToggleInspector: () => void;
   canUndo: boolean;
@@ -44,6 +46,7 @@ export function TopBar({
   onOpenMergeClick,
   onEditMappingClick,
   onOpenExportClick,
+  onOpenSettingsClick,
   inspectorOpen,
   onToggleInspector,
   canUndo,
@@ -186,6 +189,18 @@ export function TopBar({
         >
           {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
         </Button>
+
+        {onOpenSettingsClick && (
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={onOpenSettingsClick}
+            title={t('全局设置（硬件加速、默认导出路径、缓存与 HF 镜像）', 'Global Settings')}
+            aria-label={t('全局设置', 'Settings')}
+          >
+            <Settings className="h-4 w-4" />
+          </Button>
+        )}
 
         {session && (
           <Button

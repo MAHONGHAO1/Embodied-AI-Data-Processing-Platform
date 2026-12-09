@@ -38,6 +38,7 @@ from .metrics import (
     inspect_video_header_fast,
 )
 from .mutations import apply_batch_action, apply_curation_mutation
+from .settings import load_settings
 from .session import (
     NeedsMappingError,
     StudioSession,
@@ -197,10 +198,8 @@ class StudioManager:
                     raise ValueError("请输入有效的 HuggingFace 数据集名（格式如 lerobot/aloha_static_coffee）")
                 self._set_open_progress(active=True, stage="downloading_hf", completed=0, total=max_episodes or 20, detail=hf_repo.strip())
                 fetched = fetch_hf_dataset(
-                    hf_repo.strip(),
-                    revision=hf_revision or "main",
-                    max_episodes=max_episodes or 20,
-                    skip_video=False,
+                    hf_repo.strip(), revision=hf_revision or "main", max_episodes=max_episodes or 20,
+                    skip_video=False, endpoint=load_settings().get("hf_endpoint") or None,
                 )
                 root = Path(fetched["data_root"]).resolve()
                 label = f"HF · {hf_repo.strip()}"
@@ -715,7 +714,8 @@ class StudioManager:
     def export_session(
         self, session_id: str, *, output_dir: Path, mode: str = "logical",
         subtask_mode: str = "split_episodes", min_frames: int = 1,
-        skip_short: bool = False, val_ratio: float = 0.0, accel_mode: str = "auto",
+        skip_short: bool = False, val_ratio: float = 0.0, accel_mode: str | None = None,
+        video_preset: str | None = None, video_crf: int | None = None,
     ) -> dict[str, Any]:
         session = self.get_session(session_id)
         session_meta, ep_cache, ep_list, recipe_copy = session.export_inputs()
@@ -730,7 +730,7 @@ class StudioManager:
                 session_meta, ep_cache, ep_list, recipe_copy, output_dir=output_dir,
                 mode=mode, subtask_mode=subtask_mode, min_frames=min_frames,
                 skip_short=skip_short, val_ratio=val_ratio, accel_mode=accel_mode,
-                progress_cb=_on_progress,
+                video_preset=video_preset, video_crf=video_crf, progress_cb=_on_progress,
             )
         except BaseException:
             _on_progress({"stage": "error", "total": len(ep_list)})

@@ -1,0 +1,133 @@
+import { useState } from 'react';
+import {
+  AlertTriangle,
+  Check,
+  Copy,
+  ExternalLink,
+  FileText,
+  FolderOpen,
+  Sparkles,
+  Zap,
+} from 'lucide-react';
+import { Button } from '../../components/ui/button';
+import { studioApi } from '../api';
+import { useI18n } from '../i18n';
+import type { ExportResponse } from '../types';
+
+interface ExportResultCardProps {
+  exportResult: ExportResponse;
+  copiedPath: boolean;
+  onCopyPath: (text: string) => void;
+  onOpenExportedDataset: (outputDir: string) => void;
+  onDownloadHtmlReport: () => void;
+}
+
+export function ExportResultCard({
+  exportResult,
+  copiedPath,
+  onCopyPath,
+  onOpenExportedDataset,
+  onDownloadHtmlReport,
+}: ExportResultCardProps) {
+  const { lang, t } = useI18n();
+  const [openErr, setOpenErr] = useState('');
+
+  const handleOpenFolder = async () => {
+    setOpenErr('');
+    try {
+      await studioApi.openFolder(exportResult.output_dir);
+    } catch (err) {
+      setOpenErr(err instanceof Error ? err.message : t('无法打开本地文件夹', 'Failed to open local folder'));
+    }
+  };
+
+  return (
+    <section className="rounded-xl border border-emerald-500/30 bg-[var(--ok-soft)] p-4 space-y-3">
+      <div className="flex items-start gap-2.5">
+        <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-[var(--ok)]" />
+        <div className="min-w-0 flex-1 space-y-1">
+          <div className="text-sm font-bold text-[var(--ok)]">
+            {t(
+              `导出成功！已生成 ${exportResult.episodes_exported} 条干净训练集（${exportResult.frames_exported} 帧 · ${exportResult.elapsed_ms} ms）`,
+              `Export complete! Generated ${exportResult.episodes_exported} clean episodes (${exportResult.frames_exported} frames · ${exportResult.elapsed_ms} ms)`,
+            )}
+          </div>
+          <div className="font-mono text-[11px] text-[var(--fg-primary)] break-all">
+            {exportResult.output_dir}
+          </div>
+          {exportResult.acceleration && (
+            <div className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/25 bg-[var(--bg-panel)] px-2 py-0.5 font-mono text-[10px] text-[var(--fg-secondary)]">
+              <Zap className="h-3 w-3 text-indigo-600 dark:text-indigo-400" />
+              <span>
+                {lang === 'en'
+                  ? exportResult.acceleration.label_en
+                  : exportResult.acceleration.label_zh}
+              </span>
+            </div>
+          )}
+          {exportResult.cross_device_copy && (
+            <div className="text-[11px] text-[var(--warn)]">
+              {t('跨盘导出已自动切换为安全文件拷贝', 'Cross-drive export automatically fell back to safe file copy')}
+            </div>
+          )}
+          {exportResult.stats_warnings && exportResult.stats_warnings.length > 0 && (
+            <div className="space-y-0.5 pt-1 text-[11px] text-[var(--warn)]">
+              {exportResult.stats_warnings.map((w, i) => (
+                <div key={i} className="flex items-start gap-1">
+                  <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
+                  <span>{w.message}</span>
+                </div>
+              ))}
+            </div>
+          )}
+          {openErr && (
+            <div role="alert" className="pt-1 text-[11px] text-[var(--danger)]">
+              {openErr}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <Button
+          variant="default"
+          size="md"
+          onClick={() => onOpenExportedDataset(exportResult.output_dir)}
+        >
+          <ExternalLink className="h-3.5 w-3.5" />
+          <span>{t('打开洗完的数据再看一眼', 'Reopen Exported')}</span>
+        </Button>
+
+        <Button
+          variant="outline"
+          size="md"
+          onClick={() => void handleOpenFolder()}
+          className="bg-[var(--bg-panel)]"
+        >
+          <FolderOpen className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+          <span>{t('打开文件夹', 'Open Folder')}</span>
+        </Button>
+
+        <Button
+          variant="outline"
+          size="md"
+          onClick={() => onCopyPath(exportResult.output_dir)}
+          className="bg-[var(--bg-panel)]"
+        >
+          {copiedPath ? <Check className="h-3.5 w-3.5 text-[var(--ok)]" /> : <Copy className="h-3.5 w-3.5" />}
+          <span>{copiedPath ? t('已复制 ✓', 'Copied ✓') : t('复制保存路径', 'Copy Path')}</span>
+        </Button>
+
+        <Button
+          variant="outline"
+          size="md"
+          onClick={onDownloadHtmlReport}
+          className="bg-[var(--bg-panel)]"
+        >
+          <FileText className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+          <span>{t('下载体检报告', 'HTML Report')}</span>
+        </Button>
+      </div>
+    </section>
+  );
+}

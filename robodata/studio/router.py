@@ -22,7 +22,7 @@ import pyarrow as pa
 from pydantic import BaseModel, Field
 import requests
 
-from ..config import APP_VERSION, RULE_VERSION, runtime_home
+from ..config import APP_VERSION, RULE_VERSION
 from ..errors import explain_error
 from .engine import NeedsMappingError, get_studio_manager
 from .formats import MissingFormatDependencyError
@@ -35,6 +35,16 @@ from .fs import (
     normalize_user_path,
 )
 from .merge import merge_lerobot_datasets, probe_merge_sources
+from .settings import (
+    clear_ephemeral_caches,
+    inspect_cache_usage,
+    inspect_hardware_profile,
+    load_settings,
+    open_local_folder,
+    public_settings,
+    resolve_default_export_root,
+    update_settings,
+)
 
 router = APIRouter(prefix="/api/studio", tags=["studio"])
 
@@ -97,7 +107,29 @@ class ExportRequest(BaseModel):
     min_frames: int = Field(default=1, ge=1, le=10000)
     skip_short: bool = False
     val_ratio: float = Field(default=0.0, ge=0.0, lt=0.5)
-    accel_mode: Literal["auto", "compat"] = "auto"
+    accel_mode: Literal["auto", "gpu", "cpu_mp", "cpu_compat", "compat"] | None = None
+    video_preset: Literal["ultrafast", "veryfast", "fast"] | None = None
+    video_crf: int | None = Field(default=None, ge=18, le=28)
+
+
+class SettingsPatchRequest(BaseModel):
+    accel_mode: Literal["auto", "gpu", "cpu_mp", "cpu_compat", "compat"] | None = None
+    video_preset: Literal["ultrafast", "veryfast", "fast"] | None = None
+    video_crf: int | None = Field(default=None, ge=18, le=28)
+    default_export_dir: str | None = None
+    inspect_profile: Literal["balanced", "strict", "relaxed"] | None = None
+    default_min_frames: int | None = Field(default=None, ge=1, le=1000)
+    idle_trim_sensitivity: Literal["normal", "sensitive", "conservative"] | None = None
+    hf_endpoint: str | None = None
+    hf_token: str | None = None
+    clear_hf_token: bool = False
+    default_ui_mode: Literal["simple", "pro"] | None = None
+    auto_save_html_report: bool | None = None
+    auto_open_export_folder: bool | None = None
+
+
+class OpenFolderRequest(BaseModel):
+    path: str
 
 
 class MergeProbeRequest(BaseModel):
@@ -131,8 +163,44 @@ def studio_health():
         "host_scope": "loopback" if is_loopback_host(bind_host) else "remote",
         "browse_enabled": is_remote_browse_allowed(),
         "initial_open": {"kind": initial_kind, "target": initial_target} if initial_kind else None,
-        "default_export_root": str((runtime_home() / "exports").resolve()),
+        "default_export_root": resolve_default_export_root(),
     }
+
+
+@router.get("/settings")
+async def get_studio_settings():
+    cfg = load_settings()
+    hw = await asyncio.to_thread(inspect_hardware_profile)
+    cache = await asyncio.to_thread(inspect_cache_usage)
+    return {"settings": public_settings(cfg), "hardware": hw, "cache": cache}
+
+
+@router.patch("/settings")
+async def patch_studio_settings(request: SettingsPatchRequest):
+    try:
+        updated = update_settings(request.model_dump(exclude_unset=True))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    hw = await asyncio.to_thread(inspect_hardware_profile)
+    cache = await asyncio.to_thread(inspect_cache_usage)
+    return {"settings": public_settings(updated), "hardware": hw, "cache": cache}
+
+
+@router.post("/cache/clear")
+async def clear_studio_cache():
+    return await asyncio.to_thread(clear_ephemeral_caches)
+
+
+@router.post("/fs/open-folder")
+async def open_studio_folder(request: OpenFolderRequest):
+    try:
+        return await asyncio.to_thread(open_local_folder, request.path)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=explain_error(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=explain_error(exc)) from exc
+    except (ValueError, OSError) as exc:
+        raise HTTPException(status_code=422, detail=explain_error(exc)) from exc
 
 
 @router.get("/fs/browse")
@@ -458,7 +526,7 @@ async def export_dataset(session_id: str, request: ExportRequest):
     else:
         ts_tag = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
         stamp = f"{session.root_path.name}_curated_{ts_tag}_{uuid.uuid4().hex[:4]}"
-        out_path = (runtime_home() / "exports" / stamp).resolve()
+        out_path = (Path(resolve_default_export_root()) / stamp).resolve()
 
     try:
         return await asyncio.to_thread(
@@ -471,6 +539,8 @@ async def export_dataset(session_id: str, request: ExportRequest):
             skip_short=request.skip_short,
             val_ratio=request.val_ratio,
             accel_mode=request.accel_mode,
+            video_preset=request.video_preset,
+            video_crf=request.video_crf,
         )
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=explain_error(exc)) from exc
@@ -499,7 +569,7 @@ async def run_merge_endpoint(request: MergeRunRequest):
             raise HTTPException(status_code=422, detail=str(exc)) from exc
     else:
         ts_tag = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-        out_path = (runtime_home() / "exports" / f"merged_{ts_tag}_{uuid.uuid4().hex[:4]}").resolve()
+        out_path = (Path(resolve_default_export_root()) / f"merged_{ts_tag}_{uuid.uuid4().hex[:4]}").resolve()
     try:
         remaps = {int(k): v for k, v in (request.camera_remaps or {}).items()}
         t_ov = {int(k): v for k, v in (request.task_overrides or {}).items()}

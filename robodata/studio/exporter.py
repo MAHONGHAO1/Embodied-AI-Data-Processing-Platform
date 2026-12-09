@@ -18,6 +18,7 @@ import pyarrow.parquet as pq
 
 from .export_accel import (
     build_acceleration_summary,
+    build_lerobot_v3_features,
     format_accel_labels,
     open_h264_output_stream,
     resolve_physical_camera_dims,
@@ -46,6 +47,7 @@ from .lerobot_stats import (
     write_lerobot_v3_tasks_parquet,
 )
 from .metrics import apply_spike_repairs_to_matrices
+from .settings import effective_video_preset, load_settings, write_export_html_report
 
 
 def export_clean_lerobot_v3(
@@ -60,18 +62,23 @@ def export_clean_lerobot_v3(
     min_frames: int = 1,
     skip_short: bool = False,
     val_ratio: float = 0.0,
-    accel_mode: str = "auto",
+    accel_mode: str | None = None,
+    video_preset: str | None = None,
+    video_crf: int | None = None,
+    auto_save_html: bool | None = None,
     progress_cb: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     """Export curated, relabeled, trimmed & segmented dataset into clean LeRobot v3.0."""
     from .curation import compute_before_after_summary, normalize_segments
 
+    saved_cfg = load_settings()
+    resolved_accel = str(accel_mode if accel_mode is not None else saved_cfg.get("accel_mode") or "auto").strip().lower()
     if mode not in {"logical", "physical"}:
         raise ValueError("导出模式必须是 logical 或 physical")
     if subtask_mode not in {"split_episodes", "dense_task_index"}:
         raise ValueError("子任务导出模式必须是 split_episodes 或 dense_task_index")
-    if accel_mode not in {"auto", "compat"}:
-        raise ValueError("加速模式 accel_mode 必须是 auto 或 compat")
+    if resolved_accel not in {"auto", "gpu", "cpu_mp", "cpu_compat", "compat"}:
+        raise ValueError("加速模式 accel_mode 必须是 auto、gpu、cpu_mp 或 cpu_compat")
     if val_ratio < 0.0 or val_ratio >= 0.5:
         raise ValueError("验证集比例 val_ratio 必须在 [0.0, 0.5) 之间")
     min_frames = max(1, int(min_frames))
@@ -230,7 +237,9 @@ def export_clean_lerobot_v3(
     process_worker_count = 0
 
     export_fps = float(max(1, int(round(fps)))) if effective_mode == "physical" else fps
-    video_preset = resolve_video_preset()
+    eff_preset = effective_video_preset(video_preset, fallback_preset=resolve_video_preset())
+    eff_crf = max(18, min(28, int(video_crf if video_crf is not None else saved_cfg.get("video_crf") or 23)))
+    save_html = bool(saved_cfg.get("auto_save_html_report", True) if auto_save_html is None else auto_save_html)
     total_steps = len(kept_plan)
     total_planned_frames = sum(t_out - t_in + 1 for _ep_i, t_in, t_out, _ft, _ep in kept_plan)
     global_frame = 0
@@ -241,7 +250,7 @@ def export_clean_lerobot_v3(
         phys_dims = resolve_physical_camera_dims(info, episodes_data[kept_plan[0][0]], cameras)
 
     exec_plan = select_export_execution_plan(
-        accel_mode=accel_mode,
+        accel_mode=resolved_accel,
         effective_mode=effective_mode,
         media_kind=media_kind,
         cameras=cameras,
@@ -305,23 +314,16 @@ def export_clean_lerobot_v3(
             x264_threads = max(1, cpu_count // max(1, len(cameras)))
             if media_kind == "frames":
                 frame_enc_workers, abort_event, runtime_fallback = start_frame_encoder_workers(
-                    cameras=cameras,
-                    phys_dims=phys_dims,
-                    target=target,
-                    export_fps=export_fps,
-                    video_preset=video_preset,
-                    x264_threads=x264_threads,
-                    total_planned_frames=total_planned_frames,
-                    plan=exec_plan,
+                    cameras=cameras, phys_dims=phys_dims, target=target, export_fps=export_fps,
+                    video_preset=eff_preset, x264_threads=x264_threads, video_crf=eff_crf,
+                    total_planned_frames=total_planned_frames, plan=exec_plan,
                 )
                 process_worker_count = sum(1 for w in frame_enc_workers.values() if getattr(w, "is_process", False))
                 if runtime_fallback:
                     active_accel_zh, active_accel_en, _, _ = format_accel_labels(
-                        accel_mode=accel_mode,
-                        effective_mode=effective_mode,
+                        accel_mode=resolved_accel, effective_mode=effective_mode,
                         codecs=exec_plan.get("preferred_codecs") or {c: "libx264" for c in cameras},
-                        process_worker_count=0,
-                        fallback_suffix=True,
+                        process_worker_count=0, fallback_suffix=True,
                     )
             else:
                 pref_codecs = exec_plan.get("preferred_codecs") or {}
@@ -331,7 +333,7 @@ def export_clean_lerobot_v3(
                     out_mp4 = target / "videos" / cam / "chunk-000" / "file-000.mp4"
                     container, stream, used_codec = open_h264_output_stream(
                         out_mp4, width=w, height=h, export_fps=export_fps,
-                        preset=video_preset, x264_threads=x264_threads,
+                        preset=eff_preset, x264_threads=x264_threads, video_crf=eff_crf,
                         preferred_codec=str(pref_codecs.get(cam) or "libx264"),
                         preferred_opts=pref_opts.get(cam),
                     )
@@ -342,10 +344,8 @@ def export_clean_lerobot_v3(
                         max_samples=48, total_expected_frames=total_planned_frames
                     )
                 active_accel_zh, active_accel_en, _, _ = format_accel_labels(
-                    accel_mode=accel_mode,
-                    effective_mode=effective_mode,
-                    codecs=actual_codecs,
-                    process_worker_count=0,
+                    accel_mode=resolved_accel, effective_mode=effective_mode,
+                    codecs=actual_codecs, process_worker_count=0,
                 )
 
         io_workers = min(8, cpu_count)
@@ -499,7 +499,8 @@ def export_clean_lerobot_v3(
                                 out_mp4.unlink(missing_ok=True)
                                 c_fb, s_fb, used_fb = open_h264_output_stream(
                                     out_mp4, width=w, height=h, export_fps=export_fps,
-                                    preset=video_preset, x264_threads=x264_threads, preferred_codec="libx264",
+                                    preset=eff_preset, x264_threads=x264_threads, video_crf=eff_crf,
+                                    preferred_codec="libx264",
                                 )
                                 phys_containers[cam], phys_streams[cam], actual_codecs[cam] = c_fb, s_fb, used_fb
                                 phys_video_stats[cam] = OnlineRgbStatsAccumulator(
@@ -596,58 +597,11 @@ def export_clean_lerobot_v3(
         write_lerobot_v3_tasks_parquet(target / "meta" / "tasks.parquet", tasks_list)
 
         src_features = info.get("features") or {}
-        first_ep_meta = episodes_data[kept_plan[0][0]]
-        new_features: dict[str, Any] = {
-            "observation.state": {
-                "dtype": "float32",
-                "shape": [state_dim],
-                **({"names": src_features["observation.state"]["names"]}
-                   if isinstance(src_features.get("observation.state"), dict) and src_features["observation.state"].get("names")
-                   else {}),
-            },
-            "action": {
-                "dtype": "float32",
-                "shape": [action_dim],
-                **({"names": src_features["action"]["names"]}
-                   if isinstance(src_features.get("action"), dict) and src_features["action"].get("names")
-                   else {}),
-            },
-            "timestamp": {"dtype": "float32", "shape": [1]},
-            "frame_index": {"dtype": "int64", "shape": [1]},
-            "episode_index": {"dtype": "int64", "shape": [1]},
-            "index": {"dtype": "int64", "shape": [1]},
-            "task_index": {"dtype": "int64", "shape": [1]},
-        }
-        for cam in cameras:
-            src_cam_feat = src_features.get(cam) or {}
-            cam_info = (first_ep_meta.get("camera_meta") or {}).get(cam) or {}
-            if effective_mode == "physical" and cam in phys_dims:
-                w, h = phys_dims[cam]
-                shape, codec_name = [h, w, 3], "h264"
-            else:
-                src_shape = src_cam_feat.get("shape")
-                if isinstance(src_shape, list) and len(src_shape) >= 2:
-                    shape = list(src_shape)
-                elif cam_info.get("width") and cam_info.get("height"):
-                    shape = [int(cam_info["height"]), int(cam_info["width"]), 3]
-                else:
-                    shape = [240, 320, 3]
-                vinfo = src_cam_feat.get("video_info") or src_cam_feat.get("info") or {}
-                codec_name = str(cam_info.get("codec") or vinfo.get("video.codec") or "h264")
-            new_features[cam] = {
-                "dtype": "video",
-                "shape": shape,
-                "names": ["height", "width", "channels"],
-                "info": {
-                    "video.fps": export_fps,
-                    "video.codec": codec_name,
-                    "video.height": int(shape[0]),
-                    "video.width": int(shape[1]),
-                    "video.pix_fmt": "yuv420p",
-                    "video.is_depth_map": False,
-                    "has_audio": False,
-                },
-            }
+        new_features = build_lerobot_v3_features(
+            src_features=src_features, first_ep_meta=episodes_data[kept_plan[0][0]],
+            cameras=cameras, effective_mode=effective_mode, phys_dims=phys_dims,
+            export_fps=export_fps, state_dim=state_dim, action_dim=action_dim,
+        )
 
         splits = compute_splits_dict(len(new_episode_rows), val_ratio)
         new_info: dict[str, Any] = {
@@ -682,6 +636,20 @@ def export_clean_lerobot_v3(
 
         _emit_progress("verifying", completed_eps=total_steps, completed_frames=global_frame, detail="PTS", force=True)
         ts_verify = verify_exported_timestamps(target, new_episode_rows, cameras, export_fps)
+        summary = compute_before_after_summary(episodes_summary, recipe, repo_or_path=str(source_root))
+        elapsed_ms = round((time.perf_counter() - started) * 1000.0, 1)
+        write_export_quality_reports(
+            target, effective_mode=effective_mode, subtask_mode=subtask_mode, accel_summary=accel_summary,
+            min_frames=min_frames, skipped_short=skipped_short, splits=splits, link_modes=link_modes,
+            elapsed_ms=elapsed_ms, stats_warnings=stats_warnings, ts_verify=ts_verify, summary=summary,
+            recipe=recipe, exported_episodes=len(new_episode_rows), global_frame=global_frame, tasks_count=len(tasks_list),
+        )
+        if save_html:
+            write_export_html_report(
+                target, effective_mode=effective_mode, accel_label=accel_summary["label_zh"],
+                elapsed_ms=elapsed_ms, exported_episodes=len(new_episode_rows),
+                global_frame=global_frame, summary=summary, ts_verify=ts_verify,
+            )
     except BaseException as exc:
         export_failed = True
         abort_event.set()
@@ -708,21 +676,13 @@ def export_clean_lerobot_v3(
             if created_target and target.exists():
                 shutil.rmtree(target, ignore_errors=True)
             elif target.is_dir():
-                for child in ("meta", "data", "videos", "QUALITY_REPORT.json", "QUALITY_REPORT.md"):
+                for child in ("meta", "data", "videos", "QUALITY_REPORT.json", "QUALITY_REPORT.md", "QUALITY_REPORT.html"):
                     p = target / child
                     if p.is_dir():
                         shutil.rmtree(p, ignore_errors=True)
                     elif p.exists():
                         p.unlink(missing_ok=True)
 
-    summary = compute_before_after_summary(episodes_summary, recipe, repo_or_path=str(source_root))
-    elapsed_ms = round((time.perf_counter() - started) * 1000.0, 1)
-    write_export_quality_reports(
-        target, effective_mode=effective_mode, subtask_mode=subtask_mode, accel_summary=accel_summary,
-        min_frames=min_frames, skipped_short=skipped_short, splits=splits, link_modes=link_modes,
-        elapsed_ms=elapsed_ms, stats_warnings=stats_warnings, ts_verify=ts_verify, summary=summary,
-        recipe=recipe, exported_episodes=len(new_episode_rows), global_frame=global_frame, tasks_count=len(tasks_list),
-    )
     _emit_progress("done", completed_eps=total_steps, completed_frames=global_frame, detail="done", force=True)
 
     return {

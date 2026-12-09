@@ -146,6 +146,8 @@ def _detect_head_tail_idle(
     state: np.ndarray | None,
     action: np.ndarray | None,
     fps: float,
+    *,
+    sensitivity: str = "normal",
 ) -> dict[str, Any]:
     """Identify leading & trailing idle dead-zones and suggest safe [trim_in, trim_out]."""
     mats = [m for m in (state, action) if m is not None and m.shape[0] >= 10 and np.isfinite(m).all()]
@@ -188,8 +190,14 @@ def _detect_head_tail_idle(
             "flagged": False,
         }
 
-    # A frame transition is "moving" if relative step > 0.008 of robust channel span
-    moving_threshold = 0.008
+    # A frame transition is "moving" if relative step exceeds sensitivity threshold
+    sens = str(sensitivity or "normal").strip().lower()
+    if sens == "sensitive":
+        moving_threshold, ratio_thresh, min_flag_frames = 0.014, 0.08, 10
+    elif sens == "conservative":
+        moving_threshold, ratio_thresh, min_flag_frames = 0.004, 0.22, 22
+    else:
+        moving_threshold, ratio_thresh, min_flag_frames = 0.008, 0.14, 14
     # Smooth with a 3-frame max window so single-frame micro-noise doesn't break a dead-zone
     active = step_norm > moving_threshold
     if not active.any():
@@ -228,7 +236,7 @@ def _detect_head_tail_idle(
 
     min_idle_frames = max(8, int(round(fps * 0.5)))
     has_trim = (trim_in > 0 or trim_out < n - 1) and (trim_out - trim_in + 1) >= max(8, int(n * 0.2))
-    flagged = has_trim and (idle_ratio >= 0.14 or total_idle >= max(min_idle_frames, 14))
+    flagged = has_trim and (idle_ratio >= ratio_thresh or total_idle >= max(min_idle_frames, min_flag_frames))
 
     return {
         "idle_head_frames": int(idle_head),
@@ -240,7 +248,12 @@ def _detect_head_tail_idle(
     }
 
 
-def _detect_action_jerk(action: np.ndarray | None, state: np.ndarray | None) -> dict[str, Any]:
+def _detect_action_jerk(
+    action: np.ndarray | None,
+    state: np.ndarray | None,
+    *,
+    profile: str = "balanced",
+) -> dict[str, Any]:
     """Measure sustained high-frequency teleoperation tremor / sawtooth jerk."""
     mat = action if (action is not None and np.isfinite(action).all()) else state
     if mat is None or mat.shape[0] < 12 or not np.isfinite(mat).all():
@@ -271,7 +284,13 @@ def _detect_action_jerk(action: np.ndarray | None, state: np.ndarray | None) -> 
     # Smooth trajectories have reversal_rate ~0.01-0.08 and clipped_rms ~0.005-0.06
     # Tremor/sawtooth trajectories have reversal_rate >= 0.25 and clipped_rms >= 0.14
     jerk_index = round(clipped_rms * 10.0, 3)
-    flagged = reversal_rate >= 0.22 and clipped_rms >= 0.12
+    prof = str(profile or "balanced").strip().lower()
+    if prof == "strict":
+        flagged = reversal_rate >= 0.16 and clipped_rms >= 0.09
+    elif prof == "relaxed":
+        flagged = reversal_rate >= 0.30 and clipped_rms >= 0.16
+    else:
+        flagged = reversal_rate >= 0.22 and clipped_rms >= 0.12
 
     peak_frames: list[int] = []
     if flagged:
@@ -602,8 +621,14 @@ def analyze_episode_table(
     spike_targets = detect_all_spike_targets(state_mat, action_mat, max_step_delta=max_step_delta)
     repairable_spikes = detect_repairable_spikes(state_mat, action_mat, max_step_delta=max_step_delta)
 
+    from .settings import load_settings
+
+    _cfg = load_settings()
+    _idle_sens = str(_cfg.get("idle_trim_sensitivity") or "normal")
+    _inspect_prof = str(_cfg.get("inspect_profile") or "balanced")
+
     # 11. NEW Soft Metric #1: head_tail_idle
-    idle = _detect_head_tail_idle(state_mat, action_mat, fps)
+    idle = _detect_head_tail_idle(state_mat, action_mat, fps, sensitivity=_idle_sens)
     if idle["flagged"]:
         add_issue(
             "head_tail_idle",
@@ -616,7 +641,7 @@ def analyze_episode_table(
         )
 
     # 12. NEW Soft Metric #2: high_action_jerk
-    jerk = _detect_action_jerk(action_mat, state_mat)
+    jerk = _detect_action_jerk(action_mat, state_mat, profile=_inspect_prof)
     if jerk["flagged"]:
         first_peak = jerk["peak_frames"][0] if jerk["peak_frames"] else 0
         add_issue(

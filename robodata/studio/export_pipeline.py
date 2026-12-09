@@ -107,6 +107,7 @@ def _encode_loop_core(
     export_fps: float,
     preset: str,
     x264_threads: int,
+    video_crf: int = 23,
     preferred_codec: str,
     preferred_opts: dict[str, str] | None,
     total_expected_frames: int,
@@ -126,6 +127,7 @@ def _encode_loop_core(
             export_fps=export_fps,
             preset=preset,
             x264_threads=x264_threads,
+            video_crf=video_crf,
             preferred_codec=preferred_codec,
             preferred_opts=preferred_opts,
         )
@@ -168,6 +170,7 @@ def _encode_loop_core(
                             export_fps=export_fps,
                             preset=preset,
                             x264_threads=x264_threads,
+                            video_crf=video_crf,
                             preferred_codec="libx264",
                         )
                         retry_frame = _make_encoded_frame(rgb, width, height, force_yuv=False, pts=pts)
@@ -196,6 +199,7 @@ def _camera_process_entry(
     export_fps: float,
     preset: str,
     x264_threads: int,
+    video_crf: int,
     preferred_codec: str,
     preferred_opts: dict[str, str] | None,
     total_expected_frames: int,
@@ -206,17 +210,10 @@ def _camera_process_entry(
     """Top-level picklable entrypoint for per-camera spawn worker process (zero GIL contention)."""
     try:
         actual_codec, stats = _encode_loop_core(
-            out_mp4=Path(out_mp4_str),
-            width=width,
-            height=height,
-            export_fps=export_fps,
-            preset=preset,
-            x264_threads=x264_threads,
-            preferred_codec=preferred_codec,
-            preferred_opts=preferred_opts,
-            total_expected_frames=total_expected_frames,
-            in_queue=in_queue,
-            abort_event=abort_event,
+            out_mp4=Path(out_mp4_str), width=width, height=height, export_fps=export_fps,
+            preset=preset, x264_threads=x264_threads, video_crf=video_crf,
+            preferred_codec=preferred_codec, preferred_opts=preferred_opts,
+            total_expected_frames=total_expected_frames, in_queue=in_queue, abort_event=abort_event,
         )
         result_queue.put({"ok": True, "actual_codec": actual_codec, "stats": stats})
     except BaseException as exc:
@@ -242,6 +239,7 @@ class CameraEncoderWorker:
         export_fps: float,
         preset: str,
         x264_threads: int,
+        video_crf: int = 23,
         preferred_codec: str = "libx264",
         preferred_opts: dict[str, str] | None = None,
         total_expected_frames: int,
@@ -255,6 +253,7 @@ class CameraEncoderWorker:
         self.export_fps = export_fps
         self.preset = preset
         self.x264_threads = max(1, int(x264_threads))
+        self.video_crf = int(video_crf)
         self.preferred_codec = preferred_codec
         self.preferred_opts = preferred_opts
         self.total_expected_frames = total_expected_frames
@@ -304,17 +303,11 @@ class CameraEncoderWorker:
     def _run(self) -> None:
         try:
             self.actual_codec, self._final_stats = _encode_loop_core(
-                out_mp4=self.out_mp4,
-                width=self.width,
-                height=self.height,
-                export_fps=self.export_fps,
-                preset=self.preset,
-                x264_threads=self.x264_threads,
-                preferred_codec=self.preferred_codec,
-                preferred_opts=self.preferred_opts,
-                total_expected_frames=self.total_expected_frames,
-                in_queue=self._queue,
-                abort_event=self.abort_event,
+                out_mp4=self.out_mp4, width=self.width, height=self.height,
+                export_fps=self.export_fps, preset=self.preset, x264_threads=self.x264_threads,
+                video_crf=self.video_crf, preferred_codec=self.preferred_codec,
+                preferred_opts=self.preferred_opts, total_expected_frames=self.total_expected_frames,
+                in_queue=self._queue, abort_event=self.abort_event,
             )
         except BaseException as exc:
             self.error = exc
@@ -354,6 +347,7 @@ class ProcessCameraEncoderWorker:
         export_fps: float,
         preset: str,
         x264_threads: int,
+        video_crf: int = 23,
         preferred_codec: str = "libx264",
         preferred_opts: dict[str, str] | None = None,
         total_expected_frames: int,
@@ -376,7 +370,7 @@ class ProcessCameraEncoderWorker:
             target=_camera_process_entry,
             args=(
                 str(out_mp4), width, height, export_fps, preset,
-                max(1, int(x264_threads)), preferred_codec, preferred_opts,
+                max(1, int(x264_threads)), int(video_crf), preferred_codec, preferred_opts,
                 total_expected_frames, self._queue, self._result_queue, abort_event,
             ),
             name=f"robodata-mp-{cam}",
@@ -516,6 +510,7 @@ def start_frame_encoder_workers(
     export_fps: float,
     video_preset: str,
     x264_threads: int,
+    video_crf: int = 23,
     total_planned_frames: int,
     plan: dict[str, Any],
 ) -> tuple[dict[str, Any], Any, str | None]:
@@ -539,16 +534,16 @@ def start_frame_encoder_workers(
                 if idx < max_procs:
                     worker: Any = ProcessCameraEncoderWorker(
                         cam, out_mp4, mp_ctx=mp_ctx, width=w, height=h, export_fps=export_fps,
-                        preset=video_preset, x264_threads=x264_threads, preferred_codec=cam_codec,
-                        preferred_opts=cam_opts, total_expected_frames=total_planned_frames,
-                        abort_event=mp_abort,
+                        preset=video_preset, x264_threads=x264_threads, video_crf=video_crf,
+                        preferred_codec=cam_codec, preferred_opts=cam_opts,
+                        total_expected_frames=total_planned_frames, abort_event=mp_abort,
                     )
                 else:
                     worker = CameraEncoderWorker(
                         cam, out_mp4, width=w, height=h, export_fps=export_fps,
-                        preset=video_preset, x264_threads=x264_threads, preferred_codec=cam_codec,
-                        preferred_opts=cam_opts, total_expected_frames=total_planned_frames,
-                        abort_event=mp_abort,
+                        preset=video_preset, x264_threads=x264_threads, video_crf=video_crf,
+                        preferred_codec=cam_codec, preferred_opts=cam_opts,
+                        total_expected_frames=total_planned_frames, abort_event=mp_abort,
                     )
                 # Register BEFORE start() so partial start failure always cleans up allocated mp.Queues
                 workers[cam] = worker
@@ -575,7 +570,7 @@ def start_frame_encoder_workers(
             out_mp4 = target / "videos" / cam / "chunk-000" / "file-000.mp4"
             worker = CameraEncoderWorker(
                 cam, out_mp4, width=w, height=h, export_fps=export_fps,
-                preset=video_preset, x264_threads=x264_threads,
+                preset=video_preset, x264_threads=x264_threads, video_crf=video_crf,
                 preferred_codec=str(pref_codecs.get(cam) or default_codec),
                 preferred_opts=pref_opts_map.get(cam),
                 total_expected_frames=total_planned_frames,

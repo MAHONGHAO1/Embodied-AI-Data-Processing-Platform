@@ -64,6 +64,64 @@ def numpy_2d_to_arrow_list(mat: np.ndarray) -> pa.Array:
     return pa.ListArray.from_arrays(pa.array(offsets, type=pa.int32()), values)
 
 
+def build_lerobot_v3_features(
+    *,
+    src_features: dict[str, Any],
+    first_ep_meta: dict[str, Any],
+    cameras: list[str],
+    effective_mode: str,
+    phys_dims: dict[str, tuple[int, int]],
+    export_fps: float,
+    state_dim: int,
+    action_dim: int,
+) -> dict[str, Any]:
+    """Construct canonical LeRobot v3.0 meta/info.json features mapping."""
+    new_features: dict[str, Any] = {
+        "observation.state": {
+            "dtype": "float32", "shape": [state_dim],
+            **({"names": src_features["observation.state"]["names"]}
+               if isinstance(src_features.get("observation.state"), dict) and src_features["observation.state"].get("names")
+               else {}),
+        },
+        "action": {
+            "dtype": "float32", "shape": [action_dim],
+            **({"names": src_features["action"]["names"]}
+               if isinstance(src_features.get("action"), dict) and src_features["action"].get("names")
+               else {}),
+        },
+        "timestamp": {"dtype": "float32", "shape": [1]},
+        "frame_index": {"dtype": "int64", "shape": [1]},
+        "episode_index": {"dtype": "int64", "shape": [1]},
+        "index": {"dtype": "int64", "shape": [1]},
+        "task_index": {"dtype": "int64", "shape": [1]},
+    }
+    for cam in cameras:
+        src_cam_feat = src_features.get(cam) or {}
+        cam_info = (first_ep_meta.get("camera_meta") or {}).get(cam) or {}
+        if effective_mode == "physical" and cam in phys_dims:
+            w, h = phys_dims[cam]
+            shape, codec_name = [h, w, 3], "h264"
+        else:
+            src_shape = src_cam_feat.get("shape")
+            if isinstance(src_shape, list) and len(src_shape) >= 2:
+                shape = list(src_shape)
+            elif cam_info.get("width") and cam_info.get("height"):
+                shape = [int(cam_info["height"]), int(cam_info["width"]), 3]
+            else:
+                shape = [240, 320, 3]
+            vinfo = src_cam_feat.get("video_info") or src_cam_feat.get("info") or {}
+            codec_name = str(cam_info.get("codec") or vinfo.get("video.codec") or "h264")
+        new_features[cam] = {
+            "dtype": "video", "shape": shape, "names": ["height", "width", "channels"],
+            "info": {
+                "video.fps": export_fps, "video.codec": codec_name,
+                "video.height": int(shape[0]), "video.width": int(shape[1]),
+                "video.pix_fmt": "yuv420p", "video.is_depth_map": False, "has_audio": False,
+            },
+        }
+    return new_features
+
+
 def write_export_quality_reports(
     target: Path,
     *,
@@ -213,11 +271,12 @@ def _first_tier_hw_candidates() -> tuple[str, ...]:
     return ("h264_nvenc",)
 
 
-def _hw_codec_option_variants(codec: str, export_fps: float) -> list[dict[str, str]]:
+def _hw_codec_option_variants(codec: str, export_fps: float, video_crf: int = 23) -> list[dict[str, str]]:
     gop = str(max(1, int(round(export_fps))))
+    cq = str(max(18, min(28, int(video_crf))))
     if codec == "h264_nvenc":
         return [
-            {"preset": "p4", "rc": "vbr", "cq": "23", "g": gop},
+            {"preset": "p4", "rc": "vbr", "cq": cq, "g": gop},
             {"g": gop},
         ]
     if codec == "h264_videotoolbox":
@@ -309,16 +368,21 @@ def open_h264_output_stream(
     export_fps: float,
     preset: str,
     x264_threads: int,
+    video_crf: int = 23,
     preferred_codec: str = "libx264",
     preferred_opts: dict[str, str] | None = None,
 ) -> tuple[av.container.OutputContainer, av.video.stream.VideoStream, str]:
     """Open an H.264 MP4 output stream, seamlessly falling back to libx264 if HW session fails."""
     rate = max(1, int(round(export_fps)))
+    crf_str = str(max(18, min(28, int(video_crf))))
     if preferred_codec in {"h264_nvenc", "h264_videotoolbox"} and width >= 16 and height >= 16:
         variants: list[dict[str, str]] = []
         if preferred_opts is not None:
-            variants.append(dict(preferred_opts))
-        for cand_opts in _hw_codec_option_variants(preferred_codec, export_fps):
+            patched = dict(preferred_opts)
+            if preferred_codec == "h264_nvenc" and "cq" in patched:
+                patched["cq"] = crf_str
+            variants.append(patched)
+        for cand_opts in _hw_codec_option_variants(preferred_codec, export_fps, video_crf):
             if cand_opts not in variants:
                 variants.append(cand_opts)
         for opts in variants:
@@ -353,7 +417,7 @@ def open_h264_output_stream(
     stream.pix_fmt = "yuv420p"
     stream.options = {
         "preset": preset,
-        "crf": "23",
+        "crf": crf_str,
         "g": str(rate),
         "threads": str(max(1, int(x264_threads))),
     }
@@ -426,7 +490,7 @@ def format_accel_labels(
     elif process_worker_count > 0:
         zh = f"CPU 多进程 (libx264 · {process_worker_count} 进程)"
         en = f"CPU Multiprocess (libx264 · {process_worker_count} procs)"
-    elif accel_mode == "compat":
+    elif accel_mode in {"compat", "cpu_compat"}:
         zh = "CPU 兼容线程 (libx264)"
         en = "CPU Compat Threads (libx264)"
     else:
@@ -450,65 +514,53 @@ def select_export_execution_plan(
     export_fps: float,
     has_compressed_hdf5_frames: bool = True,
 ) -> dict[str, Any]:
-    """Select adaptive execution plan (multiprocess vs multithread, per-camera GPU vs libx264)."""
-    if accel_mode not in {"auto", "compat"}:
-        raise ValueError("加速模式 accel_mode 必须是 auto 或 compat")
+    """Select adaptive execution plan supporting 4 modes: auto, gpu, cpu_mp, cpu_compat (alias compat)."""
+    raw_mode = str(accel_mode or "auto").strip().lower()
+    if raw_mode not in {"auto", "gpu", "cpu_mp", "cpu_compat", "compat"}:
+        raise ValueError("加速模式 accel_mode 必须是 auto、gpu、cpu_mp 或 cpu_compat")
+    norm_mode = "compat" if raw_mode in {"compat", "cpu_compat"} else raw_mode
 
     cpu_count = max(1, int(os.cpu_count() or 1))
     avail_ram = available_memory_gb()
 
     if effective_mode == "logical" or not cameras:
         zh, en, _, _ = format_accel_labels(
-            accel_mode=accel_mode,
-            effective_mode=effective_mode,
-            codecs={},
-            process_worker_count=0,
+            accel_mode=raw_mode, effective_mode=effective_mode, codecs={}, process_worker_count=0,
         )
         return {
-            "accel_mode": accel_mode,
-            "use_multiprocess": False,
-            "max_process_workers": 0,
+            "accel_mode": raw_mode, "use_multiprocess": False, "max_process_workers": 0,
             "preferred_codec": "copy" if effective_mode == "logical" else "none",
-            "preferred_codecs": {},
-            "preferred_opts": {},
-            "cpu_count": cpu_count,
-            "available_mem_gb": avail_ram,
-            "fallback_reason": None,
-            "preview_label_zh": zh,
-            "preview_label_en": en,
+            "preferred_codecs": {}, "preferred_opts": {}, "cpu_count": cpu_count,
+            "available_mem_gb": avail_ram, "fallback_reason": None,
+            "preview_label_zh": zh, "preview_label_en": en,
         }
 
-    if accel_mode == "compat":
+    if norm_mode == "compat":
         codecs = {cam: "libx264" for cam in cameras}
         zh, en, _, _ = format_accel_labels(
-            accel_mode="compat",
-            effective_mode=effective_mode,
-            codecs=codecs,
-            process_worker_count=0,
+            accel_mode=raw_mode, effective_mode=effective_mode, codecs=codecs, process_worker_count=0,
         )
         return {
-            "accel_mode": "compat",
-            "use_multiprocess": False,
-            "max_process_workers": 0,
-            "preferred_codec": "libx264",
-            "preferred_codecs": codecs,
-            "preferred_opts": {},
-            "cpu_count": cpu_count,
-            "available_mem_gb": avail_ram,
-            "fallback_reason": "user_compat_mode",
-            "preview_label_zh": zh,
-            "preview_label_en": en,
+            "accel_mode": raw_mode, "use_multiprocess": False, "max_process_workers": 0,
+            "preferred_codec": "libx264", "preferred_codecs": codecs, "preferred_opts": {},
+            "cpu_count": cpu_count, "available_mem_gb": avail_ram,
+            "fallback_reason": "user_compat_mode", "preview_label_zh": zh, "preview_label_en": en,
         }
 
-    # Auto mode: probe first-tier GPU encoder per unique camera resolution
+    # Probe first-tier GPU encoder unless user explicitly chose CPU-only multiprocess (cpu_mp)
     preferred_codecs: dict[str, str] = {}
     preferred_opts: dict[str, dict[str, str]] = {}
+    any_gpu = False
     for cam in cameras:
+        if norm_mode == "cpu_mp":
+            preferred_codecs[cam] = "libx264"
+            continue
         w, h = dims_by_cam.get(cam, (640, 480))
         cfg = probe_hardware_h264_config(w, h, export_fps)
         if cfg is not None:
             preferred_codecs[cam] = cfg[0]
             preferred_opts[cam] = cfg[1]
+            any_gpu = True
         else:
             preferred_codecs[cam] = "libx264"
 
@@ -517,42 +569,46 @@ def select_export_execution_plan(
     max_procs = 0
     mp_skip_reason: str | None = None
 
+    if norm_mode == "gpu" and not any_gpu:
+        mp_skip_reason = "gpu_unavailable"
+
     if media_kind == "frames":
-        if not has_compressed_hdf5_frames:
-            mp_skip_reason = "uncompressed_or_predecoded"
-        elif len(cameras) < 2:
-            mp_skip_reason = "single_camera"
-        elif cpu_count < _DEFAULT_MP_MIN_CORES:
-            mp_skip_reason = "low_cpu_cores"
-        elif avail_ram is not None and avail_ram < _DEFAULT_MP_MIN_RAM_GB:
-            mp_skip_reason = "low_available_ram"
-        elif total_frames < mp_min_frames:
-            mp_skip_reason = "small_batch"
+        if norm_mode == "cpu_mp":
+            # User explicitly opted into CPU multiprocess: honor whenever >=2 compressed HDF5 cameras
+            if not has_compressed_hdf5_frames:
+                mp_skip_reason = "uncompressed_or_predecoded"
+            elif len(cameras) < 2:
+                mp_skip_reason = "single_camera"
+            else:
+                use_mp = True
+                max_procs = min(len(cameras), _MAX_CAMERA_PROCESSES, max(2, cpu_count // 2))
         else:
-            use_mp = True
-            max_procs = min(len(cameras), _MAX_CAMERA_PROCESSES, max(2, cpu_count // 2))
+            if not has_compressed_hdf5_frames:
+                mp_skip_reason = mp_skip_reason or "uncompressed_or_predecoded"
+            elif len(cameras) < 2:
+                mp_skip_reason = mp_skip_reason or "single_camera"
+            elif cpu_count < _DEFAULT_MP_MIN_CORES:
+                mp_skip_reason = mp_skip_reason or "low_cpu_cores"
+            elif avail_ram is not None and avail_ram < _DEFAULT_MP_MIN_RAM_GB:
+                mp_skip_reason = mp_skip_reason or "low_available_ram"
+            elif total_frames < mp_min_frames:
+                mp_skip_reason = mp_skip_reason or "small_batch"
+            else:
+                use_mp = True
+                max_procs = min(len(cameras), _MAX_CAMERA_PROCESSES, max(2, cpu_count // 2))
     else:
-        mp_skip_reason = "video_source_threads"
+        mp_skip_reason = mp_skip_reason or "video_source_threads"
 
     zh, en, _, _ = format_accel_labels(
-        accel_mode="auto",
-        effective_mode=effective_mode,
-        codecs=preferred_codecs,
+        accel_mode=raw_mode, effective_mode=effective_mode, codecs=preferred_codecs,
         process_worker_count=max_procs if use_mp else 0,
     )
     primary_codec = preferred_codecs.get(cameras[0], "libx264")
     return {
-        "accel_mode": "auto",
-        "use_multiprocess": use_mp,
-        "max_process_workers": max_procs,
-        "preferred_codec": primary_codec,
-        "preferred_codecs": preferred_codecs,
-        "preferred_opts": preferred_opts,
-        "cpu_count": cpu_count,
-        "available_mem_gb": avail_ram,
-        "fallback_reason": mp_skip_reason,
-        "preview_label_zh": zh,
-        "preview_label_en": en,
+        "accel_mode": raw_mode, "use_multiprocess": use_mp, "max_process_workers": max_procs,
+        "preferred_codec": primary_codec, "preferred_codecs": preferred_codecs,
+        "preferred_opts": preferred_opts, "cpu_count": cpu_count, "available_mem_gb": avail_ram,
+        "fallback_reason": mp_skip_reason, "preview_label_zh": zh, "preview_label_en": en,
     }
 
 
@@ -578,7 +634,7 @@ def build_acceleration_summary(
         backend = "tabular"
     elif process_worker_count > 0:
         backend = "multiprocess"
-    elif plan["accel_mode"] == "compat":
+    elif plan["accel_mode"] in {"compat", "cpu_compat"}:
         backend = "compat_thread"
     else:
         backend = "multithread"

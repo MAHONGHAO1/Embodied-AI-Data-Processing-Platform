@@ -1,5 +1,7 @@
 import type {
+  AccelModeOption,
   BeforeAfterSummary,
+  CacheUsageSummary,
   DatasetInsights,
   DecisionState,
   ExportProgressResponse,
@@ -16,6 +18,7 @@ import type {
   StudioEpisodeSummary,
   StudioHealthResponse,
   StudioRecipe,
+  StudioSettingsResponse,
   SubtaskSegment,
 } from './types';
 
@@ -59,6 +62,25 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 
 export const studioApi = {
   health: () => requestJson<StudioHealthResponse>('/api/studio/health'),
+
+  getSettings: () => requestJson<StudioSettingsResponse>('/api/studio/settings'),
+
+  patchSettings: (payload: Record<string, unknown>) =>
+    requestJson<StudioSettingsResponse>('/api/studio/settings', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  clearCache: () =>
+    requestJson<{ removed: string[]; freed_mb: number; cache: CacheUsageSummary }>('/api/studio/cache/clear', {
+      method: 'POST',
+    }),
+
+  openFolder: (path: string) =>
+    requestJson<{ ok: boolean; path: string; dry_run?: boolean }>('/api/studio/fs/open-folder', {
+      method: 'POST',
+      body: JSON.stringify({ path }),
+    }),
 
   openProgress: () => requestJson<OpenProgressResponse>('/api/studio/open-progress'),
 
@@ -151,7 +173,9 @@ export const studioApi = {
       min_frames?: number;
       skip_short?: boolean;
       val_ratio?: number;
-      accel_mode?: 'auto' | 'compat';
+      accel_mode?: AccelModeOption;
+      video_preset?: 'ultrafast' | 'veryfast' | 'fast';
+      video_crf?: number;
     },
   ) =>
     requestJson<ExportResponse>(
