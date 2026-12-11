@@ -1,5 +1,14 @@
 # 变更记录
 
+## v2.1.1（2026-12-11）· SO(3)/欧拉角/离散通道语义毛刺修复、k-NN 多峰终点分诊与一线环境零干扰兼容
+
+- **算法正确性升级（`channel_semantics.py` + `spike_repair.py` + `outcome_triage.py`）**：
+  - **通道语义分型与几何保真毛刺修复**：新增 [channel_semantics.py](robodata/studio/channel_semantics.py)，对末端四元数 4 维组先做 `q ↔ -q` 半球符号连续性对齐（消除双重覆盖假毛刺）并用真 **SLERP 球面线性插值**严格保持单位模长 `||q|| = 1`；对欧拉角通道做 `±π` 相位解卷绕与最短弧插值；对二值/离散夹爪通道禁止跨态线性插值，杜绝捏造物理上不存在的“半开合”指令；
+  - **多工位/多模态任务终点分诊升级**：[outcome_triage.py](robodata/studio/outcome_triage.py) 的 `terminal_pose_outlier` 从全局单中位数升级为纯 NumPy **k-NN 局部近邻距离**（`k=3`），原生支持双工位/多工位多峰任务（如 80%/20% 非对称分拣），消除合法副工位误报同时保持对真实离群失败的检出能力。
+- **架构命名清洁与一线环境兼容性**：
+  - 消除历史版本号路由命名，将 `router_v18.py`、`router_v19.py`、`router_v20.py` 按领域职责规范重命名为 `router_transforms_batch.py`、`router_catalog_spatial.py`、`router_vlm.py`；
+  - [pyproject.toml](pyproject.toml) 依赖下限放宽至 `numpy>=1.26,<3`、`pyarrow>=16,<26`，`frontend/package.json` 放宽至 `node>=20`；中英 README 首屏优先推荐 `uv tool install "robodata-workbench[all]"` / `pipx` 独立隔离安装，彻底避免冲坏一线 ROS 2 Humble / PyTorch `numpy 1.26` 训练环境。
+
 ## v2.1.0（2026-12-11）· 架构大瘦身、4x/5x 高倍速播放根治与全仓质量门禁升级
 
 - **架构瘦身与死代码清零（净删 `-12,000+` 行）**：

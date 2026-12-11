@@ -390,6 +390,8 @@ def _validate_motion_and_spikes(
     max_step_delta: float,
     add_issue: AddIssueFn,
     ts_at: TsAtFn,
+    *,
+    feature_names: list[str] | None = None,
 ) -> tuple[bool, list[int]]:
     has_motion = False
     spike_frames: list[int] = []
@@ -408,7 +410,7 @@ def _validate_motion_and_spikes(
                 )
             else:
                 has_motion = True
-        spikes = _detect_signal_spikes(mat, max_step_delta=max_step_delta)
+        spikes = _detect_signal_spikes(mat, max_step_delta=max_step_delta, feature_names=feature_names)
         for sp in spikes[:6]:
             r = sp["row_index"]
             spike_frames.append(r)

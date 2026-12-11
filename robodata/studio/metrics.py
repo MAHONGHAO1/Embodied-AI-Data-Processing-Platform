@@ -256,9 +256,15 @@ def analyze_episode_table(
 
     duration_s = _validate_timestamps(ts_arr, row_count, fps, add_issue, ts_at)
     state_mat, action_mat = _validate_vector_columns(columns, add_issue, ts_at)
-    has_motion, spike_frames = _validate_motion_and_spikes(state_mat, action_mat, max_step_delta, add_issue, ts_at)
-    spike_targets = detect_all_spike_targets(state_mat, action_mat, max_step_delta=max_step_delta)
-    repairable_spikes = detect_repairable_spikes(state_mat, action_mat, max_step_delta=max_step_delta)
+    has_motion, spike_frames = _validate_motion_and_spikes(
+        state_mat, action_mat, max_step_delta, add_issue, ts_at, feature_names=feature_names
+    )
+    spike_targets = detect_all_spike_targets(
+        state_mat, action_mat, max_step_delta=max_step_delta, feature_names=feature_names
+    )
+    repairable_spikes = detect_repairable_spikes(
+        state_mat, action_mat, max_step_delta=max_step_delta, feature_names=feature_names
+    )
 
     inspect_prof, idle_sens = _resolve_inspect_profiles(inspect_profile, idle_trim_sensitivity)
     idle = _detect_head_tail_idle(state_mat, action_mat, fps, sensitivity=idle_sens)

@@ -7,16 +7,27 @@ from typing import Any
 
 import numpy as np
 
+from .channel_semantics import (
+    classify_channels,
+    compute_semantic_diffs_and_bridge,
+    interpolate_semantic_frame,
+)
 
-def _detect_signal_spikes(matrix: np.ndarray, max_step_delta: float = 0.0) -> list[dict[str, Any]]:
-    """Detect single-frame glitches and large step jumps across all channels (works on short episodes too)."""
+
+def _detect_signal_spikes(
+    matrix: np.ndarray,
+    max_step_delta: float = 0.0,
+    feature_names: list[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Detect single-frame glitches and large step jumps across all channels (geometry-aware)."""
     n = matrix.shape[0]
     if n < 3:
         return []
     if not np.isfinite(matrix).all():
         return []
 
-    diffs = np.abs(np.diff(matrix, axis=0))  # (n-1, D)
+    semantics = classify_channels(matrix, feature_names)
+    diffs, bridge = compute_semantic_diffs_and_bridge(matrix, semantics)  # (n-1, D), (n-2, D)
     findings: list[dict[str, Any]] = []
 
     # 1. Optional hard absolute step threshold
@@ -37,7 +48,6 @@ def _detect_signal_spikes(matrix: np.ndarray, max_step_delta: float = 0.0) -> li
     if n >= 5:
         in_jump = diffs[:-1]   # (n-2, D): step into frame t
         out_jump = diffs[1:]   # (n-2, D): step out of frame t
-        bridge = np.abs(matrix[2:] - matrix[:-2])  # distance between neighbors t-1 and t+1
         min_edge = np.minimum(in_jump, out_jump)
         bilateral = (min_edge >= 2.5) & (min_edge > np.maximum(bridge * 5.0, 1e-4))
         edge_is_candidate = np.zeros_like(diffs, dtype=bool)
@@ -78,6 +88,7 @@ def detect_all_spike_targets(
     action: np.ndarray | None,
     *,
     max_step_delta: float = 0.0,
+    feature_names: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Return full (untruncated) list of detected spike (column, frame, dims) targets for exact resolution checks."""
     targets: list[dict[str, Any]] = []
@@ -86,7 +97,8 @@ def detect_all_spike_targets(
             continue
         if not np.isfinite(mat).all():
             continue
-        diffs = np.abs(np.diff(mat, axis=0))
+        semantics = classify_channels(mat, feature_names)
+        diffs, bridge = compute_semantic_diffs_and_bridge(mat, semantics)
         row_dims: dict[int, set[int]] = {}
 
         if max_step_delta > 0:
@@ -97,7 +109,6 @@ def detect_all_spike_targets(
         if mat.shape[0] >= 5:
             in_jump = diffs[:-1]
             out_jump = diffs[1:]
-            bridge = np.abs(mat[2:] - mat[:-2])
             min_edge = np.minimum(in_jump, out_jump)
             bilateral = (min_edge >= 2.5) & (min_edge > np.maximum(bridge * 5.0, 1e-4))
             edge_is_candidate = np.zeros_like(diffs, dtype=bool)
@@ -266,23 +277,63 @@ def effective_episode_score_and_grade(
     return ep_score, grade
 
 
+def _collect_safe_repair_dims(
+    mat: np.ndarray,
+    spike_mask: np.ndarray,
+    r: int,
+    semantics: dict[str, Any],
+) -> tuple[list[int], dict[str, Any]]:
+    """Collect isolated single-frame dims safe to repair and attach non-linear geometry metadata."""
+    inner_n = spike_mask.shape[0]
+    row_hits = np.flatnonzero(spike_mask[r])
+    if row_hits.size == 0:
+        return [], {}
+    discrete_dims: set[int] = semantics.get("discrete_dims") or set()
+    safe_set: set[int] = set()
+    for d in row_hits.tolist():
+        prev_bad = bool(r > 0 and spike_mask[r - 1, d])
+        next_bad = bool(r + 1 < inner_n and spike_mask[r + 1, d])
+        if prev_bad or next_bad:
+            continue
+        if d in discrete_dims and abs(float(mat[r, d]) - float(mat[r + 2, d])) > 1e-4:
+            continue
+        safe_set.add(int(d))
+    if not safe_set:
+        return [], {}
+
+    meta: dict[str, Any] = {}
+    hit_quats = [list(g) for g in (semantics.get("quat_groups") or ()) if any(dim in safe_set for dim in g)]
+    if hit_quats:
+        for grp in hit_quats:
+            safe_set.update(grp)
+        meta["quat_groups"] = hit_quats
+    hit_eulers = sorted(d for d in safe_set if d in (semantics.get("euler_dims") or set()))
+    if hit_eulers:
+        meta["euler_dims"] = hit_eulers
+    hit_discrete = sorted(d for d in safe_set if d in discrete_dims)
+    if hit_discrete:
+        meta["discrete_dims"] = hit_discrete
+    return sorted(safe_set), meta
+
+
 def detect_repairable_spikes(
     state: np.ndarray | None,
     action: np.ndarray | None,
     *,
     max_step_delta: float = 0.0,
+    feature_names: list[str] | None = None,
 ) -> list[dict[str, Any]]:
-    """Detect strictly isolated 1-frame impulse spikes safe for linear neighbor interpolation."""
+    """Detect strictly isolated 1-frame impulse spikes safe for geometry-aware neighbor repair."""
     repairs: list[dict[str, Any]] = []
     for col_name, mat in (("observation.state", state), ("action", action)):
         if mat is None or mat.ndim != 2 or mat.shape[0] < 5 or mat.shape[1] == 0:
             continue
         if not np.isfinite(mat).all():
             continue
-        diffs = np.abs(np.diff(mat, axis=0))
+        semantics = classify_channels(mat, feature_names)
+        diffs, bridge = compute_semantic_diffs_and_bridge(mat, semantics)
         in_jump = diffs[:-1]
         out_jump = diffs[1:]
-        bridge = np.abs(mat[2:] - mat[:-2])
         min_edge = np.minimum(in_jump, out_jump)
         bilateral = (min_edge >= 2.5) & (min_edge > np.maximum(bridge * 5.0, 1e-4))
         edge_is_candidate = np.zeros_like(diffs, dtype=bool)
@@ -301,38 +352,53 @@ def detect_repairable_spikes(
         if max_step_delta > 0:
             spike_mask |= bilateral & (min_edge > max_step_delta)
 
-        inner_n = spike_mask.shape[0]
-        for r in range(inner_n):
-            row_hits = np.flatnonzero(spike_mask[r])
-            if row_hits.size == 0:
-                continue
-            safe_dims: list[int] = []
-            for d in row_hits:
-                prev_bad = bool(r > 0 and spike_mask[r - 1, d])
-                next_bad = bool(r + 1 < inner_n and spike_mask[r + 1, d])
-                if not prev_bad and not next_bad:
-                    safe_dims.append(int(d))
+        for r in range(spike_mask.shape[0]):
+            safe_dims, geom_meta = _collect_safe_repair_dims(mat, spike_mask, r, semantics)
             if safe_dims:
                 max_d = max(float(max(in_jump[r, d], out_jump[r, d])) for d in safe_dims)
-                repairs.append({
+                entry: dict[str, Any] = {
                     "column": col_name,
                     "frame": int(r + 1),
                     "dims": safe_dims,
                     "max_delta": round(max_d, 4),
-                })
+                }
+                entry.update(geom_meta)
+                repairs.append(entry)
     return repairs
+
+
+def _merge_item_semantics(base: dict[str, Any], item: dict[str, Any]) -> dict[str, Any]:
+    quat_groups = list(base.get("quat_groups") or [])
+    existing_q = {tuple(g) for g in quat_groups}
+    for raw_g in item.get("quat_groups") or []:
+        if isinstance(raw_g, (list, tuple)) and len(raw_g) == 4:
+            gt = tuple(int(x) for x in raw_g)
+            if gt not in existing_q:
+                quat_groups.append(gt)
+                existing_q.add(gt)
+    euler_dims = set(base.get("euler_dims") or set())
+    for d in item.get("euler_dims") or []:
+        euler_dims.add(int(d))
+    discrete_dims = set(base.get("discrete_dims") or set())
+    for d in item.get("discrete_dims") or []:
+        discrete_dims.add(int(d))
+    return {"quat_groups": quat_groups, "euler_dims": euler_dims, "discrete_dims": discrete_dims}
 
 
 def apply_spike_repairs_to_matrices(
     state: np.ndarray,
     action: np.ndarray,
     repairs: list[dict[str, Any]] | None,
+    *,
+    feature_names: list[str] | None = None,
 ) -> tuple[np.ndarray, np.ndarray, int]:
-    """Return copies of (state, action) with isolated spike frames replaced by neighbor midpoint."""
+    """Return copies of (state, action) with isolated spike frames repaired using channel-aware geometry."""
     if not repairs:
         return state, action, 0
     new_state = np.array(state, copy=True)
     new_action = np.array(action, copy=True)
+    state_sem = classify_channels(state, feature_names)
+    action_sem = classify_channels(action, feature_names)
     repaired_frames: set[tuple[str, int]] = set()
 
     for item in repairs:
@@ -347,24 +413,24 @@ def apply_spike_repairs_to_matrices(
         if not isinstance(dims, list) or not dims:
             continue
         if col == "observation.state":
-            orig, dst = state, new_state
+            orig, dst, base_sem = state, new_state, state_sem
         elif col == "action":
-            orig, dst = action, new_action
+            orig, dst, base_sem = action, new_action, action_sem
         else:
             continue
         if orig.ndim != 2 or frame <= 0 or frame >= orig.shape[0] - 1:
             continue
-        applied_here = False
+        parsed_dims: list[int] = []
         for raw_d in dims:
             try:
-                d = int(raw_d)
+                parsed_dims.append(int(raw_d))
             except (TypeError, ValueError):
                 continue
-            if 0 <= d < orig.shape[1]:
-                mid = 0.5 * (float(orig[frame - 1, d]) + float(orig[frame + 1, d]))
-                if math.isfinite(mid):
-                    dst[frame, d] = np.float32(mid)
-                    applied_here = True
-        if applied_here:
+        sem = _merge_item_semantics(base_sem, item)
+        repaired_vals = interpolate_semantic_frame(orig, frame, parsed_dims, sem)
+        if repaired_vals:
+            for d, val in repaired_vals.items():
+                if math.isfinite(val):
+                    dst[frame, d] = np.float32(val)
             repaired_frames.add((col, frame))
     return new_state, new_action, len(repaired_frames)

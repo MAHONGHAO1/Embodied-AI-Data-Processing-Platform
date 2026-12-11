@@ -18,13 +18,20 @@ Inspect, repair, trim, and merge robot teleoperation datasets locally before bur
 *Held-out pose `#1042` rollout: top row raw dirty (Arm A) and drop-only (Arm D) both fail mid-task; bottom row RoboData auto-rescue (Arm B) and clean ceiling (Arm C) finish the full bimanual transfer.*
 
 ```bash
-pip install "robodata-workbench[all]"
-robodata open demo             # opens a bundled 2.16 MB real SO-101 sample offline
-robodata open /path/to/data    # opens your local folder read-only (never edits source files)
+# Recommended: isolated install (never touches your ROS 2 / PyTorch / numpy 1.26 training env)
+uv tool install "robodata-workbench[all]"   # or: pipx install "robodata-workbench[all]"
+robodata open demo                          # opens a bundled 2.16 MB real SO-101 sample offline
+robodata open /path/to/data                 # opens your local folder read-only (never edits source files)
 ```
 
 <details>
-<summary>Safe merge snippet, optional installs &amp; clean upgrade</summary>
+<summary>pip install, safe merge snippet, optional installs &amp; clean upgrade</summary>
+
+Or install via `pip` inside a dedicated virtualenv (supports `numpy>=1.26,<3` and `pyarrow>=16,<26`):
+
+```bash
+pip install "robodata-workbench[all]"
+```
 
 Merge multi-day LeRobot captures without hitting `lerobot#5576` / `#3177` timestamp errors:
 

@@ -1,6 +1,6 @@
 [project]
 name = "robodata-workbench"
-version = "2.1.0"
+version = "2.1.1"
 description = "Zero-copy embodied AI dataset doctor, visual trimmer, and LeRobot v3.0 refinery (LeRobot, HDF5, RLDS, ROS 2 MCAP, ROS 1 bag)"
 readme = "README.md"
 license = "MIT"
@@ -19,9 +19,9 @@ classifiers = [
   "Topic :: Software Development :: Quality Assurance",
 ]
 dependencies = [
-  "numpy>=2,<3",
+  "numpy>=1.26,<3",
   "pandas>=2.2,<4",
-  "pyarrow>=20,<26",
+  "pyarrow>=16,<26",
   "av>=14,<19",
   "requests>=2.32,<3",
   "pillow>=11,<13",

@@ -18,13 +18,20 @@
 *保留场景 `#1042` 同位姿闭环对比：上排原始脏数据（Arm A）与有问题直接删（Arm D）双双失败；下排 RoboData 自动修复（Arm B）与纯净上限（Arm C）顺利完成双臂交接。*
 
 ```bash
-pip install "robodata-workbench[all]"
-robodata open demo             # 离线打开内置 2.16 MB 真实 SO-101 双摄样本
-robodata open /path/to/data    # 只读打开你自己的目录，绝不改源文件
+# 推荐：独立隔离工具安装（绝不干扰你现有的 ROS 2 / PyTorch / numpy 1.26 训练环境）
+uv tool install "robodata-workbench[all]"   # 或：pipx install "robodata-workbench[all]"
+robodata open demo                          # 离线打开内置 2.16 MB 真实 SO-101 双摄样本
+robodata open /path/to/data                 # 只读打开你自己的目录，绝不改源文件
 ```
 
 <details>
-<summary>多天合并命令、精简安装与干净升级</summary>
+<summary>pip 安装、多天合并命令、精简安装与干净升级</summary>
+
+若需用 `pip` 安装，建议在独立虚拟环境中执行（兼容 `numpy>=1.26,<3` 与 `pyarrow>=16,<26`）：
+
+```bash
+pip install "robodata-workbench[all]"
+```
 
 安全合并不同天采的 LeRobot 数据（规避 `lerobot#5576`、`#3177` 时间戳报错）：
 

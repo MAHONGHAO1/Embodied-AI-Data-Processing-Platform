@@ -21,7 +21,7 @@ from .exporters_extra import export_dataset_multiformat
 from .fs import is_remote_browse_allowed, normalize_user_path, reject_unc_path
 from .settings import resolve_default_export_root
 
-router_v18 = APIRouter(prefix="/api/studio", tags=["studio-v18"])
+router_transforms_batch = APIRouter(prefix="/api/studio", tags=["studio-transforms-batch"])
 
 
 def _check_local_path_allowed(raw: str | None) -> Path:
@@ -67,7 +67,7 @@ class BatchTemplateValidateRequest(BaseModel):
     template: dict[str, Any]
 
 
-@router_v18.post("/sessions/{session_id}/export-advanced")
+@router_transforms_batch.post("/sessions/{session_id}/export-advanced")
 async def export_advanced_endpoint(session_id: str, request: AdvancedExportRequest):
     manager = get_studio_manager()
     try:
@@ -132,12 +132,12 @@ async def export_advanced_endpoint(session_id: str, request: AdvancedExportReque
         raise HTTPException(status_code=422, detail=explain_error(exc)) from exc
 
 
-@router_v18.get("/batch-queue/template-default")
+@router_transforms_batch.get("/batch-queue/template-default")
 def get_default_batch_template():
     return {"template": default_batch_template()}
 
 
-@router_v18.post("/batch-queue/template-validate")
+@router_transforms_batch.post("/batch-queue/template-validate")
 def validate_batch_template(request: BatchTemplateValidateRequest):
     try:
         return {"template": normalize_batch_template(request.template)}
@@ -145,7 +145,7 @@ def validate_batch_template(request: BatchTemplateValidateRequest):
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-@router_v18.post("/batch-queue/start")
+@router_transforms_batch.post("/batch-queue/start")
 def start_batch_queue(request: BatchQueueStartRequest):
     if not is_remote_browse_allowed():
         raise HTTPException(status_code=403, detail="远程监听模式下默认禁止启动服务端本地路径批处理队列")
@@ -161,12 +161,12 @@ def start_batch_queue(request: BatchQueueStartRequest):
         raise HTTPException(status_code=422, detail=explain_error(exc)) from exc
 
 
-@router_v18.get("/batch-queue")
+@router_transforms_batch.get("/batch-queue")
 def list_batch_queue():
     return {"jobs": get_batch_queue_manager().list_jobs()}
 
 
-@router_v18.get("/batch-queue/{job_id}")
+@router_transforms_batch.get("/batch-queue/{job_id}")
 def get_batch_queue_job(job_id: str):
     try:
         return get_batch_queue_manager().get_job(job_id)
@@ -174,7 +174,7 @@ def get_batch_queue_job(job_id: str):
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
-@router_v18.post("/batch-queue/{job_id}/cancel")
+@router_transforms_batch.post("/batch-queue/{job_id}/cancel")
 def cancel_batch_queue_job(job_id: str):
     try:
         return get_batch_queue_manager().cancel_job(job_id)

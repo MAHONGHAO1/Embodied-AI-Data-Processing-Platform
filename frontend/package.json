@@ -1,10 +1,10 @@
 {
   "name": "robodata-workbench-ui",
   "private": true,
-  "version": "2.1.0",
+  "version": "2.1.1",
   "type": "module",
   "engines": {
-    "node": ">=24 <25"
+    "node": ">=20"
   },
   "scripts": {
     "dev": "vite --host 127.0.0.1",

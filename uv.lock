@@ -1020,7 +1020,7 @@ wheels = [
 
 [[package]]
 name = "robodata-workbench"
-version = "2.1.0"
+version = "2.1.1"
 source = { editable = "." }
 dependencies = [
     { name = "av", version = "17.1.0", source = { registry = "https://mirrors.aliyun.com/pypi/simple" }, marker = "python_full_version < '3.11'" },
@@ -1075,10 +1075,10 @@ requires-dist = [
     { name = "mcap", marker = "extra == 'formats'", specifier = ">=1.2,<2" },
     { name = "mcap-ros2-support", marker = "extra == 'all'", specifier = ">=0.5,<1" },
     { name = "mcap-ros2-support", marker = "extra == 'formats'", specifier = ">=0.5,<1" },
-    { name = "numpy", specifier = ">=2,<3" },
+    { name = "numpy", specifier = ">=1.26,<3" },
     { name = "pandas", specifier = ">=2.2,<4" },
     { name = "pillow", specifier = ">=11,<13" },
-    { name = "pyarrow", specifier = ">=20,<26" },
+    { name = "pyarrow", specifier = ">=16,<26" },
     { name = "python-multipart", marker = "extra == 'all'", specifier = ">=0.0.20,<1" },
     { name = "python-multipart", marker = "extra == 'web'", specifier = ">=0.0.20,<1" },
     { name = "requests", specifier = ">=2.32,<3" },

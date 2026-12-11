@@ -21,7 +21,7 @@ from .vlm_engine import (
     vlm_triage_episode,
 )
 
-router_v20 = APIRouter(prefix="/api/studio", tags=["studio-v20"])
+router_vlm = APIRouter(prefix="/api/studio", tags=["studio-vlm"])
 logger = get_studio_logger(__name__)
 _VLM_CONCURRENCY = threading.BoundedSemaphore(4)
 
@@ -70,7 +70,7 @@ def _sample_episode_keyframes(session_id: str, episode_index: int, camera: str |
     return frames, valid_indices
 
 
-@router_v20.post("/vlm/test")
+@router_vlm.post("/vlm/test")
 async def test_vlm_endpoint():
     if not is_remote_browse_allowed():
         raise HTTPException(status_code=403, detail="远程监听模式下默认禁止触发服务端对外 VLM 探测")
@@ -82,7 +82,7 @@ async def test_vlm_endpoint():
         raise HTTPException(status_code=422, detail=explain_error(exc)) from exc
 
 
-@router_v20.post("/sessions/{session_id}/vlm/triage")
+@router_vlm.post("/sessions/{session_id}/vlm/triage")
 async def vlm_triage_endpoint(session_id: str, request: VlmEpisodeRequest):
     manager = get_studio_manager()
     try:
@@ -118,7 +118,7 @@ async def vlm_triage_endpoint(session_id: str, request: VlmEpisodeRequest):
         raise HTTPException(status_code=422, detail=explain_error(exc)) from exc
 
 
-@router_v20.post("/sessions/{session_id}/vlm/auto-segment")
+@router_vlm.post("/sessions/{session_id}/vlm/auto-segment")
 async def vlm_auto_segment_endpoint(session_id: str, request: VlmEpisodeRequest):
     manager = get_studio_manager()
     try:
@@ -158,7 +158,7 @@ async def vlm_auto_segment_endpoint(session_id: str, request: VlmEpisodeRequest)
         raise HTTPException(status_code=422, detail=explain_error(exc)) from exc
 
 
-@router_v20.post("/sessions/{session_id}/vlm/search")
+@router_vlm.post("/sessions/{session_id}/vlm/search")
 def vlm_search_endpoint(session_id: str, request: VlmSearchRequest):
     manager = get_studio_manager()
     try:

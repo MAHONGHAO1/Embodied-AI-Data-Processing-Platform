@@ -18,7 +18,7 @@ from .fs import is_remote_browse_allowed
 from .metrics import apply_spike_repairs_to_matrices
 from .spatial_viz import apply_depth_colormap_jpeg, extract_episode_trajectory_3d
 
-router_v19 = APIRouter(prefix="/api/studio", tags=["studio-v19"])
+router_catalog_spatial = APIRouter(prefix="/api/studio", tags=["studio-catalog-spatial"])
 
 _COLORMAP_CACHE_LOCK = threading.Lock()
 _COLORMAP_CACHE: OrderedDict[tuple[str, int, str, int, str], bytes] = OrderedDict()
@@ -41,7 +41,7 @@ class CatalogTagsRequest(BaseModel):
     tags: list[str] = Field(default_factory=list, max_length=64)
 
 
-@router_v19.get("/sessions/{session_id}/episodes/{episode_index}/trajectory3d")
+@router_catalog_spatial.get("/sessions/{session_id}/episodes/{episode_index}/trajectory3d")
 def get_episode_trajectory_3d(
     session_id: str,
     episode_index: int,
@@ -144,7 +144,7 @@ def _render_colormap_cached(
     return out_jpeg
 
 
-@router_v19.get("/sessions/{session_id}/episodes/{episode_index}/frame-colormap")
+@router_catalog_spatial.get("/sessions/{session_id}/episodes/{episode_index}/frame-colormap")
 async def get_colormap_frame(
     session_id: str,
     episode_index: int,
@@ -161,7 +161,7 @@ async def get_colormap_frame(
     return Response(content=out_jpeg, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=30"})
 
 
-@router_v19.post("/catalog/scan")
+@router_catalog_spatial.post("/catalog/scan")
 async def scan_catalog_endpoint(request: CatalogScanRequest):
     _require_catalog_access()
     try:
@@ -177,7 +177,7 @@ async def scan_catalog_endpoint(request: CatalogScanRequest):
         raise HTTPException(status_code=422, detail=explain_error(exc)) from exc
 
 
-@router_v19.get("/catalog")
+@router_catalog_spatial.get("/catalog")
 def list_catalog_endpoint(
     q: str = "",
     fmt: str = "",
@@ -188,7 +188,7 @@ def list_catalog_endpoint(
     return list_catalog(query=q, fmt=fmt, kind=kind, tag=tag)
 
 
-@router_v19.patch("/catalog/{asset_id}/tags")
+@router_catalog_spatial.patch("/catalog/{asset_id}/tags")
 def update_catalog_tags_endpoint(asset_id: str, request: CatalogTagsRequest):
     _require_catalog_access()
     try:
@@ -197,7 +197,7 @@ def update_catalog_tags_endpoint(asset_id: str, request: CatalogTagsRequest):
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
-@router_v19.delete("/catalog/{asset_id}")
+@router_catalog_spatial.delete("/catalog/{asset_id}")
 def delete_catalog_asset_endpoint(asset_id: str):
     _require_catalog_access()
     try:

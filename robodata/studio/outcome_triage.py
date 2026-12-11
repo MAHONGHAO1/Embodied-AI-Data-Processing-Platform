@@ -159,11 +159,28 @@ def _build_episode_kinematic_record(
 
 
 def _compute_terminal_consensus(valid_group: list[dict[str, Any]]) -> dict[str, Any]:
-    if len(valid_group) < 4 or len({r["s_dim"] for r in valid_group}) != 1:
+    """Local k-NN terminal-pose consensus supporting multi-modal (e.g. multi-bin) tasks."""
+    n = len(valid_group)
+    if n < 4 or len({r["s_dim"] for r in valid_group}) != 1:
         return {"tight": False, "term_dists": {}, "med_dist": 0.0, "mad_dist": 0.0, "med_path": 0.0}
     term_mat = np.vstack([r["terminal_pose"] for r in valid_group])
-    centroid = np.median(term_mat, axis=0)
-    dists_arr = np.linalg.norm(term_mat - centroid[None, :], axis=1)
+    # Cap reference pool for O(n) memory on huge cohorts while preserving exact distances on <= 512 eps
+    if n <= 512:
+        ref_mat = term_mat
+        same_pool = True
+    else:
+        step = max(1, n // 512)
+        ref_mat = term_mat[::step]
+        same_pool = False
+    k = min(3, ref_mat.shape[0] - (1 if same_pool else 0))
+    dists_arr = np.empty(n, dtype=np.float64)
+    for i in range(n):
+        d_vec = np.linalg.norm(ref_mat - term_mat[i], axis=1)
+        if same_pool:
+            d_vec[i] = np.inf
+        nearest = np.partition(d_vec, k - 1)[:k]
+        dists_arr[i] = float(np.median(nearest))
+
     med_dist = float(np.median(dists_arr))
     mad_dist = float(np.median(np.abs(dists_arr - med_dist)))
     med_path = float(np.median([r["path_len"] for r in valid_group]))
