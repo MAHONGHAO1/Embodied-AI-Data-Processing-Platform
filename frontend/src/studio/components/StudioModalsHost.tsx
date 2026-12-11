@@ -9,6 +9,7 @@ import type {
   SubtaskSegment,
 } from '../types';
 import { MappingModal } from './MappingModal';
+import type { SettingsTab } from './SettingsModal';
 
 const AssetLibraryModal = lazy(() => import('./AssetLibraryModal').then((m) => ({ default: m.AssetLibraryModal })));
 const BatchPipelineModal = lazy(() => import('./BatchPipelineModal').then((m) => ({ default: m.BatchPipelineModal })));
@@ -39,6 +40,7 @@ interface StudioModalsHostProps {
   exportModal: boolean;
   setExportModal: (v: boolean) => void;
   settingsModal: boolean;
+  settingsInitialTab?: SettingsTab;
   setSettingsModal: (v: boolean) => void;
   relabelModal: boolean;
   setRelabelModal: (v: boolean) => void;
@@ -81,6 +83,7 @@ export function StudioModalsHost({
   exportModal,
   setExportModal,
   settingsModal,
+  settingsInitialTab = 'general',
   setSettingsModal,
   relabelModal,
   setRelabelModal,
@@ -151,6 +154,8 @@ export function StudioModalsHost({
             onOpenChange={setSettingsModal}
             theme={theme}
             browseEnabled={browseEnabled}
+            initialTab={settingsInitialTab}
+            featureNames={session?.feature_names}
             onToggleTheme={onToggleTheme}
             onSettingsSaved={onSettingsSaved}
           />

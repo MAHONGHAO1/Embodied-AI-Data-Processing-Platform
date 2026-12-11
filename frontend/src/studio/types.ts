@@ -10,7 +10,7 @@ export interface SubtaskSegment {
 export interface StudioIssue {
   rule: string;
   label: string;
-  severity: 'error' | 'warning';
+  severity: 'error' | 'warning' | 'info';
   message: string;
   frame_index: number | null;
   timestamp: number | null;
@@ -49,7 +49,9 @@ export interface StudioMetrics {
   lag_frames?: number;
   lag_ms?: number;
   lag_flagged?: boolean;
+  lag_is_hardware_characteristic?: boolean;
   suggested_lag_shift?: number;
+  custom_rule_violations?: number;
   tracking_nrmse?: number;
   stall_runs?: Array<{ start_frame: number; end_frame: number; length: number }>;
   stall_flagged?: boolean;
@@ -243,6 +245,29 @@ export interface FormatProbe {
   saved_mapping?: FieldMapping;
 }
 
+export interface RecipeHandoffStatus {
+  has_sidecar: boolean;
+  sidecar_path?: string | null;
+  source: 'local' | 'sidecar_auto' | 'conflict_pending' | 'synced' | 'imported';
+  sidecar_updated_at?: string | null;
+  local_updated_at?: string | null;
+  conflict?: {
+    sidecar_updated_at?: string | null;
+    local_updated_at?: string | null;
+    sidecar_recipe: StudioRecipe;
+  } | null;
+}
+
+export interface SaveSidecarResponse {
+  saved: boolean;
+  readonly_fallback: boolean;
+  sidecar_path: string | null;
+  updated_at?: string;
+  message: string;
+  recipe: StudioRecipe;
+  recipe_handoff: RecipeHandoffStatus;
+}
+
 export interface StudioSessionSnapshot {
   status?: 'ready';
   session_id: string;
@@ -261,6 +286,7 @@ export interface StudioSessionSnapshot {
   deep_scan: DeepScanStatus;
   episodes: StudioEpisodeSummary[];
   recipe: StudioRecipe;
+  recipe_handoff?: RecipeHandoffStatus;
   summary: BeforeAfterSummary;
 }
 
@@ -371,6 +397,31 @@ export interface TimestampVerification {
 
 export type AccelModeOption = 'auto' | 'gpu' | 'cpu_mp' | 'cpu_compat' | 'compat';
 
+export interface CustomChannelBound {
+  channel: string;
+  min: number | null;
+  max: number | null;
+  target: 'both' | 'state' | 'action';
+}
+
+export interface CustomTeamRules {
+  enabled: boolean;
+  min_duration_s: number | null;
+  max_duration_s: number | null;
+  min_frames: number | null;
+  max_frames: number | null;
+  required_cameras: string[];
+  channel_bounds: CustomChannelBound[];
+}
+
+export interface DesktopShortcutResponse {
+  ok: boolean;
+  os_family: 'windows' | 'macos' | 'linux';
+  shortcut_path: string;
+  launcher_path: string;
+  desktop_dir: string;
+}
+
 export interface StudioSettings {
   accel_mode: AccelModeOption;
   video_preset: 'ultrafast' | 'veryfast' | 'fast';
@@ -392,6 +443,8 @@ export interface StudioSettings {
   vlm_model?: string;
   vlm_api_key_set?: boolean;
   vlm_api_key_masked?: string;
+  custom_rules?: CustomTeamRules;
+  active_custom_rules_count?: number;
 }
 
 export interface HardwareProfile {

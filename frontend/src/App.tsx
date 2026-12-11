@@ -3,6 +3,9 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { studioApi } from './studio/api';
 import { I18nProvider, useI18n } from './studio/i18n';
 import { ProWorkbenchShell } from './studio/components/ProWorkbenchShell';
+import { StudioGlobalNoticeBar } from './studio/components/RecipeHandoffPopover';
+import { EMPTY_CUSTOM_RULES } from './studio/components/SettingsCustomRulesTab';
+import type { SettingsTab } from './studio/components/SettingsModal';
 import { SimpleTopBar } from './studio/components/SimpleTopBar';
 import { StepAnnotatePage } from './studio/components/StepAnnotatePage';
 import { StepExportPage } from './studio/components/StepExportPage';
@@ -64,6 +67,8 @@ function StudioWorkbench() {
   const [vlmModal, setVlmModal] = useState<boolean>(false);
   const [relabelModal, setRelabelModal] = useState<boolean>(false);
   const [settingsModal, setSettingsModal] = useState<boolean>(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>('general');
+  const [conflictDismissedFor, setConflictDismissedFor] = useState<string | null>(null);
   const [globalSettings, setGlobalSettings] = useState<StudioSettings | null>(null);
   const [defaultExportRoot, setDefaultExportRoot] = useState<string>('~/.cache/robodata/exports');
   const [appVersion, setAppVersion] = useState<string>('2.0.1');
@@ -185,6 +190,33 @@ function StudioWorkbench() {
     onSetDecision: cur.handleSetDecision,
   });
 
+  const openSettingsModal = useCallback((tab: SettingsTab = 'general') => {
+    setSettingsInitialTab(tab);
+    setSettingsModal(true);
+  }, []);
+
+  const activeCustomRulesCount =
+    globalSettings?.active_custom_rules_count ??
+    (globalSettings?.custom_rules?.enabled
+      ? (globalSettings.custom_rules.min_duration_s != null || globalSettings.custom_rules.max_duration_s != null ? 1 : 0) +
+        (globalSettings.custom_rules.min_frames != null || globalSettings.custom_rules.max_frames != null ? 1 : 0) +
+        ((globalSettings.custom_rules.required_cameras?.length ?? 0) > 0 ? 1 : 0) +
+        (globalSettings.custom_rules.channel_bounds?.length ?? 0)
+      : 0);
+
+  const handleDisableCustomRules = useCallback(async () => {
+    try {
+      const res = await studioApi.patchSettings({
+        custom_rules: { ...(globalSettings?.custom_rules ?? EMPTY_CUSTOM_RULES), enabled: false },
+      });
+      setGlobalSettings(res.settings);
+      await cur.refreshSessionSnapshot();
+      showToast(tr('已关闭自定义检查规矩并重新打分', 'Disabled custom rules and re-scored'));
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : tr('关闭自定义规矩失败', 'Failed to disable custom rules'));
+    }
+  }, [globalSettings, cur.refreshSessionSnapshot, showToast, tr]);
+
   const handleOpenVideoReview = useCallback(
     (preset: ReviewPresetFilter, jumpEpisode?: number) => {
       setReviewPreset(preset);
@@ -199,7 +231,7 @@ function StudioWorkbench() {
               ? session.episodes.find((e) => isEpisodeTrimCandidate(e))
               : preset === 'good'
                 ? session.episodes.find((e) => e.grade === 'good')
-                : session.episodes.find((e) => e.issues.length > 0) ?? session.episodes[0];
+                : session.episodes.find((e) => e.issues.some((i) => i.severity !== 'info')) ?? session.episodes[0];
         if (match) cur.selectEpisode(match.episode_index);
       }
       setWizardStep(2);
@@ -232,7 +264,26 @@ function StudioWorkbench() {
             onOpenBatchClick={openBatchModal}
             onOpenCatalogClick={() => setCatalogModal(true)}
             onOpenVlmClick={() => setVlmModal(true)}
-            onOpenSettingsClick={() => setSettingsModal(true)}
+            onOpenSettingsClick={() => openSettingsModal('general')}
+            onSaveSidecar={cur.handleSaveRecipeSidecar}
+            onImportRecipe={cur.handleImportRecipe}
+            onDownloadRecipe={cur.handleDownloadRecipe}
+          />
+
+          <StudioGlobalNoticeBar
+            session={session}
+            conflictDismissedFor={conflictDismissedFor}
+            activeCustomRulesCount={activeCustomRulesCount}
+            onAcceptSidecarConflict={async (recipe) => {
+              await cur.handleImportRecipe(recipe);
+              if (session) setConflictDismissedFor(session.session_id);
+            }}
+            onKeepLocalConflict={() => {
+              if (session) setConflictDismissedFor(session.session_id);
+              showToast(tr('已保留本机之前的筛选进度', 'Kept your local curation progress'));
+            }}
+            onOpenCustomRulesSettings={() => openSettingsModal('custom_rules')}
+            onDisableCustomRules={handleDisableCustomRules}
           />
 
           {wizardStep === 1 || !session ? (
@@ -374,7 +425,7 @@ function StudioWorkbench() {
               onAlignTailMismatches={cur.handleAlignTailMismatches}
               onResetAll={() => void cur.handleBatchAction('reset_all')}
               onOpenExportedDataset={(outDir) => void cur.handleOpenDataset({ kind: 'local', path: outDir })}
-              onOpenSettingsClick={() => setSettingsModal(true)}
+              onOpenSettingsClick={() => openSettingsModal('general')}
               onBack={() => setWizardStep(3)}
             />
           )}
@@ -405,11 +456,30 @@ function StudioWorkbench() {
                 : undefined
             }
             onOpenExportClick={() => setExportModal(true)}
-            onOpenSettingsClick={() => setSettingsModal(true)}
+            onOpenSettingsClick={() => openSettingsModal('general')}
             inspectorOpen={inspectorOpen}
             onToggleInspector={() => setInspectorOpen((v) => !v)}
             canUndo={cur.canUndo}
             onUndo={cur.handleUndo}
+            onSaveSidecar={cur.handleSaveRecipeSidecar}
+            onImportRecipe={cur.handleImportRecipe}
+            onDownloadRecipe={cur.handleDownloadRecipe}
+          />
+
+          <StudioGlobalNoticeBar
+            session={session}
+            conflictDismissedFor={conflictDismissedFor}
+            activeCustomRulesCount={activeCustomRulesCount}
+            onAcceptSidecarConflict={async (recipe) => {
+              await cur.handleImportRecipe(recipe);
+              if (session) setConflictDismissedFor(session.session_id);
+            }}
+            onKeepLocalConflict={() => {
+              if (session) setConflictDismissedFor(session.session_id);
+              showToast(tr('已保留本机之前的筛选进度', 'Kept your local curation progress'));
+            }}
+            onOpenCustomRulesSettings={() => openSettingsModal('custom_rules')}
+            onDisableCustomRules={handleDisableCustomRules}
           />
 
           <ProWorkbenchShell
@@ -492,6 +562,7 @@ function StudioWorkbench() {
         exportModal={exportModal}
         setExportModal={setExportModal}
         settingsModal={settingsModal}
+        settingsInitialTab={settingsInitialTab}
         setSettingsModal={setSettingsModal}
         relabelModal={relabelModal}
         setRelabelModal={setRelabelModal}
@@ -528,6 +599,7 @@ function StudioWorkbench() {
             hadSavedUiModeRef.current = false;
             setUiMode(res.settings.default_ui_mode);
           }
+          void cur.refreshSessionSnapshot();
           showToast(tr('全局设置已保存', 'Global settings saved'));
         }}
         onJumpToEpisodeFrame={(epIdx, frameIdx) => {

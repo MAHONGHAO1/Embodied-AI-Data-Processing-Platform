@@ -35,6 +35,8 @@ test.describe('Live Backend End-to-End Smoke (Zero Mocks)', () => {
     await page.getByRole('button', { name: '全局设置' }).click();
     await expect(page.getByTestId('settings-tab-general')).toBeVisible();
     await expect(page.getByText(/本机硬件自检/)).toBeVisible();
+    await page.getByTestId('settings-tab-custom-rules').click();
+    await expect(page.getByTestId('custom-rules-enabled-checkbox')).toBeVisible();
     await page.getByTestId('settings-tab-advanced').click();
     await expect(page.getByText(/质检阈值与视频编码参数/)).toBeVisible();
     await expect(page.getByText(/HuggingFace 镜像与凭证/)).toBeVisible();
@@ -52,9 +54,11 @@ test.describe('Live Backend End-to-End Smoke (Zero Mocks)', () => {
     await page.getByRole('button', { name: /切换语言|Switch language/ }).click();
     await expect(page.getByTestId('toolbox-trigger')).toContainText('工具箱');
 
-    // 4. Load real built-in Demo via live FastAPI backend
+    // 4. Load real built-in Demo via live FastAPI backend & verify v2.3 cohort hardware lag notice + Share Progress trigger
     await page.getByRole('button', { name: /一键体验演示数据/ }).click();
     await expect(page.getByText('四维具身数据健康评分')).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId('hardware-lag-info-banner')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId('recipe-handoff-trigger')).toBeVisible();
 
     // 5. Navigate to Step 4 Export and trigger a real logical export to a temp folder
     await page.getByRole('button', { name: /终检导出/ }).click();

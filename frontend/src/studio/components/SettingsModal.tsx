@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, Loader2, SlidersHorizontal, Sparkles, Zap } from 'lucide-react';
+import { CheckCircle2, Loader2, ShieldCheck, SlidersHorizontal, Sparkles, Zap } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../components/ui/dialog';
 import { cn } from '../../lib/utils';
@@ -8,15 +8,18 @@ import { useI18n } from '../i18n';
 import type { RobotProfileItem, StudioSettings, StudioSettingsResponse } from '../types';
 import { DirectoryBrowserModal } from './DirectoryBrowserModal';
 import { SettingsAdvancedTab } from './SettingsAdvancedTab';
+import { SettingsCustomRulesTab } from './SettingsCustomRulesTab';
 import { SettingsGeneralTab } from './SettingsGeneralTab';
 
-type SettingsTab = 'general' | 'advanced';
+export type SettingsTab = 'general' | 'custom_rules' | 'advanced';
 
 interface SettingsModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   theme: 'dark' | 'light';
   browseEnabled?: boolean;
+  initialTab?: SettingsTab;
+  featureNames?: string[];
   onToggleTheme: () => void;
   onSettingsSaved: (resp: StudioSettingsResponse) => void;
 }
@@ -26,11 +29,13 @@ export function SettingsModal({
   onOpenChange,
   theme,
   browseEnabled = true,
+  initialTab = 'general',
+  featureNames = [],
   onToggleTheme,
   onSettingsSaved,
 }: SettingsModalProps) {
   const { t } = useI18n();
-  const [tab, setTab] = useState<SettingsTab>('general');
+  const [tab, setTab] = useState<SettingsTab>(initialTab);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [clearing, setClearing] = useState(false);
@@ -47,6 +52,7 @@ export function SettingsModal({
 
   useEffect(() => {
     if (!open) return;
+    setTab(initialTab);
     let alive = true;
     setLoading(true);
     setError('');
@@ -149,6 +155,7 @@ export function SettingsModal({
         vlm_enabled: Boolean(draft.vlm_enabled),
         vlm_base_url: (draft.vlm_base_url || '').trim(),
         vlm_model: (draft.vlm_model || '').trim(),
+        ...(draft.custom_rules ? { custom_rules: draft.custom_rules } : {}),
         ...(hfTokenInput.trim() ? { hf_token: hfTokenInput.trim() } : {}),
         ...(vlmKeyInput.trim() ? { vlm_api_key: vlmKeyInput.trim() } : {}),
       };
@@ -264,6 +271,20 @@ export function SettingsModal({
                 </button>
                 <button
                   type="button"
+                  data-testid="settings-tab-custom-rules"
+                  onClick={() => setTab('custom_rules')}
+                  className={cn(
+                    'flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition-colors cursor-pointer',
+                    tab === 'custom_rules'
+                      ? 'bg-indigo-600 text-white dark:bg-indigo-500'
+                      : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]',
+                  )}
+                >
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  <span>{t('自定义规矩', 'Custom Rules')}</span>
+                </button>
+                <button
+                  type="button"
                   data-testid="settings-tab-advanced"
                   onClick={() => setTab('advanced')}
                   className={cn(
@@ -307,6 +328,20 @@ export function SettingsModal({
                     onOpenBrowse={() => setBrowseOpen(true)}
                     theme={theme}
                     onToggleTheme={onToggleTheme}
+                  />
+                ) : tab === 'custom_rules' ? (
+                  <SettingsCustomRulesTab
+                    draft={draft}
+                    setDraft={setDraft}
+                    featureNames={featureNames}
+                    onNotice={(m) => {
+                      setError('');
+                      setNotice(m);
+                    }}
+                    onError={(m) => {
+                      setNotice('');
+                      setError(m);
+                    }}
                   />
                 ) : (
                   <SettingsAdvancedTab

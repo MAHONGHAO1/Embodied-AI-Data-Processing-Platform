@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   ArrowRight,
   Film,
+  Info,
   Loader2,
   RotateCcw,
   Scissors,
@@ -130,11 +132,13 @@ export function StepInspectOverview({
     return count;
   }, [dropBad, repairSpikes, session.episodes, session.recipe]);
 
+  const effectiveAlignLag = alignLag && stats.lagUnappliedCount > 0;
+
   const nothingLeftToAutoFix =
     (!dropBad || projectedDropCount === 0) &&
     (!trimIdle || stats.trimUnappliedCount === 0) &&
     (!repairSpikes || stats.spikeRepairUnappliedCount === 0) &&
-    (!alignLag || stats.lagUnappliedCount === 0) &&
+    (!effectiveAlignLag || stats.lagUnappliedCount === 0) &&
     (!smoothJerk || stats.smoothUnappliedCount === 0);
 
   const pendingDropRatio =
@@ -144,7 +148,7 @@ export function StepInspectOverview({
     setConfirmMassDrop(false);
     if (dropBad) setDidAutoDrop(true);
     setNewlyFoundAlert(0);
-    await onAutoClean({ dropBad, trimIdle, repairSpikes, alignLag, smoothJerk });
+    await onAutoClean({ dropBad, trimIdle, repairSpikes, alignLag: effectiveAlignLag, smoothJerk });
   };
 
   const handleRunAutoClean = async () => {
@@ -249,6 +253,43 @@ export function StepInspectOverview({
               onClick={() => void handleDropNewlyFound()}
             >
               {t('一并剔除', 'Drop All')}
+            </Button>
+          </div>
+        )}
+
+        {/* Gentle Blue Hardware Characteristic Notice (Uniform 2-4f Servo Delay — No Score Penalty) */}
+        {stats.hardwareLagCount > 0 && (
+          <div
+            data-testid="hardware-lag-info-banner"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-300/80 bg-sky-50/80 px-3.5 py-2.5 text-xs text-sky-900 dark:border-sky-500/40 dark:bg-sky-500/10 dark:text-sky-200"
+          >
+            <div className="flex items-center gap-2 font-medium">
+              <Info className="h-4 w-4 shrink-0 text-sky-600 dark:text-sky-400" />
+              <span>
+                {t(
+                  `机型特性提示：检测到全批稳定存在约 ${stats.hardwareLagFrames} 帧（约 0.1 秒）马达轻微跟随延迟，属于该硬件正常体质，未扣健康分。`,
+                  `Hardware Characteristic: Uniform ~${stats.hardwareLagFrames}-frame (~0.1s) follower servo delay detected across batch (normal hardware behavior, no score penalty).`,
+                )}
+              </span>
+            </div>
+            <Button
+              variant="outline"
+              size="xs"
+              data-testid="align-hardware-lag-btn"
+              disabled={busy}
+              onClick={() =>
+                void onAutoClean({
+                  dropBad: false,
+                  trimIdle: false,
+                  repairSpikes: false,
+                  alignLag: true,
+                  smoothJerk: false,
+                })
+              }
+              className="gap-1 border-sky-400/50"
+            >
+              <Activity className="h-3 w-3 text-sky-600 dark:text-sky-400" />
+              <span>{t(`可选：一键对齐延迟 (${stats.hardwareLagCount})`, `Optional: Align Lag (${stats.hardwareLagCount})`)}</span>
             </Button>
           </div>
         )}

@@ -9,6 +9,7 @@ import type {
   DatasetInsights,
   DecisionState,
   DeepVisualScanResponse,
+  DesktopShortcutResponse,
   ExportFormatOption,
   ExportProgressResponse,
   ExportResponse,
@@ -21,6 +22,7 @@ import type {
   OpenProgressResponse,
   RecentDatasetEntry,
   RobotProfileItem,
+  SaveSidecarResponse,
   SmoothConfig,
   SpikeRepairEntry,
   StudioEpisodeDetail,
@@ -355,6 +357,26 @@ export const studioApi = {
     requestJson<MergeRunResponse>('/api/studio/merge/run', {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+
+  saveRecipeSidecar: (sessionId: string) =>
+    requestJson<SaveSidecarResponse>(
+      `/api/studio/sessions/${encodeURIComponent(sessionId)}/recipe/save-sidecar`,
+      { method: 'POST' },
+    ),
+
+  importRecipe: (sessionId: string, recipe: unknown) =>
+    requestJson<StudioSessionSnapshot>(
+      `/api/studio/sessions/${encodeURIComponent(sessionId)}/recipe/import`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ recipe }),
+      },
+    ),
+
+  createDesktopShortcut: () =>
+    requestJson<DesktopShortcutResponse>('/api/studio/desktop-shortcut', {
+      method: 'POST',
     }),
 };
 

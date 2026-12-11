@@ -9,7 +9,7 @@ export function useSessionStream(
   qc: QueryClient,
 ) {
   useEffect(() => {
-    if (!session || session.deep_scan.status === 'completed') return;
+    if (!session || !session.deep_scan || session.deep_scan.status === 'completed') return;
     const sessionId = session.session_id;
     let alive = true;
     let fallbackTimer: number | null = null;
@@ -28,7 +28,7 @@ export function useSessionStream(
       studioApi
         .getSession(sessionId)
         .then((snap) => {
-          if (!alive || !snap) return;
+          if (!alive || !snap || !Array.isArray(snap.episodes)) return;
           setSession((prev) => (prev && prev.session_id === sessionId ? snap : prev));
           syncCachedEpisodes(snap.episodes);
           if (snap.deep_scan.status === 'running') {
@@ -95,5 +95,5 @@ export function useSessionStream(
       if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
       unsub();
     };
-  }, [session?.session_id, session?.deep_scan.status, setSession, qc]);
+  }, [session?.session_id, session?.deep_scan?.status, setSession, qc]);
 }

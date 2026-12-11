@@ -28,6 +28,7 @@ from .lerobot_stats import (
 )
 from .metrics import are_episode_spikes_resolved, episode_min_stream_frames, is_episode_tail_mismatch_resolved
 from .signal_remedies import normalize_lag_shifts, normalize_smooth_configs
+from .spike_repair import idle_trim_score_recovery
 
 __all__ = [
     "_compute_scalar_stats",
@@ -316,7 +317,7 @@ def _summarize_kept_episode(
             if cut > 0:
                 trimmed_ep, trimmed_frames = 1, cut
                 if ep.get("metrics", {}).get("head_tail_idle_flagged"):
-                    ep_score = min(100, ep_score + min(18, int(round((cut / max(1, n_frames)) * 40))))
+                    ep_score = min(100, ep_score + idle_trim_score_recovery(ep.get("metrics") or {}, cut, n_frames))
             is_short = kept_len < min_frames_warn
             eff_out, eff_trim = t_out, [t_in, t_out]
         else:

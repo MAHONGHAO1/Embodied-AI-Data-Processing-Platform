@@ -1,0 +1,330 @@
+"""Cohort-level servo lag calibration and declarative zero-code custom team QC rules.
+
+1. `calibrate_cohort_servo_lag`:
+   Distinguishes uniform hardware follower servo lag (e.g. consistent 2-4 frame / ~100 ms
+   mechanical delay across >=60% of a batch) from genuine lag anomalies (>=6 frames or
+   isolated single-episode lag drops). Hardware characteristics emit `severity="info"`
+   without penalizing the 0-100 health score while keeping 1-click lag alignment available.
+
+2. Declarative Custom Team Rules (`custom_rules` in StudioSettings):
+   100% pure-data JSON configuration (never executes untrusted Python code):
+     - `enabled`: master switch
+     - `min_duration_s` / `max_duration_s`: episode duration bounds in seconds
+     - `min_frames` / `max_frames`: episode frame-count bounds
+     - `required_cameras`: camera names or short suffixes required on every episode
+     - `channel_bounds`: per-joint/channel numeric `[min, max]` limits on state/action
+"""
+
+from __future__ import annotations
+
+import math
+from typing import Any
+
+import numpy as np
+
+DEFAULT_CUSTOM_RULES: dict[str, Any] = {
+    "enabled": False,
+    "min_duration_s": None,
+    "max_duration_s": None,
+    "min_frames": None,
+    "max_frames": None,
+    "required_cameras": [],
+    "channel_bounds": [],
+}
+
+_MAX_CHANNEL_BOUNDS = 32
+_MAX_REQUIRED_CAMERAS = 16
+
+
+def _opt_finite_float(val: Any, *, lo: float, hi: float) -> float | None:
+    if val is None or val == "" or isinstance(val, bool):
+        return None
+    try:
+        f = float(val)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("自定义规则数值必须是有效数字") from exc
+    if not math.isfinite(f) or f < lo or f > hi:
+        raise ValueError(f"自定义规则数值超出允许范围 [{lo}, {hi}]")
+    return round(f, 4)
+
+
+def _opt_bounded_int(val: Any, *, lo: int, hi: int) -> int | None:
+    if val is None or val == "" or isinstance(val, bool):
+        return None
+    try:
+        iv = int(val)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("自定义帧数规则必须是整数") from exc
+    if iv < lo or iv > hi:
+        raise ValueError(f"自定义帧数规则必须在 {lo} 到 {hi} 之间")
+    return iv
+
+
+def _sanitize_channel_bound(item: Any) -> dict[str, Any] | None:
+    if not isinstance(item, dict):
+        return None
+    chan = str(item.get("channel") if item.get("channel") is not None else "").strip()[:80]
+    if not chan:
+        return None
+    lo = _opt_finite_float(item.get("min"), lo=-1e6, hi=1e6)
+    hi = _opt_finite_float(item.get("max"), lo=-1e6, hi=1e6)
+    if lo is None and hi is None:
+        return None
+    if lo is not None and hi is not None and lo > hi:
+        raise ValueError(f"通道 {chan} 的最小值 ({lo}) 不能大于最大值 ({hi})")
+    target = str(item.get("target") or "both").strip().lower()
+    if target not in {"both", "state", "action"}:
+        target = "both"
+    return {"channel": chan, "min": lo, "max": hi, "target": target}
+
+
+def validate_custom_rules(raw: Any, *, strict: bool = False) -> dict[str, Any]:
+    """Validate and normalize declarative custom team QC rules."""
+    if not isinstance(raw, dict):
+        if strict and raw is not None:
+            raise ValueError("custom_rules 必须是 JSON 对象")
+        return dict(DEFAULT_CUSTOM_RULES)
+
+    try:
+        enabled = bool(raw.get("enabled", False))
+        min_dur = _opt_finite_float(raw.get("min_duration_s"), lo=0.0, hi=86400.0)
+        max_dur = _opt_finite_float(raw.get("max_duration_s"), lo=0.05, hi=86400.0)
+        if min_dur is not None and max_dur is not None and min_dur > max_dur:
+            raise ValueError("最短时长不能大于最长时长")
+
+        min_f = _opt_bounded_int(raw.get("min_frames"), lo=1, hi=1_000_000)
+        max_f = _opt_bounded_int(raw.get("max_frames"), lo=1, hi=1_000_000)
+        if min_f is not None and max_f is not None and min_f > max_f:
+            raise ValueError("最少帧数不能大于最多帧数")
+
+        raw_cams = raw.get("required_cameras")
+        if isinstance(raw_cams, str):
+            cam_tokens = [c.strip() for c in raw_cams.split(",")]
+        elif isinstance(raw_cams, list):
+            cam_tokens = [str(c).strip() for c in raw_cams]
+        else:
+            cam_tokens = []
+        req_cams: list[str] = []
+        for tok in cam_tokens:
+            clean = tok[:80]
+            if clean and clean not in req_cams:
+                req_cams.append(clean)
+            if len(req_cams) >= _MAX_REQUIRED_CAMERAS:
+                break
+
+        bounds: list[dict[str, Any]] = []
+        raw_bounds = raw.get("channel_bounds")
+        if isinstance(raw_bounds, list):
+            for entry in raw_bounds[:_MAX_CHANNEL_BOUNDS]:
+                parsed = _sanitize_channel_bound(entry)
+                if parsed is not None:
+                    bounds.append(parsed)
+
+        return {
+            "enabled": enabled,
+            "min_duration_s": min_dur,
+            "max_duration_s": max_dur,
+            "min_frames": min_f,
+            "max_frames": max_f,
+            "required_cameras": req_cams,
+            "channel_bounds": bounds,
+        }
+    except ValueError:
+        if strict:
+            raise
+        return dict(DEFAULT_CUSTOM_RULES)
+
+
+def count_active_custom_rules(custom_rules: dict[str, Any] | None) -> int:
+    """Count active custom rule constraints when `enabled` is True."""
+    if not isinstance(custom_rules, dict) or not custom_rules.get("enabled"):
+        return 0
+    total = 0
+    if custom_rules.get("min_duration_s") is not None or custom_rules.get("max_duration_s") is not None:
+        total += 1
+    if custom_rules.get("min_frames") is not None or custom_rules.get("max_frames") is not None:
+        total += 1
+    if custom_rules.get("required_cameras"):
+        total += 1
+    total += len(custom_rules.get("channel_bounds") or [])
+    return total
+
+
+def _resolve_channel_index(spec: str, n_dims: int, feature_names: list[str] | None) -> tuple[int | None, str]:
+    clean = spec.strip()
+    if clean.startswith("#"):
+        clean = clean[1:].strip()
+    names = [str(x) for x in (feature_names or [])]
+    if clean.isdigit():
+        idx = int(clean)
+        if 0 <= idx < n_dims:
+            lbl = names[idx] if idx < len(names) else f"#{idx}"
+            return idx, lbl
+        return None, spec
+    low = clean.lower()
+    for i, nm in enumerate(names):
+        if i < n_dims and (nm.lower() == low or low in nm.lower()):
+            return i, nm
+    return None, spec
+
+
+def _check_channel_bound_violations(
+    bounds: list[dict[str, Any]],
+    state_mat: np.ndarray | None,
+    action_mat: np.ndarray | None,
+    feature_names: list[str] | None,
+) -> list[str]:
+    reasons: list[str] = []
+    for b in bounds:
+        target = str(b.get("target") or "both")
+        lo, hi = b.get("min"), b.get("max")
+        mats: list[tuple[str, np.ndarray]] = []
+        if target in {"both", "state"} and isinstance(state_mat, np.ndarray) and state_mat.ndim == 2 and state_mat.size > 0:
+            mats.append(("状态", state_mat))
+        if target in {"both", "action"} and isinstance(action_mat, np.ndarray) and action_mat.ndim == 2 and action_mat.size > 0:
+            mats.append(("动作", action_mat))
+        for kind_lbl, mat in mats:
+            idx, chan_lbl = _resolve_channel_index(str(b["channel"]), mat.shape[1], feature_names)
+            if idx is None:
+                continue
+            col = mat[:, idx]
+            finite = col[np.isfinite(col)]
+            if finite.size == 0:
+                continue
+            c_min, c_max = float(np.min(finite)), float(np.max(finite))
+            if lo is not None and c_min < float(lo):
+                reasons.append(f"{kind_lbl}通道 {chan_lbl} 最低值 {c_min:.2f} 低于下限 {lo}")
+                break
+            if hi is not None and c_max > float(hi):
+                reasons.append(f"{kind_lbl}通道 {chan_lbl} 最高值 {c_max:.2f} 超过上限 {hi}")
+                break
+    return reasons
+
+
+def evaluate_episode_custom_rules(
+    *,
+    row_count: int,
+    duration_s: float,
+    present_cameras: list[str],
+    state_mat: np.ndarray | None,
+    action_mat: np.ndarray | None,
+    feature_names: list[str] | None,
+    custom_rules: dict[str, Any] | None,
+) -> list[dict[str, Any]]:
+    """Evaluate zero-code custom team rules for one episode and return warning issues."""
+    if count_active_custom_rules(custom_rules) == 0 or not isinstance(custom_rules, dict):
+        return []
+
+    reasons: list[str] = []
+    min_dur = custom_rules.get("min_duration_s")
+    max_dur = custom_rules.get("max_duration_s")
+    if min_dur is not None and duration_s < float(min_dur):
+        reasons.append(f"时长 {duration_s:.2f}s 短于厂规下限 {min_dur}s")
+    if max_dur is not None and duration_s > float(max_dur):
+        reasons.append(f"时长 {duration_s:.2f}s 超过厂规上限 {max_dur}s")
+
+    min_f = custom_rules.get("min_frames")
+    max_f = custom_rules.get("max_frames")
+    if min_f is not None and row_count < int(min_f):
+        reasons.append(f"总帧数 {row_count} 少于厂规下限 {min_f} 帧")
+    if max_f is not None and row_count > int(max_f):
+        reasons.append(f"总帧数 {row_count} 超过厂规上限 {max_f} 帧")
+
+    req_cams = custom_rules.get("required_cameras") or []
+    if req_cams:
+        low_present = [c.lower() for c in present_cameras]
+        short_present = [c.split(".")[-1].lower() for c in present_cameras]
+        missing = [
+            rc for rc in req_cams
+            if rc.lower() not in low_present
+            and rc.lower() not in short_present
+            and not any(rc.lower() in lp for lp in low_present)
+        ]
+        if missing:
+            reasons.append(f"缺少必含摄像头：{', '.join(missing)}")
+
+    reasons.extend(
+        _check_channel_bound_violations(
+            custom_rules.get("channel_bounds") or [], state_mat, action_mat, feature_names
+        )
+    )
+    if not reasons:
+        return []
+
+    return [{
+        "rule": "custom_team_rule",
+        "label": "不符合自定义厂规",
+        "severity": "warning",
+        "message": "自定义厂规未通过：" + "；".join(reasons[:3]),
+        "frame_index": 0,
+        "timestamp": 0.0,
+        "evidence": {"reasons": reasons},
+    }]
+
+
+def calibrate_cohort_servo_lag(
+    episodes_summary: dict[int, dict[str, Any]],
+    *,
+    fps: float,
+    score_fn: Any,
+) -> None:
+    """Downgrade uniform 2-4 frame cohort follower servo lag from yellow warning to blue info."""
+    eps = list(episodes_summary.values())
+    if len(eps) < 3:
+        return
+    lags = [int((ep.get("metrics") or {}).get("lag_frames") or 0) for ep in eps]
+    gentle = [lg for lg in lags if 2 <= lg <= 4]
+    if len(gentle) / len(eps) < 0.60:
+        return
+    med_lag = float(np.median(gentle))
+    consistent = [lg for lg in gentle if abs(lg - med_lag) <= 1.0]
+    if len(consistent) / len(eps) < 0.60:
+        return
+
+    safe_fps = max(1.0, float(fps or 30.0))
+    for ep in eps:
+        metrics = ep.get("metrics") or {}
+        ep_lag = int(metrics.get("lag_frames") or 0)
+        if not (2 <= ep_lag <= 4 and abs(ep_lag - med_lag) <= 1.0):
+            continue
+        lag_ms = metrics.get("lag_ms") or round((ep_lag / safe_fps) * 1000.0, 1)
+        metrics["lag_is_hardware_characteristic"] = True
+        metrics["lag_flagged"] = False
+        for iss in ep.get("issues") or []:
+            if iss.get("rule") == "state_action_lag":
+                iss["severity"] = "info"
+                iss["message"] = (
+                    f"检测到该机型固有 ~{ep_lag} 帧 ({lag_ms} ms) 马达跟随延迟（不扣健康分，训练前可一键对齐补偿）"
+                )
+        ep["score"], ep["grade"] = score_fn(ep["issues"], metrics)
+
+
+def apply_custom_rules_to_episodes(
+    episodes_summary: dict[int, dict[str, Any]],
+    episodes_cache: dict[int, dict[str, Any]],
+    *,
+    cameras: list[str],
+    feature_names: list[str] | None,
+    custom_rules: dict[str, Any] | None,
+    score_fn: Any,
+) -> None:
+    """Evaluate (or clear) declarative custom team rules across all episodes in place."""
+    for ep_idx, ep in episodes_summary.items():
+        cached = episodes_cache.get(ep_idx) or {}
+        cmeta = cached.get("camera_meta") or {}
+        present_cams = [c for c in cameras if not (cmeta.get(c) or {}).get("missing", False)]
+        base_issues = [it for it in (ep.get("issues") or []) if it.get("rule") != "custom_team_rule"]
+        custom_issues = evaluate_episode_custom_rules(
+            row_count=int(ep.get("row_count") or 0),
+            duration_s=float(ep.get("duration_s") or 0.0),
+            present_cameras=present_cams,
+            state_mat=cached.get("state"),
+            action_mat=cached.get("action"),
+            feature_names=feature_names,
+            custom_rules=custom_rules,
+        )
+        merged_issues = base_issues + custom_issues
+        metrics = ep.get("metrics") or {}
+        metrics["custom_rule_violations"] = len(custom_issues[0]["evidence"]["reasons"]) if custom_issues else 0
+        ep["issues"] = merged_issues
+        ep["score"], ep["grade"] = score_fn(merged_issues, metrics)

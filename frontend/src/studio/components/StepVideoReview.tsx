@@ -98,7 +98,10 @@ export function StepVideoReview({
   const issueEpisodes = useMemo(
     () =>
       session.episodes.filter(
-        (ep) => ep.issues.length > 0 || isEpisodeBadCandidate(ep, session.recipe) || isEpisodeTrimCandidate(ep),
+        (ep) =>
+          ep.issues.some((i) => i.severity !== 'info') ||
+          isEpisodeBadCandidate(ep, session.recipe) ||
+          isEpisodeTrimCandidate(ep),
       ),
     [session.episodes, session.recipe],
   );
@@ -143,6 +146,7 @@ export function StepVideoReview({
     const tailFixed = isEpisodeTailMismatchResolved(episodeDetail, session.recipe);
     const remaining = episodeDetail.issues.filter(
       (i) =>
+        i.severity !== 'info' &&
         !(curTrim && i.rule === 'head_tail_idle') &&
         !(spikesFixed && i.rule === 'signal_step_spike') &&
         !(tailFixed && i.rule === 'video_frame_count'),
@@ -272,7 +276,7 @@ export function StepVideoReview({
                 const dec = decisions[key] ?? 'unreviewed';
                 const isTrimmed = Boolean(trims[key]);
                 const eff = getEffectiveEpisodeStatus(ep, session.recipe);
-                const firstIssue = ep.issues[0];
+                const firstIssue = ep.issues.find((i) => i.severity !== 'info');
                 const dotColor =
                   dec === 'drop'
                     ? 'bg-slate-400'
@@ -349,7 +353,7 @@ export function StepVideoReview({
                   <span className="truncate font-medium text-[var(--fg-secondary)]">{primaryTag}</span>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
-                  {onToggleLagAlign && (episodeDetail.metrics?.lag_flagged || (session.recipe.lag_shifts?.[String(episodeDetail.episode_index)] ?? 0) !== 0) && (
+                  {onToggleLagAlign && (episodeDetail.metrics?.lag_flagged || episodeDetail.metrics?.lag_is_hardware_characteristic || (session.recipe.lag_shifts?.[String(episodeDetail.episode_index)] ?? 0) !== 0) && (
                     <Button
                       variant={(session.recipe.lag_shifts?.[String(episodeDetail.episode_index)] ?? 0) !== 0 ? 'default' : 'outline'}
                       size="xs"

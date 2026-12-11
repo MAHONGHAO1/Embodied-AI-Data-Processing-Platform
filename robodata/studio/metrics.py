@@ -81,6 +81,7 @@ STUDIO_RULE_LABELS: dict[str, str] = {
     "visual_blur": "画面运动模糊或失焦",
     "visual_exposure": "画面严重过曝或欠曝",
     "visual_occlusion_or_flash": "镜头遮挡或光照骤变",
+    "custom_team_rule": "不符合自定义厂规",
 }
 
 REQUIRED_TABLE_COLUMNS = ("episode_index", "frame_index", "timestamp", "observation.state", "action")
@@ -122,6 +123,8 @@ def _empty_metrics() -> dict[str, Any]:
         "visual_exposure_frames": [],
         "visual_occlusion_frames": [],
         "visual_sharpness_median": None,
+        "lag_is_hardware_characteristic": False,
+        "custom_rule_violations": 0,
     }
 
 
@@ -159,6 +162,9 @@ def compute_quality_score(
         score -= 10.0
     if metrics.get("visual_occlusion_frames"):
         score -= 12.0
+    custom_v = int(metrics.get("custom_rule_violations") or 0)
+    if custom_v > 0 or any(item.get("rule") == "custom_team_rule" for item in issues):
+        score -= min(30.0, 15.0 * max(1, custom_v))
 
     final_score = max(0, min(100, int(round(score))))
     if hard_rules:
@@ -406,6 +412,8 @@ def analyze_episode_table(
         "visual_exposure_frames": [],
         "visual_occlusion_frames": [],
         "visual_sharpness_median": None,
+        "lag_is_hardware_characteristic": False,
+        "custom_rule_violations": 0,
     }
     score, grade = compute_quality_score(issues, metrics)
     return {

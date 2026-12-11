@@ -8,7 +8,6 @@ import os
 from pathlib import Path
 import platform
 import re
-import shutil
 import socket
 import subprocess
 import sys
@@ -17,11 +16,12 @@ from typing import Any
 from urllib.parse import urlparse
 import uuid
 
-from ..config import _UI_CLEARABLE_CACHE_ENTRIES, runtime_home
+from ..config import runtime_home
+from .custom_rules import DEFAULT_CUSTOM_RULES, count_active_custom_rules, validate_custom_rules
 from .export_accel import available_memory_gb, probe_hardware_h264_config
 from .fs import detect_os_family, is_headless_or_ssh, is_loopback_host, is_unc_or_device_path, normalize_user_path, reject_unc_path
 from .robot_profiles import normalize_robot_profile_spec
-from .settings_reports import write_export_html_report
+from .settings_reports import clear_ephemeral_caches, inspect_cache_usage, write_export_html_report
 
 _SETTINGS_LOCK = threading.Lock()
 
@@ -49,6 +49,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "vlm_base_url": "",
     "vlm_model": "",
     "vlm_api_key": "",
+    "custom_rules": dict(DEFAULT_CUSTOM_RULES),
 }
 
 
@@ -249,6 +250,7 @@ def _sanitize_settings(raw: dict[str, Any]) -> dict[str, Any]:
                 out[key] = validator(raw[key])
             except ValueError:
                 out[key] = ""
+    out["custom_rules"] = validate_custom_rules(raw.get("custom_rules"), strict=False)
     return out
 
 
@@ -368,6 +370,8 @@ def _apply_settings_patch(merged: dict[str, Any], patch: dict[str, Any]) -> tupl
         merged["vlm_base_url"] = validate_vlm_base_url(str(patch["vlm_base_url"]))
     if patch.get("vlm_model") is not None:
         merged["vlm_model"] = str(patch["vlm_model"]).strip()[:120]
+    if patch.get("custom_rules") is not None:
+        merged["custom_rules"] = validate_custom_rules(patch["custom_rules"], strict=True)
     tok_cleared = _apply_secret_patch(merged, patch, field="hf_token", clear_flag="clear_hf_token", label="HF_TOKEN")
     vlm_key_cleared = _apply_secret_patch(
         merged, patch, field="vlm_api_key", clear_flag="clear_vlm_api_key", label="VLM API 密钥"
@@ -423,6 +427,7 @@ def public_settings(settings: dict[str, Any]) -> dict[str, Any]:
     out["vlm_api_key_set"] = bool(vlm_key.strip())
     out["vlm_api_key_masked"] = _mask_secret(vlm_key)
     out["effective_export_root"] = resolve_default_export_root(settings)
+    out["active_custom_rules_count"] = count_active_custom_rules(settings.get("custom_rules"))
     return out
 
 
@@ -476,67 +481,6 @@ def inspect_hardware_profile() -> dict[str, Any]:
         "multiprocess_reason_zh": mp_reason_zh,
         "multiprocess_reason_en": mp_reason_en,
     }
-
-
-def _path_size_bytes(path: Path) -> int:
-    if not path.exists():
-        return 0
-    if path.is_file():
-        try:
-            return int(path.stat().st_size)
-        except OSError:
-            return 0
-    total = 0
-    for root, _dirs, files in os.walk(path):
-        for fname in files:
-            try:
-                total += int((Path(root) / fname).stat().st_size)
-            except OSError:
-                continue
-    return total
-
-
-def inspect_cache_usage(base_dir: Path | None = None) -> dict[str, Any]:
-    """Report disk footprint of rebuildable runtime caches (strictly excluding exports/, recipes, mappings & settings)."""
-    home = (base_dir or runtime_home()).resolve()
-    items: list[dict[str, Any]] = []
-    total_bytes = 0
-    for entry in _UI_CLEARABLE_CACHE_ENTRIES:
-        p = home / entry
-        sz = _path_size_bytes(p)
-        total_bytes += sz
-        items.append({"name": entry, "size_mb": round(sz / (1024.0 ** 2), 2), "exists": p.exists()})
-    return {
-        "cache_root": str(home),
-        "total_mb": round(total_bytes / (1024.0 ** 2), 2),
-        "items": items,
-    }
-
-
-def clear_ephemeral_caches(base_dir: Path | None = None) -> dict[str, Any]:
-    """Safely clear rebuildable caches without ever touching exports/, recipes, mappings, catalog or settings."""
-    home = (base_dir or runtime_home()).resolve()
-    before_bytes = sum(_path_size_bytes(home / entry) for entry in _UI_CLEARABLE_CACHE_ENTRIES)
-    removed: list[str] = []
-    for entry in _UI_CLEARABLE_CACHE_ENTRIES:
-        target = home / entry
-        if not target.exists() and not target.is_symlink():
-            continue
-        try:
-            if target.is_symlink():
-                target.unlink(missing_ok=True)
-            elif target.is_dir():
-                shutil.rmtree(target, ignore_errors=True)
-            else:
-                target.unlink(missing_ok=True)
-            if not target.exists() and not target.is_symlink():
-                removed.append(entry)
-        except OSError:
-            continue
-    after_bytes = sum(_path_size_bytes(home / entry) for entry in _UI_CLEARABLE_CACHE_ENTRIES)
-    after = inspect_cache_usage(home)
-    freed_mb = round(max(0, before_bytes - after_bytes) / (1024.0 ** 2), 2)
-    return {"removed": removed, "freed_mb": freed_mb, "cache": after}
 
 
 def open_local_folder(path: str) -> dict[str, Any]:

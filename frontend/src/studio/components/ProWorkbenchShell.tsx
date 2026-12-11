@@ -114,8 +114,8 @@ export function ProWorkbenchShell({
           </h1>
           <p className="mt-2 text-xs leading-relaxed text-[var(--fg-secondary)]">
             {t(
-              '零拷贝原地秒开 LeRobot v2/v3、HuggingFace、ALOHA/Robomimic HDF5 与 ROS 2 .mcap · 自动计算 17 项具身遥操作体检评分并把烂片置顶 · 键盘流掐头去尾裁剪并统一导出标准 LeRobot v3.0 训练集。',
-              'Open LeRobot v2/v3, HuggingFace, ALOHA/Robomimic HDF5, and ROS 2 .mcap in-place with zero copies · Run 17 teleoperation quality checks · Trim, repair spikes, and export training-ready LeRobot v3.0.',
+              '零拷贝原地秒开 LeRobot v2/v3、HuggingFace、ALOHA/Robomimic HDF5 与 ROS 2 .mcap · 自动计算 23 项具身遥操作体检评分并把烂片置顶 · 键盘流掐头去尾裁剪并统一导出标准 LeRobot v3.0 训练集。',
+              'Open LeRobot v2/v3, HuggingFace, ALOHA/Robomimic HDF5, and ROS 2 .mcap in-place with zero copies · Run 23 teleoperation quality checks · Trim, repair spikes, and export training-ready LeRobot v3.0.',
             )}
           </p>
 
@@ -142,7 +142,7 @@ export function ProWorkbenchShell({
               <div className="mt-0.5 text-[var(--fg-muted)]">{t('原地只读秒开，零文件复制', 'Zero-copy in-place read-only open')}</div>
             </div>
             <div className="rounded-lg bg-[var(--bg-elevated)] p-2.5">
-              <div className="font-mono font-semibold text-amber-400">{t('17 项体检', '17 Checks')}</div>
+              <div className="font-mono font-semibold text-amber-400">{t('23 项体检', '23 Checks')}</div>
               <div className="mt-0.5 text-[var(--fg-muted)]">{t('首尾死区、Jerk、黑屏、夹爪抽搐', 'Idle ends, jerk, blackout, chatter')}</div>
             </div>
             <div className="rounded-lg bg-[var(--bg-elevated)] p-2.5">

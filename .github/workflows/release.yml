@@ -86,6 +86,7 @@ jobs:
           TAG="${GITHUB_REF_NAME}"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release edit "$TAG" --latest
+            gh release upload "$TAG" launchers/* --clobber
           else
-            gh release create "$TAG" --latest --title "RoboData Studio ${TAG}" --generate-notes
+            gh release create "$TAG" launchers/* --latest --title "RoboData Studio ${TAG}" --generate-notes
           fi

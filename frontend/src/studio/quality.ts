@@ -38,6 +38,7 @@ const PLAIN_RULE_LABELS: Record<string, string> = {
   visual_blur: '画面运动模糊或失焦',
   visual_exposure: '画面严重过曝或欠曝',
   visual_occlusion_or_flash: '镜头遮挡或光照骤变',
+  custom_team_rule: '不符合自定义检查规矩',
 };
 
 const SYNC_VISION_RULES = new Set([
@@ -70,6 +71,7 @@ const FORMAT_INTEGRITY_RULES = new Set([
   'timestamp_monotonic',
   'timestamp_interval',
   'frame_index',
+  'custom_team_rule',
 ]);
 
 const PLAIN_RULE_LABELS_EN: Record<string, string> = {
@@ -96,6 +98,7 @@ const PLAIN_RULE_LABELS_EN: Record<string, string> = {
   visual_blur: 'Motion blur or defocus',
   visual_exposure: 'Severe over/under-exposure',
   visual_occlusion_or_flash: 'Camera occlusion or lighting flash',
+  custom_team_rule: 'Custom team rule violation',
 };
 
 export function getPlainRuleLabel(rule: string, fallback?: string, lang: 'zh' | 'en' = 'zh'): string {
@@ -125,6 +128,7 @@ function scoreSingleEpisodeDimension(
   let score = 100;
   let affected = false;
   for (const iss of ep.issues) {
+    if (iss.severity === 'info') continue;
     if (!ruleSet.has(iss.rule)) continue;
     if (trimmed && iss.rule === 'head_tail_idle') continue;
     if (spikesResolved && iss.rule === 'signal_step_spike') continue;
@@ -303,6 +307,8 @@ export interface DatasetOverviewStats {
   spikeRepairCandidateCount: number;
   spikeRepairUnappliedCount: number;
   lagUnappliedCount: number;
+  hardwareLagCount: number;
+  hardwareLagFrames: number;
   smoothUnappliedCount: number;
   tailMismatchUnalignedCount: number;
   systemicHardError: SystemicHardErrorAlert | null;
@@ -439,6 +445,8 @@ export function computeDatasetOverviewStats(session: StudioSessionSnapshot): Dat
   let spikeRepairCandidateCount = 0;
   let spikeRepairUnappliedCount = 0;
   let lagUnappliedCount = 0;
+  let hardwareLagCount = 0;
+  let hardwareLagFrames = 0;
   let smoothUnappliedCount = 0;
   let tailMismatchUnalignedCount = 0;
   let totalDurationS = 0;
@@ -465,8 +473,13 @@ export function computeDatasetOverviewStats(session: StudioSessionSnapshot): Dat
       spikeRepairCandidateCount += 1;
       if (!isDropped && !isRepaired) spikeRepairUnappliedCount += 1;
     }
-    if (!isDropped && ep.metrics?.lag_flagged && !lagShifts[key]) {
-      lagUnappliedCount += 1;
+    if (!isDropped && !lagShifts[key]) {
+      if (ep.metrics?.lag_flagged) {
+        lagUnappliedCount += 1;
+      } else if (ep.metrics?.lag_is_hardware_characteristic && (ep.metrics?.suggested_lag_shift ?? 0) !== 0) {
+        hardwareLagCount += 1;
+        hardwareLagFrames = Math.abs(ep.metrics.suggested_lag_shift ?? 0);
+      }
     }
     if (!isDropped && ep.metrics?.high_action_jerk_flagged && !smoothConfigs[key]) {
       smoothUnappliedCount += 1;
@@ -498,6 +511,7 @@ export function computeDatasetOverviewStats(session: StudioSessionSnapshot): Dat
 
     const seenInEp = new Set<string>();
     for (const iss of ep.issues) {
+      if (iss.severity === 'info') continue;
       if (seenInEp.has(iss.rule)) continue;
       seenInEp.add(iss.rule);
       const label = getPlainRuleLabel(iss.rule, iss.label);
@@ -563,6 +577,8 @@ export function computeDatasetOverviewStats(session: StudioSessionSnapshot): Dat
     spikeRepairCandidateCount,
     spikeRepairUnappliedCount,
     lagUnappliedCount,
+    hardwareLagCount,
+    hardwareLagFrames,
     smoothUnappliedCount,
     tailMismatchUnalignedCount,
     systemicHardError,
@@ -650,6 +666,7 @@ const RULE_BOARD_DEFS: Array<{
   { rule: 'episode_identity', shortLabel: '编号一致', shortLabelEn: 'Episode ID', category: 'format', severity: 'error' },
   { rule: 'vector_shape', shortLabel: '维度统一', shortLabelEn: 'Vector Shape', category: 'format', severity: 'error' },
   { rule: 'numeric_finite', shortLabel: '无NaN坏值', shortLabelEn: 'Finite Values', category: 'format', severity: 'error' },
+  { rule: 'custom_team_rule', shortLabel: '自定义厂规', shortLabelEn: 'Custom Rules', category: 'format', severity: 'warning' },
 ];
 
 export function computeRuleBoard(
@@ -660,13 +677,13 @@ export function computeRuleBoard(
   const decisions = recipe.decisions || {};
   const trims = recipe.trims || {};
 
-  return RULE_BOARD_DEFS.map((def) => {
+  return RULE_BOARD_DEFS.filter((def) => def.rule !== 'custom_team_rule' || episodes.some((e) => e.issues.some((i) => i.rule === 'custom_team_rule'))).map((def) => {
     let hitBefore = 0;
     let hitAfter = 0;
     let firstEpisodeIndex: number | null = null;
 
     for (const ep of episodes) {
-      const hasRule = ep.issues.some((i) => i.rule === def.rule);
+      const hasRule = ep.issues.some((i) => i.rule === def.rule && i.severity !== 'info');
       if (!hasRule) continue;
       hitBefore += 1;
       if (firstEpisodeIndex === null) firstEpisodeIndex = ep.episode_index;

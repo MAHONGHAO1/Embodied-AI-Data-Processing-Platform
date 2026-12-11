@@ -101,6 +101,7 @@ class SettingsPatchRequest(BaseModel):
     vlm_model: str | None = None
     vlm_api_key: str | None = None
     clear_vlm_api_key: bool = False
+    custom_rules: dict[str, object] | None = None
 
 
 class OpenFolderRequest(BaseModel):

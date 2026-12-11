@@ -1,5 +1,5 @@
 import { Suspense, lazy, useState } from 'react';
-import { Activity, AlertTriangle, Box, CheckCircle2, Crosshair, Eye, Keyboard, Loader2, Scissors, ShieldAlert, Waves } from 'lucide-react';
+import { Activity, AlertTriangle, Box, CheckCircle2, Crosshair, Eye, Info, Keyboard, Loader2, Scissors, ShieldAlert, Waves } from 'lucide-react';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { cn } from '../../lib/utils';
@@ -163,8 +163,8 @@ export function InspectorRail({
           </div>
           <div className="rounded bg-[var(--bg-panel)] p-2 border border-[var(--border-subtle)]">
             <div className="text-[10px] text-[var(--fg-muted)]">{t('控制滞后 / SPARC', 'Lag / SPARC')}</div>
-            <div className={cn('mt-0.5 font-mono font-semibold', m?.lag_flagged ? 'text-[var(--warn)]' : 'text-[var(--fg-primary)]')}>
-              {m?.lag_flagged ? `${lagFrames}f` : '0f'} · {sparcScore != null ? sparcScore.toFixed(2) : '—'}
+            <div className={cn('mt-0.5 font-mono font-semibold', m?.lag_flagged ? 'text-[var(--warn)]' : m?.lag_is_hardware_characteristic ? 'text-sky-600 dark:text-sky-400' : 'text-[var(--fg-primary)]')}>
+              {lagFrames > 0 ? `${lagFrames}f` : '0f'} · {sparcScore != null ? sparcScore.toFixed(2) : '—'}
             </div>
           </div>
           <div className="rounded bg-[var(--bg-panel)] p-2 border border-[var(--border-subtle)]">
@@ -187,7 +187,7 @@ export function InspectorRail({
             </Button>
           )}
           <div className="grid grid-cols-2 gap-1.5">
-            {onToggleLagAlign && (m?.lag_flagged || activeLagShift !== 0) && (
+            {onToggleLagAlign && (m?.lag_flagged || m?.lag_is_hardware_characteristic || activeLagShift !== 0) && (
               <Button
                 variant={activeLagShift !== 0 ? 'default' : 'outline'}
                 size="xs"
@@ -254,15 +254,27 @@ export function InspectorRail({
                   'rounded-lg border p-2.5 text-xs',
                   iss.severity === 'error'
                     ? 'border-[var(--danger)]/30 bg-[var(--danger-soft)]'
-                    : 'border-[var(--warn)]/30 bg-[var(--warn-soft)]',
+                    : iss.severity === 'info'
+                      ? 'border-sky-500/30 bg-sky-500/10'
+                      : 'border-[var(--warn)]/30 bg-[var(--warn-soft)]',
                 )}
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className={cn(
                     'inline-flex items-center gap-1 font-semibold',
-                    iss.severity === 'error' ? 'text-[var(--danger)]' : 'text-[var(--warn)]',
+                    iss.severity === 'error'
+                      ? 'text-[var(--danger)]'
+                      : iss.severity === 'info'
+                        ? 'text-sky-600 dark:text-sky-400'
+                        : 'text-[var(--warn)]',
                   )}>
-                    {iss.severity === 'error' ? <ShieldAlert className="h-3.5 w-3.5" /> : <AlertTriangle className="h-3.5 w-3.5" />}
+                    {iss.severity === 'error' ? (
+                      <ShieldAlert className="h-3.5 w-3.5" />
+                    ) : iss.severity === 'info' ? (
+                      <Info className="h-3.5 w-3.5" />
+                    ) : (
+                      <AlertTriangle className="h-3.5 w-3.5" />
+                    )}
                     <span>{iss.label}</span>
                   </span>
                   {iss.frame_index !== null && (

@@ -229,6 +229,20 @@ def is_episode_tail_mismatch_resolved(
     return True
 
 
+def idle_trim_score_recovery(metrics: dict[str, Any], cut: int, n_frames: int) -> int:
+    """Return the exact head/tail idle penalty recovered when `cut` frames are trimmed."""
+    if cut <= 0 or n_frames <= 0 or not metrics.get("head_tail_idle_flagged"):
+        return 0
+    penalty = min(22.0, max(6.0, float(metrics.get("idle_ratio", 0.0)) * 45.0))
+    sug_in, sug_out = metrics.get("suggested_trim_in"), metrics.get("suggested_trim_out")
+    if sug_in is not None and sug_out is not None:
+        sug_cut = max(1, n_frames - (int(sug_out) - int(sug_in) + 1))
+        frac = min(1.0, cut / sug_cut)
+    else:
+        frac = 1.0
+    return int(round(penalty * frac))
+
+
 def effective_episode_score_and_grade(
     ep: dict[str, Any],
     recipe: dict[str, Any],
@@ -246,7 +260,7 @@ def effective_episode_score_and_grade(
         t_out = max(t_in, min(n_frames - 1, int(trim[1])))
         cut = max(0, n_frames - (t_out - t_in + 1))
         if cut > 0 and (ep.get("metrics") or {}).get("head_tail_idle_flagged"):
-            ep_score = min(100, ep_score + min(18, int(round((cut / max(1, n_frames)) * 40))))
+            ep_score = min(100, ep_score + idle_trim_score_recovery(ep.get("metrics") or {}, cut, n_frames))
 
     spikes_resolved = are_episode_spikes_resolved(ep, spike_repairs_map.get(key))
     tail_resolved = is_episode_tail_mismatch_resolved(ep, trim)

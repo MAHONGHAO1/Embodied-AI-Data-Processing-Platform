@@ -37,7 +37,7 @@ def test_every_studio_setting_is_wired_backend_and_frontend():
     settings_py = (STUDIO_PY_DIR / "settings.py").read_text(encoding="utf-8", errors="ignore")
     frontend_settings_corpus = "\n".join(
         (FRONTEND_STUDIO / "components" / name).read_text(encoding="utf-8", errors="ignore")
-        for name in ("SettingsModal.tsx", "SettingsGeneralTab.tsx", "SettingsAdvancedTab.tsx")
+        for name in ("SettingsModal.tsx", "SettingsGeneralTab.tsx", "SettingsCustomRulesTab.tsx", "SettingsAdvancedTab.tsx")
     ) + "\n" + (FRONTEND_SRC / "App.tsx").read_text(encoding="utf-8", errors="ignore")
 
     # Keys that are applied via settings.py env sync or frontend-only UX behavior

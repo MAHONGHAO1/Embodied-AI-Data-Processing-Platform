@@ -129,6 +129,13 @@ def main(argv=None):
         action="store_true",
         help="配合 --host 0.0.0.0 显式允许局域网目录浏览（仅建议可信内网使用；公网/远程推荐 ssh -L）",
     )
+    shortcut_cmd = sub.add_parser("desktop-shortcut", help="在桌面生成免敲命令一键启动图标（Windows/macOS/Linux）")
+    shortcut_cmd.add_argument(
+        "--target-dir", "--dir", dest="target_dir", type=Path, default=None, help="可选输出目录（默认写入系统桌面）"
+    )
+    shortcut_cmd.add_argument("--port", type=int, default=8765, help="启动端口（默认 8765）")
+    shortcut_cmd.add_argument("--quiet", action="store_true", help="静默生成不打印提示")
+    shortcut_cmd.add_argument("--json", action="store_true", dest="as_json", help="输出 JSON 结果")
     merge_cmd = sub.add_parser(
         "merge",
         help="多批次安全合并多个 LeRobot 数据集（支持相机重映射、自动重算 stats.json、规避 FrameTimestampError）",
@@ -187,6 +194,14 @@ def main(argv=None):
             print(json.dumps({"input": str(path), "detection": chosen,
                               "preflight": preflight.to_dict()}, ensure_ascii=False, indent=2))
             return 0 if preflight.supported else 3
+        if args.command == 'desktop-shortcut':
+            from .studio.desktop_launcher import create_desktop_shortcut
+            res = create_desktop_shortcut(target_dir=args.target_dir, port=args.port)
+            if args.as_json:
+                print(json.dumps(res, ensure_ascii=False, indent=2))
+            elif not args.quiet:
+                print(f"已生成桌面快捷启动图标：{res['shortcut_path']}")
+            return 0
         if args.command == 'doctor':
             from .doctor import run_doctor
             report = run_doctor()

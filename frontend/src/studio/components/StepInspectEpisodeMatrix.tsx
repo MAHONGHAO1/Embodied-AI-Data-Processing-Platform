@@ -128,8 +128,9 @@ export function StepInspectEpisodeMatrix({
             const isTrimmed = Boolean(trims[key]);
             const isBad = isEpisodeBadCandidate(ep, session.recipe);
             const isTrim = isEpisodeTrimCandidate(ep);
-            const primaryLabel = ep.issues[0]
-              ? getPlainRuleLabel(ep.issues[0].rule, ep.issues[0].label, lang)
+            const firstNonInfo = ep.issues.find((i) => i.severity !== 'info');
+            const primaryLabel = firstNonInfo
+              ? getPlainRuleLabel(firstNonInfo.rule, firstNonInfo.label, lang)
               : t('健康', 'Healthy');
 
             let dotClass = 'bg-emerald-600 dark:bg-emerald-400';

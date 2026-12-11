@@ -83,7 +83,10 @@ export function EpisodeListRail({
     overscan: 8,
   });
 
-  const issueCount = useMemo(() => episodes.filter((e) => e.issues.length > 0).length, [episodes]);
+  const issueCount = useMemo(
+    () => episodes.filter((e) => e.issues.some((i) => i.severity !== 'info')).length,
+    [episodes],
+  );
   const suggestTrimCount = useMemo(
     () => episodes.filter((e) => e.metrics.suggested_trim_in !== null && e.metrics.suggested_trim_out !== null).length,
     [episodes],
@@ -191,7 +194,7 @@ export function EpisodeListRail({
               const trim = recipe.trims?.[String(ep.episode_index)];
               const segs = recipe.segments?.[String(ep.episode_index)];
               const eff = getEffectiveEpisodeStatus(ep, recipe);
-              const primaryIssue = ep.issues[0];
+              const primaryIssue = ep.issues.find((i) => i.severity !== 'info');
 
               return (
                 <div

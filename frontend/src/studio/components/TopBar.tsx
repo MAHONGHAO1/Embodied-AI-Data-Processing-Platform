@@ -17,6 +17,7 @@ import { Button } from '../../components/ui/button';
 import { useI18n } from '../i18n';
 import { formatSessionLabel } from '../quality';
 import type { StudioSessionSnapshot } from '../types';
+import { RecipeHandoffButton } from './RecipeHandoffPopover';
 import { ToolboxDropdown } from './ToolboxDropdown';
 
 interface TopBarProps {
@@ -37,6 +38,9 @@ interface TopBarProps {
   onToggleInspector: () => void;
   canUndo: boolean;
   onUndo: () => void;
+  onSaveSidecar?: () => Promise<void>;
+  onImportRecipe?: (raw: unknown) => Promise<void>;
+  onDownloadRecipe?: () => void;
 }
 
 export function TopBar({
@@ -57,6 +61,9 @@ export function TopBar({
   onToggleInspector,
   canUndo,
   onUndo,
+  onSaveSidecar,
+  onImportRecipe,
+  onDownloadRecipe,
 }: TopBarProps) {
   const { lang, toggleLang, t } = useI18n();
   const deepScan = session?.deep_scan;
@@ -118,7 +125,7 @@ export function TopBar({
             <Badge variant="good" className="hidden md:inline-flex gap-1 py-1 px-2" title={t('Stage 2 视频拆包 PTS 与黑屏/冻帧抽检已完成', 'Stage 2 PTS & blackout/freeze deep scan complete')}>
               <Sparkles className="h-3 w-3" />
               <span>
-                {t('17 项体检就绪', '17 checks ready')}{deepScan.elapsed_ms ? ` · ${(deepScan.elapsed_ms / 1000).toFixed(1)}s` : ''}
+                {t('23 项体检就绪', '23 checks ready')}{deepScan.elapsed_ms ? ` · ${(deepScan.elapsed_ms / 1000).toFixed(1)}s` : ''}
               </span>
             </Badge>
           )
@@ -146,6 +153,15 @@ export function TopBar({
             <Undo2 className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">{t('撤销', 'Undo')}</span>
           </Button>
+        )}
+
+        {session && onSaveSidecar && onImportRecipe && onDownloadRecipe && (
+          <RecipeHandoffButton
+            session={session}
+            onSaveSidecar={onSaveSidecar}
+            onImportRecipe={onImportRecipe}
+            onDownloadRecipe={onDownloadRecipe}
+          />
         )}
 
         {session && (

@@ -1,0 +1,314 @@
+import { useRef } from 'react';
+import { Download, Plus, ShieldCheck, Trash2, Upload } from 'lucide-react';
+import { Button } from '../../components/ui/button';
+import { Input } from '../../components/ui/input';
+import { useI18n } from '../i18n';
+import type { CustomChannelBound, CustomTeamRules, StudioSettings } from '../types';
+import { triggerJsonDownload } from './RecipeHandoffPopover';
+
+export const EMPTY_CUSTOM_RULES: CustomTeamRules = {
+  enabled: false,
+  min_duration_s: null,
+  max_duration_s: null,
+  min_frames: null,
+  max_frames: null,
+  required_cameras: [],
+  channel_bounds: [],
+};
+
+interface SettingsCustomRulesTabProps {
+  draft: StudioSettings;
+  setDraft: React.Dispatch<React.SetStateAction<StudioSettings | null>>;
+  featureNames?: string[];
+  onNotice: (msg: string) => void;
+  onError: (msg: string) => void;
+}
+
+export function SettingsCustomRulesTab({
+  draft,
+  setDraft,
+  featureNames = [],
+  onNotice,
+  onError,
+}: SettingsCustomRulesTabProps) {
+  const { t } = useI18n();
+  const importRef = useRef<HTMLInputElement | null>(null);
+  const rules: CustomTeamRules = draft.custom_rules ?? EMPTY_CUSTOM_RULES;
+
+  const updateRules = (patch: Partial<CustomTeamRules>) => {
+    setDraft((prev) =>
+      prev
+        ? {
+            ...prev,
+            custom_rules: { ...(prev.custom_rules ?? EMPTY_CUSTOM_RULES), ...patch },
+          }
+        : prev,
+    );
+  };
+
+  const parseOptNum = (raw: string): number | null => {
+    const s = raw.trim();
+    if (!s) return null;
+    const n = Number(s);
+    return Number.isFinite(n) ? n : null;
+  };
+
+  const updateBound = (idx: number, patch: Partial<CustomChannelBound>) => {
+    const next = [...(rules.channel_bounds || [])];
+    next[idx] = { ...next[idx], ...patch };
+    updateRules({ channel_bounds: next });
+  };
+
+  const addBound = () => {
+    const defaultChan = featureNames[0] || '0';
+    updateRules({
+      enabled: true,
+      channel_bounds: [
+        ...(rules.channel_bounds || []),
+        { channel: defaultChan, min: -90, max: 90, target: 'both' },
+      ],
+    });
+  };
+
+  const removeBound = (idx: number) => {
+    updateRules({
+      channel_bounds: (rules.channel_bounds || []).filter((_, i) => i !== idx),
+    });
+  };
+
+  const handleImportRules = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const parsed = JSON.parse(await file.text());
+      const obj = parsed?.custom_rules && typeof parsed.custom_rules === 'object' ? parsed.custom_rules : parsed;
+      if (!obj || typeof obj !== 'object') throw new Error('Invalid JSON');
+      updateRules({
+        enabled: Boolean(obj.enabled ?? true),
+        min_duration_s: typeof obj.min_duration_s === 'number' ? obj.min_duration_s : null,
+        max_duration_s: typeof obj.max_duration_s === 'number' ? obj.max_duration_s : null,
+        min_frames: typeof obj.min_frames === 'number' ? Math.round(obj.min_frames) : null,
+        max_frames: typeof obj.max_frames === 'number' ? Math.round(obj.max_frames) : null,
+        required_cameras: Array.isArray(obj.required_cameras) ? obj.required_cameras.map(String) : [],
+        channel_bounds: Array.isArray(obj.channel_bounds) ? obj.channel_bounds : [],
+      });
+      onNotice(t('已载入自定义规矩文件，点击右下角「保存设置」即可立即对当前数据生效', 'Loaded custom rules JSON. Click Save Settings to apply.'));
+    } catch {
+      onError(t('规矩文件格式有误，请选择正确的 .json 配置文件', 'Invalid custom rules JSON file'));
+    }
+  };
+
+  return (
+    <div className="space-y-4 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-indigo-500/35 bg-indigo-500/10 p-3.5">
+        <div className="space-y-0.5">
+          <div className="flex items-center gap-1.5 font-semibold text-[var(--fg-primary)]">
+            <ShieldCheck className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+            <span>{t('启用自家检查规矩（零代码填数字 · 100% 防木马安全配置）', 'Enable Custom Team Rules (Zero-Code Safe JSON)')}</span>
+          </div>
+          <p className="text-[11px] text-[var(--fg-muted)]">
+            {t(
+              '不用写一行代码，直接填时长、帧数、必有摄像头或关节角度上下限；保存后立即对当前打开的数据集重新打分。',
+              'Set duration, frame count, required cameras, or joint limits. Re-scores active sessions immediately on save.',
+            )}
+          </p>
+        </div>
+        <label className="inline-flex items-center gap-2 font-semibold text-[var(--fg-primary)] cursor-pointer">
+          <input
+            type="checkbox"
+            data-testid="custom-rules-enabled-checkbox"
+            checked={Boolean(rules.enabled)}
+            onChange={(e) => updateRules({ enabled: e.target.checked })}
+            className="h-4 w-4 accent-indigo-600"
+          />
+          <span>{rules.enabled ? t('已开启', 'Enabled') : t('未开启', 'Disabled')}</span>
+        </label>
+      </div>
+
+      {/* 1. Duration & Frame Bounds */}
+      <div className="space-y-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3.5">
+        <div className="font-semibold text-[var(--fg-primary)]">{t('1. 单条时长与总帧数范围（留空表示不限制）', '1. Episode Duration & Frame Count Bounds (blank = no limit)')}</div>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          <div>
+            <label className="block mb-1 text-[11px] text-[var(--fg-muted)]">{t('最短秒数 (s)', 'Min Duration (s)')}</label>
+            <Input
+              type="number"
+              step="0.5"
+              data-testid="custom-rule-min-duration"
+              placeholder={t('例如 3', 'e.g. 3')}
+              value={rules.min_duration_s ?? ''}
+              onChange={(e) => updateRules({ enabled: true, min_duration_s: parseOptNum(e.target.value) })}
+              className="h-8 text-xs"
+            />
+          </div>
+          <div>
+            <label className="block mb-1 text-[11px] text-[var(--fg-muted)]">{t('最长秒数 (s)', 'Max Duration (s)')}</label>
+            <Input
+              type="number"
+              step="0.5"
+              data-testid="custom-rule-max-duration"
+              placeholder={t('例如 30', 'e.g. 30')}
+              value={rules.max_duration_s ?? ''}
+              onChange={(e) => updateRules({ enabled: true, max_duration_s: parseOptNum(e.target.value) })}
+              className="h-8 text-xs"
+            />
+          </div>
+          <div>
+            <label className="block mb-1 text-[11px] text-[var(--fg-muted)]">{t('最少帧数', 'Min Frames')}</label>
+            <Input
+              type="number"
+              step="1"
+              placeholder={t('例如 60', 'e.g. 60')}
+              value={rules.min_frames ?? ''}
+              onChange={(e) => updateRules({ enabled: true, min_frames: parseOptNum(e.target.value) })}
+              className="h-8 text-xs"
+            />
+          </div>
+          <div>
+            <label className="block mb-1 text-[11px] text-[var(--fg-muted)]">{t('最多帧数', 'Max Frames')}</label>
+            <Input
+              type="number"
+              step="1"
+              placeholder={t('例如 1200', 'e.g. 1200')}
+              value={rules.max_frames ?? ''}
+              onChange={(e) => updateRules({ enabled: true, max_frames: parseOptNum(e.target.value) })}
+              className="h-8 text-xs"
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* 2. Required Cameras */}
+      <div className="space-y-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3.5">
+        <div className="font-semibold text-[var(--fg-primary)]">{t('2. 必含摄像头名单（用逗号隔开，留空不限制）', '2. Required Camera Names (comma-separated)')}</div>
+        <Input
+          type="text"
+          data-testid="custom-rule-required-cameras"
+          placeholder={t('例如：top, wrist（少录任何一个摄像头就会自动报警）', 'e.g. top, wrist')}
+          value={(rules.required_cameras || []).join(', ')}
+          onChange={(e) => {
+            const list = e.target.value
+              .split(',')
+              .map((s) => s.trim())
+              .filter(Boolean);
+            updateRules({ enabled: true, required_cameras: list });
+          }}
+          className="h-8 text-xs"
+        />
+      </div>
+
+      {/* 3. Joint / Channel Numeric Bounds */}
+      <div className="space-y-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3.5">
+        <div className="flex items-center justify-between">
+          <div className="font-semibold text-[var(--fg-primary)]">{t('3. 指定关节 / 通道数值上下限', '3. Per-Joint / Channel Numeric Limits')}</div>
+          <Button type="button" variant="outline" size="xs" data-testid="custom-rule-add-bound" onClick={addBound} className="gap-1">
+            <Plus className="h-3.5 w-3.5" />
+            <span>{t('添加一条关节限制', 'Add Joint Limit')}</span>
+          </Button>
+        </div>
+
+        {(rules.channel_bounds || []).length === 0 ? (
+          <div className="text-[11px] text-[var(--fg-muted)]">
+            {t('暂未添加关节限制。点击右上角「添加一条关节限制」可规定某个关节允许的角度/位置范围。', 'No joint limits added yet.')}
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {(rules.channel_bounds || []).map((b, idx) => (
+              <div key={idx} className="grid grid-cols-12 items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-2">
+                <div className="col-span-4">
+                  <Input
+                    type="text"
+                    list="studio-custom-rule-channels"
+                    placeholder={t('关节名或序号(如 0)', 'Name or index (0)')}
+                    value={b.channel}
+                    onChange={(e) => updateBound(idx, { channel: e.target.value })}
+                    className="h-8 text-xs"
+                  />
+                </div>
+                <div className="col-span-2">
+                  <Input
+                    type="number"
+                    placeholder={t('下限', 'Min')}
+                    value={b.min ?? ''}
+                    onChange={(e) => updateBound(idx, { min: parseOptNum(e.target.value) })}
+                    className="h-8 text-xs"
+                  />
+                </div>
+                <div className="col-span-2">
+                  <Input
+                    type="number"
+                    placeholder={t('上限', 'Max')}
+                    value={b.max ?? ''}
+                    onChange={(e) => updateBound(idx, { max: parseOptNum(e.target.value) })}
+                    className="h-8 text-xs"
+                  />
+                </div>
+                <div className="col-span-3">
+                  <select
+                    value={b.target}
+                    onChange={(e) => updateBound(idx, { target: e.target.value as 'both' | 'state' | 'action' })}
+                    className="h-8 w-full rounded-md border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-1.5 text-xs text-[var(--fg-primary)]"
+                  >
+                    <option value="both">{t('查状态+动作', 'State + Action')}</option>
+                    <option value="state">{t('仅查状态', 'State Only')}</option>
+                    <option value="action">{t('仅查动作', 'Action Only')}</option>
+                  </select>
+                </div>
+                <div className="col-span-1 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => removeBound(idx)}
+                    className="rounded p-1 text-[var(--fg-muted)] hover:text-[var(--danger)] cursor-pointer"
+                    title={t('删除此条', 'Remove')}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+            <datalist id="studio-custom-rule-channels">
+              {featureNames.map((fn, i) => (
+                <option key={`${i}-${fn}`} value={fn}>
+                  {`#${i} ${fn}`}
+                </option>
+              ))}
+            </datalist>
+          </div>
+        )}
+      </div>
+
+      {/* 4. Share Rules File */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3.5">
+        <div className="text-[11px] text-[var(--fg-muted)]">
+          {t('配好后可导出成小文件发进群里，全组导入即统一验收尺子。', 'Export rules as a safe JSON file to share identical QC standards across your team.')}
+        </div>
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            data-testid="export-custom-rules-btn"
+            onClick={() => triggerJsonDownload('robodata_custom_rules.json', { custom_rules: rules })}
+            className="gap-1"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>{t('导出规矩文件', 'Export Rules')}</span>
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            data-testid="import-custom-rules-btn"
+            onClick={() => importRef.current?.click()}
+            className="gap-1"
+          >
+            <Upload className="h-3.5 w-3.5" />
+            <span>{t('导入规矩文件', 'Import Rules')}</span>
+          </Button>
+          <input ref={importRef} type="file" accept=".json,application/json" className="hidden" onChange={(e) => void handleImportRules(e)} />
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -3,8 +3,73 @@
 from __future__ import annotations
 
 import html
+import os
 from pathlib import Path
+import shutil
 from typing import Any
+
+from ..config import _UI_CLEARABLE_CACHE_ENTRIES, runtime_home
+
+
+def _path_size_bytes(path: Path) -> int:
+    if not path.exists():
+        return 0
+    if path.is_file():
+        try:
+            return int(path.stat().st_size)
+        except OSError:
+            return 0
+    total = 0
+    for root, _dirs, files in os.walk(path):
+        for fname in files:
+            try:
+                total += int((Path(root) / fname).stat().st_size)
+            except OSError:
+                continue
+    return total
+
+
+def inspect_cache_usage(base_dir: Path | None = None) -> dict[str, Any]:
+    """Report disk footprint of rebuildable runtime caches (strictly excluding exports/, recipes, mappings & settings)."""
+    home = (base_dir or runtime_home()).resolve()
+    items: list[dict[str, Any]] = []
+    total_bytes = 0
+    for entry in _UI_CLEARABLE_CACHE_ENTRIES:
+        p = home / entry
+        sz = _path_size_bytes(p)
+        total_bytes += sz
+        items.append({"name": entry, "size_mb": round(sz / (1024.0 ** 2), 2), "exists": p.exists()})
+    return {
+        "cache_root": str(home),
+        "total_mb": round(total_bytes / (1024.0 ** 2), 2),
+        "items": items,
+    }
+
+
+def clear_ephemeral_caches(base_dir: Path | None = None) -> dict[str, Any]:
+    """Safely clear rebuildable caches without ever touching exports/, recipes, mappings, catalog or settings."""
+    home = (base_dir or runtime_home()).resolve()
+    before_bytes = sum(_path_size_bytes(home / entry) for entry in _UI_CLEARABLE_CACHE_ENTRIES)
+    removed: list[str] = []
+    for entry in _UI_CLEARABLE_CACHE_ENTRIES:
+        target = home / entry
+        if not target.exists() and not target.is_symlink():
+            continue
+        try:
+            if target.is_symlink():
+                target.unlink(missing_ok=True)
+            elif target.is_dir():
+                shutil.rmtree(target, ignore_errors=True)
+            else:
+                target.unlink(missing_ok=True)
+            if not target.exists() and not target.is_symlink():
+                removed.append(entry)
+        except OSError:
+            continue
+    after_bytes = sum(_path_size_bytes(home / entry) for entry in _UI_CLEARABLE_CACHE_ENTRIES)
+    after = inspect_cache_usage(home)
+    freed_mb = round(max(0, before_bytes - after_bytes) / (1024.0 ** 2), 2)
+    return {"removed": removed, "freed_mb": freed_mb, "cache": after}
 
 
 def write_export_html_report(

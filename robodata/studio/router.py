@@ -122,6 +122,8 @@ async def patch_studio_settings(request: SettingsPatchRequest):
         updated = await asyncio.to_thread(update_settings, patch)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if "custom_rules" in patch:
+        await asyncio.to_thread(get_studio_manager().reapply_custom_rules, updated.get("custom_rules"))
     hw = await asyncio.to_thread(inspect_hardware_profile)
     cache = await asyncio.to_thread(inspect_cache_usage)
     return {"settings": public_settings(updated), "hardware": hw, "cache": cache}

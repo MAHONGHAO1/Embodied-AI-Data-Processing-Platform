@@ -171,7 +171,7 @@ export function useCurationBatchActions({
         if (
           alignLag &&
           !existingLags[key] &&
-          ep.metrics.lag_flagged &&
+          (ep.metrics.lag_flagged || ep.metrics.lag_is_hardware_characteristic) &&
           ep.metrics.suggested_lag_shift
         ) {
           lagPatch[key] = ep.metrics.suggested_lag_shift;

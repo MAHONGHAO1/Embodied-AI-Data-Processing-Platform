@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { studioApi } from './api';
+import { triggerJsonDownload } from './components/RecipeHandoffPopover';
 import type { WizardStep } from './quality';
 import type {
   DatasetInsights,
@@ -550,6 +551,80 @@ export function useCurationSession({
     [session, qc, showToast, tr],
   );
 
+  const refreshSessionSnapshot = useCallback(async () => {
+    if (!session) return;
+    const sid = session.session_id;
+    try {
+      const snap = await studioApi.getSession(sid);
+      if (!snap || snap.session_id !== sid || !Array.isArray(snap.episodes)) return;
+      setSession((prev) => (prev && prev.session_id === sid ? snap : prev));
+      void qc.invalidateQueries({ queryKey: ['studio-insights', sid] });
+      void qc.invalidateQueries({ queryKey: ['studio-ep', sid] });
+    } catch {
+      // Ignore transient refresh failures when session is closing
+    }
+  }, [session, qc]);
+
+  const handleDownloadRecipe = useCallback(() => {
+    if (!session) return;
+    const safeName = (session.label || 'dataset').replace(/[^a-zA-Z0-9_\u4e00-\u9fa5.-]+/g, '_');
+    triggerJsonDownload(`${safeName}.robodata_recipe.json`, session.recipe);
+    showToast(tr('已下载进度小文件，可直接微信发给同事接着标', 'Downloaded progress file (.json) for teammate handoff'));
+  }, [session, showToast, tr]);
+
+  const handleSaveRecipeSidecar = useCallback(async () => {
+    if (!session) return;
+    const sid = session.session_id;
+    const res = await studioApi.saveRecipeSidecar(sid);
+    if (res.readonly_fallback) {
+      const safeName = (session.label || 'dataset').replace(/[^a-zA-Z0-9_\u4e00-\u9fa5.-]+/g, '_');
+      triggerJsonDownload(`${safeName}.robodata_recipe.json`, res.recipe);
+    } else {
+      setSession((prev) =>
+        prev && prev.session_id === sid && res.recipe_handoff
+          ? { ...prev, recipe: res.recipe, recipe_handoff: res.recipe_handoff }
+          : prev,
+      );
+    }
+    showToast(res.message);
+  }, [session, showToast]);
+
+  const handleImportRecipe = useCallback(
+    async (rawRecipe: unknown) => {
+      if (!session) return;
+      const sid = session.session_id;
+      const prevRec = session.recipe;
+      const inverse: UndoEntry = {
+        decisions: {},
+        trims: {},
+        task_overrides: {},
+        segments: {},
+        spike_repairs: {},
+        lag_shifts: {},
+        smooth_configs: {},
+      };
+      for (const ep of session.episodes) {
+        const k = String(ep.episode_index);
+        inverse.decisions![k] = prevRec.decisions?.[k] ?? 'unreviewed';
+        inverse.trims![k] = prevRec.trims?.[k] ?? null;
+        inverse.task_overrides![k] = prevRec.task_overrides?.[k] ?? null;
+        inverse.segments![k] = prevRec.segments?.[k] ?? null;
+        inverse.spike_repairs![k] = prevRec.spike_repairs?.[k] ?? null;
+        inverse.lag_shifts![k] = prevRec.lag_shifts?.[k] ?? null;
+        inverse.smooth_configs![k] = prevRec.smooth_configs?.[k] ?? null;
+      }
+      await patchQueueRef.current.catch(() => {});
+      const snap = await studioApi.importRecipe(sid, rawRecipe);
+      if (!snap || !Array.isArray(snap.episodes)) return;
+      setUndoStack((prev) => [...prev.slice(-24), inverse]);
+      setSession((prev) => (prev && prev.session_id === sid ? snap : prev));
+      void qc.invalidateQueries({ queryKey: ['studio-ep', sid] });
+      void qc.invalidateQueries({ queryKey: ['studio-insights', sid] });
+      showToast(tr('已载入同事进度（不满意可随时按 Ctrl+Z 撤销）', 'Imported teammate progress (Ctrl+Z to undo)'));
+    },
+    [session, qc, showToast, tr],
+  );
+
   const {
     busyBatch,
     handleBatchRelabel,
@@ -614,6 +689,10 @@ export function useCurationSession({
     handleToggleEpisodeLag,
     handleToggleEpisodeSmooth,
     handleDeepVisualScan,
+    refreshSessionSnapshot,
+    handleDownloadRecipe,
+    handleSaveRecipeSidecar,
+    handleImportRecipe,
     handleAlignTailMismatches,
     handleAutoClean,
     handleDropDuplicates,

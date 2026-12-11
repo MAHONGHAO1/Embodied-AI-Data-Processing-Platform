@@ -9,6 +9,7 @@ import numpy as np
 import pyarrow.parquet as pq
 
 from ..dataset import episode_camera_paths, episode_paths
+from .custom_rules import apply_custom_rules_to_episodes, calibrate_cohort_servo_lag
 from .metrics import (
     STUDIO_RULE_LABELS,
     analyze_episode_table,
@@ -125,6 +126,7 @@ def scan_lerobot_shards(
     idle_trim_sensitivity: str,
     total_eps_to_scan: int,
     progress_cb: Callable[[int, int, str], None],
+    custom_rules: dict[str, Any] | None = None,
 ) -> tuple[dict[int, dict[str, Any]], dict[int, dict[str, Any]]]:
     """Read each Parquet shard once and run Stage-1 table integrity checks on its episodes."""
     episodes_summary: dict[int, dict[str, Any]] = {}
@@ -209,6 +211,12 @@ def scan_lerobot_shards(
 
         progress_cb(scanned_eps, total_eps_to_scan, shard_path.name)
 
+    calibrate_cohort_servo_lag(episodes_summary, fps=fps, score_fn=compute_quality_score)
+    apply_custom_rules_to_episodes(
+        episodes_summary, episodes_cache,
+        cameras=cameras, feature_names=feature_names,
+        custom_rules=custom_rules, score_fn=compute_quality_score,
+    )
     return episodes_summary, episodes_cache
 
 
@@ -221,6 +229,7 @@ def analyze_frame_episodes(
     inspect_profile: str,
     idle_trim_sensitivity: str,
     progress_cb: Callable[[int, int, str], None],
+    custom_rules: dict[str, Any] | None = None,
 ) -> tuple[list[int], dict[int, dict[str, Any]], dict[int, dict[str, Any]]]:
     """Run Stage-1 table & frame-count checks over loaded HDF5/MCAP/RLDS/ROSBAG episodes."""
     episodes_summary: dict[int, dict[str, Any]] = {}
@@ -297,6 +306,12 @@ def analyze_frame_episodes(
             "camera_segments": {},
             "has_motion": analyzed["has_motion"],
         }
+    calibrate_cohort_servo_lag(episodes_summary, fps=fps, score_fn=compute_quality_score)
+    apply_custom_rules_to_episodes(
+        episodes_summary, episodes_cache,
+        cameras=cameras, feature_names=feature_names,
+        custom_rules=custom_rules, score_fn=compute_quality_score,
+    )
     return all_indices, episodes_summary, episodes_cache
 
 

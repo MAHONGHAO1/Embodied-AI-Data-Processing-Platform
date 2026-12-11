@@ -94,7 +94,7 @@ export function TimelinePlot({
     const unique = new Map<number, { frame: number; severity: 'error' | 'warning'; label: string }>();
     for (const iss of episode.issues) {
       if (iss.frame_index === null || iss.frame_index === undefined) continue;
-      if (iss.rule === 'head_tail_idle') continue; // drawn as shaded bands instead
+      if (iss.rule === 'head_tail_idle' || iss.severity === 'info') continue; // drawn as shaded bands instead
       const existing = unique.get(iss.frame_index);
       if (!existing || (existing.severity === 'warning' && iss.severity === 'error')) {
         unique.set(iss.frame_index, {

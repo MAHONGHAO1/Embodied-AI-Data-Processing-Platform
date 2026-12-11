@@ -9,7 +9,9 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from .curation import compute_before_after_summary
+from .desktop_launcher import create_desktop_shortcut
 from .engine import get_studio_manager
+from .fs import is_remote_browse_allowed
 from .metrics import compute_quality_score
 from .robot_profiles import list_robot_profiles
 from .session import _sort_episodes_bad_first
@@ -21,6 +23,42 @@ router_qc = APIRouter(prefix="/api/studio", tags=["studio-qc"])
 
 class DeepVisualScanRequest(BaseModel):
     sample_fps: float = Field(default=2.0, ge=0.5, le=4.0)
+
+
+class RecipeImportRequest(BaseModel):
+    recipe: dict[str, Any]
+
+
+@router_qc.post("/sessions/{session_id}/recipe/save-sidecar")
+async def save_recipe_sidecar_endpoint(session_id: str) -> dict[str, Any]:
+    if not is_remote_browse_allowed():
+        raise HTTPException(status_code=403, detail="远程监听模式下默认禁止写入服务端数据目录")
+    try:
+        return await asyncio.to_thread(get_studio_manager().save_session_sidecar, session_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except (ValueError, OSError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router_qc.post("/sessions/{session_id}/recipe/import")
+async def import_session_recipe_endpoint(session_id: str, request: RecipeImportRequest) -> dict[str, Any]:
+    try:
+        return await asyncio.to_thread(get_studio_manager().import_session_recipe, session_id, request.recipe)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router_qc.post("/desktop-shortcut")
+async def create_desktop_shortcut_endpoint() -> dict[str, Any]:
+    try:
+        return await asyncio.to_thread(create_desktop_shortcut, require_local_desktop=True)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except (ValueError, OSError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router_qc.get("/robot-profiles")

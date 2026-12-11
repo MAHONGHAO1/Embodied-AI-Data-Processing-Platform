@@ -4,6 +4,7 @@ import { cn } from '../../lib/utils';
 import { useI18n } from '../i18n';
 import { formatSessionLabel, type WizardStep } from '../quality';
 import type { StudioSessionSnapshot } from '../types';
+import { RecipeHandoffButton } from './RecipeHandoffPopover';
 import { ToolboxDropdown } from './ToolboxDropdown';
 
 interface SimpleTopBarProps {
@@ -20,6 +21,9 @@ interface SimpleTopBarProps {
   onOpenCatalogClick?: () => void;
   onOpenVlmClick?: () => void;
   onOpenSettingsClick?: () => void;
+  onSaveSidecar?: () => Promise<void>;
+  onImportRecipe?: (raw: unknown) => Promise<void>;
+  onDownloadRecipe?: () => void;
 }
 
 interface StepDef {
@@ -54,6 +58,9 @@ export function SimpleTopBar({
   onOpenCatalogClick,
   onOpenVlmClick,
   onOpenSettingsClick,
+  onSaveSidecar,
+  onImportRecipe,
+  onDownloadRecipe,
 }: SimpleTopBarProps) {
   const { lang, toggleLang, t } = useI18n();
   const summary = session?.summary;
@@ -166,6 +173,15 @@ export function SimpleTopBar({
         </nav>
 
         <div className="flex shrink-0 items-center gap-1.5">
+          {session && onSaveSidecar && onImportRecipe && onDownloadRecipe && (
+            <RecipeHandoffButton
+              session={session}
+              onSaveSidecar={onSaveSidecar}
+              onImportRecipe={onImportRecipe}
+              onDownloadRecipe={onDownloadRecipe}
+            />
+          )}
+
           <ToolboxDropdown
             accent="indigo"
             onOpenCatalogClick={onOpenCatalogClick}

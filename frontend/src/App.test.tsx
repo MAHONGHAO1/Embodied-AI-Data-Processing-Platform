@@ -1025,4 +1025,158 @@ describe('RoboData Studio Single-Screen Workbench', () => {
     fireEvent.change(widthInput, { target: { value: '224' } });
     expect(await screen.findByText(/缩放宽度和高度必须同时填写或同时留空/)).toBeInTheDocument();
   });
+
+  it('supports v2.3 hardware lag info banner, 2-choice recipe conflict guard, active custom rules disable, and desktop shortcut', async () => {
+    const patches: Array<Record<string, unknown>> = [];
+    let importedRecipe: unknown = null;
+    let shortcutCalled = 0;
+
+    const sessionWithV23 = makeMockSession();
+    sessionWithV23.source_kind = 'local';
+    sessionWithV23.episodes[2].metrics = {
+      ...sessionWithV23.episodes[2].metrics,
+      lag_frames: 3,
+      lag_ms: 100,
+      lag_flagged: false,
+      lag_is_hardware_characteristic: true,
+      suggested_lag_shift: -3,
+    };
+    sessionWithV23.episodes[2].issues = [
+      {
+        rule: 'state_action_lag',
+        label: '控制滞后',
+        severity: 'info',
+        message: '检测到该机型固有 ~3 帧马达跟随延迟',
+        frame_index: 0,
+        timestamp: 0,
+        evidence: {},
+      },
+    ];
+    sessionWithV23.recipe_handoff = {
+      has_sidecar: true,
+      sidecar_path: '/tmp/demo/.robodata_recipe.json',
+      source: 'conflict_pending',
+      conflict: {
+        sidecar_updated_at: '2026-12-11T10:00:00Z',
+        local_updated_at: '2026-12-11T09:00:00Z',
+        sidecar_recipe: {
+          ...sessionWithV23.recipe,
+          decisions: { '1': 'drop' },
+        },
+      },
+    };
+
+    const jsonResp = (data: unknown) =>
+      Promise.resolve(new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith('/api/studio/health')) {
+          return jsonResp({ status: 'ok', version: '2.3.0', default_export_root: '/tmp/exports', browse_enabled: true });
+        }
+        if (url.endsWith('/api/studio/settings') && init?.method === 'PATCH') {
+          const body = JSON.parse(String(init.body || '{}')) as Record<string, unknown>;
+          patches.push(body);
+          return jsonResp({
+            settings: {
+              accel_mode: 'auto',
+              video_preset: 'veryfast',
+              video_crf: 23,
+              default_export_dir: '',
+              inspect_profile: 'balanced',
+              default_min_frames: 16,
+              idle_trim_sensitivity: 'normal',
+              hf_endpoint: '',
+              hf_token_set: false,
+              hf_token_masked: '',
+              default_ui_mode: 'simple',
+              auto_save_html_report: true,
+              auto_open_export_folder: false,
+              custom_rules: { enabled: false, min_duration_s: null, max_duration_s: null, min_frames: null, max_frames: null, required_cameras: [], channel_bounds: [] },
+              active_custom_rules_count: 0,
+            },
+            hardware: { os_family: 'windows', platform: 'win32', cpu_count: 8, available_mem_gb: 16, gpu_available: false, gpu_codec: null, gpu_reason_zh: '无', gpu_reason_en: 'None', multiprocess_eligible: true, multiprocess_reason_zh: '可用', multiprocess_reason_en: 'OK' },
+            cache: { cache_root: '/tmp', total_mb: 0, items: [] },
+          });
+        }
+        if (url.endsWith('/api/studio/settings')) {
+          return jsonResp({
+            settings: {
+              accel_mode: 'auto',
+              video_preset: 'veryfast',
+              video_crf: 23,
+              default_export_dir: '',
+              inspect_profile: 'balanced',
+              default_min_frames: 16,
+              idle_trim_sensitivity: 'normal',
+              hf_endpoint: '',
+              hf_token_set: false,
+              hf_token_masked: '',
+              default_ui_mode: 'simple',
+              auto_save_html_report: true,
+              auto_open_export_folder: false,
+              custom_rules: { enabled: true, min_duration_s: 3, max_duration_s: 15, min_frames: null, max_frames: null, required_cameras: ['top'], channel_bounds: [] },
+              active_custom_rules_count: 2,
+            },
+            hardware: { os_family: 'windows', platform: 'win32', cpu_count: 8, available_mem_gb: 16, gpu_available: false, gpu_codec: null, gpu_reason_zh: '无', gpu_reason_en: 'None', multiprocess_eligible: true, multiprocess_reason_zh: '可用', multiprocess_reason_en: 'OK' },
+            cache: { cache_root: '/tmp', total_mb: 0, items: [] },
+          });
+        }
+        if (url.endsWith('/api/studio/open')) return jsonResp(sessionWithV23);
+        if (url.endsWith('/recipe/import') && init?.method === 'POST') {
+          const body = JSON.parse(String(init.body || '{}')) as { recipe: unknown };
+          importedRecipe = body.recipe;
+          return jsonResp({
+            ...sessionWithV23,
+            recipe: { ...sessionWithV23.recipe, decisions: { '1': 'drop' } },
+            recipe_handoff: { has_sidecar: true, sidecar_path: '/tmp/demo/.robodata_recipe.json', source: 'imported', conflict: null },
+          });
+        }
+        if (url.endsWith('/api/studio/desktop-shortcut') && init?.method === 'POST') {
+          shortcutCalled += 1;
+          return jsonResp({
+            ok: true,
+            os_family: 'windows',
+            shortcut_path: 'C:/Users/Demo/Desktop/启动RoboData工作台.bat',
+            launcher_path: 'C:/Users/Demo/Desktop/启动RoboData工作台.bat',
+            desktop_dir: 'C:/Users/Demo/Desktop',
+          });
+        }
+        if (url.includes('/episodes/')) return jsonResp(makeEpisodeDetail(sessionWithV23, 1));
+        if (url.endsWith(`/api/studio/sessions/${sessionWithV23.session_id}`)) return jsonResp(sessionWithV23);
+        return jsonResp({});
+      }),
+    );
+
+    render(<App />);
+    // Active custom rules banner renders immediately when active_custom_rules_count > 0
+    expect(await screen.findByTestId('active-custom-rules-banner')).toBeInTheDocument();
+
+    // Open dataset -> shows blue hardware lag banner & 2-choice recipe conflict banner
+    fireEvent.click(await screen.findByRole('button', { name: /一键体验演示数据/ }));
+    expect(await screen.findByTestId('hardware-lag-info-banner')).toBeInTheDocument();
+    expect(screen.getByTestId('recipe-conflict-banner')).toBeInTheDocument();
+
+    // Accept teammate's folder progress from conflict banner
+    fireEvent.click(screen.getByTestId('conflict-use-sidecar'));
+    await waitFor(() => {
+      expect(importedRecipe).toBeTruthy();
+    });
+
+    // 1-click disable custom rules from top notice bar
+    fireEvent.click(screen.getByTestId('disable-custom-rules-btn'));
+    await waitFor(() => {
+      expect(patches.length).toBe(1);
+    });
+    expect((patches[0].custom_rules as { enabled: boolean }).enabled).toBe(false);
+
+    // Open Settings -> check Custom Rules tab exists & 1-click Desktop Shortcut works
+    fireEvent.click(screen.getByRole('button', { name: '全局设置' }));
+    expect(await screen.findByTestId('settings-tab-custom-rules')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('create-desktop-shortcut-btn'));
+    expect(await screen.findByTestId('desktop-shortcut-feedback')).toHaveTextContent('启动RoboData工作台.bat');
+    expect(shortcutCalled).toBe(1);
+  });
 });

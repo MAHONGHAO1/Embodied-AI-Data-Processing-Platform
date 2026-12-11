@@ -31,6 +31,7 @@ Between **teleoperation data collection** and **policy training** (ACT / Diffusi
 uv tool install "robodata-workbench[all]"   # or: pipx install "robodata-workbench[all]"
 robodata open demo                          # opens a bundled 2.16 MB real SO-101 dual-cam sample offline
 robodata open /path/to/data                 # opens any local folder read-only (never edits source files)
+robodata desktop-shortcut                   # optional: place a zero-CLI double-click launcher icon on Desktop (or use launchers/)
 ```
 
 <details>
@@ -59,19 +60,19 @@ robodata merge ./day1_am ./day2_pm -o ./merged_v3 \
 
 ---
 
-## 1. End-to-End Local Workflow (`v2.2.0`)
+## 1. End-to-End Local Workflow (`v2.3.0`)
 
 1. **Zero-Dependency Multi-Format Ingest & Recursive Discovery**
    - Pure-Python read-only readers for **LeRobot v2/v3, HuggingFace repos, HDF5 (episode & per-frame), RLDS (no TensorFlow), ROS 2 `.mcap` (incl. nested dual-arm multi-topic + camera-clock alignment), and ROS 1 `.bag` (no ROS 1; rescues unindexed `Ctrl+C` crashed bags)**.
    - **Recursive Folder Discovery** scans nested OSS/cloud download folders in milliseconds (`4.1 ms` across 7 mixed datasets) with instant format filtering and multi-select batch enqueue.
 2. **4D Embodied QC Engine (23 Checks + Layer-3 Triage + Dataset Toxicity — zero OpenCV/SciPy)**
    - **Schema & Timing (8):** required columns, row count, episode ID, vector shape, finite values, frame continuity, monotonic timestamps, sampling intervals.
-   - **Physics, Control & Smoothness (8):** state-action control lag (auto-guards delta/velocity action spaces), command tracking stalls, zero-config + optional robot-profile (`so101`/`aloha_vx300s`/`piper`/`franka_panda`/JSON) joint-limit & velocity checks, duration-invariant **SPARC / LDJ** smoothness, head/tail idle dead-zones, action jerk, gripper chatter, dead teleop & spikes.
+   - **Physics, Control & Smoothness (8 + Zero-Code Custom Rules):** cohort-smart state-action control lag (auto-guards delta spaces and classifies uniform `2–4`f hardware servo delay as a non-penalizing blue info note while flagging real lag drops), command tracking stalls, zero-config + robot-profile (`so101`/`aloha_vx300s`/`piper`/`franka_panda`) joint-limit checks, **zero-code Web Custom Team Rules** (duration/frames/cameras/channel bounds, safe declarative JSON), duration-invariant **SPARC / LDJ** smoothness, head/tail idle dead-zones, action jerk, gripper chatter, dead teleop & spikes.
    - **Visual Perception Usability (7 / cam):** decode integrity, frame-count alignment, PTS mapping, blackout/freeze, **motion blur/defocus, over/under-exposure, occlusion/lighting shock**, plus an on-demand **2 fps deep visual scan**.
    - **Dataset-Level Training Toxicity & Layer-3 Outcome Triage:** cross-episode **state-action multi-modal conflict** detection, **8×8 2D workspace coverage heatmap** (EEF XY / SVD-PCA), diversity-guided deduplication, and multi-modal k-NN suspected-failure ranking (never silently drops).
 3. **High-Speed Visual Review & Physically Reversible Remedies (Recipe v3)**
    - Smooth **4×/5× multi-cam playback**, 60fps `uPlot` waveforms, 3D EEF/PCA trajectory canvas, depth colormaps, subtask splitting, inline relabeling, and optional offline-capable VLM helper.
-   - Non-destructive remedies stored in `recipe.json` with Before/After waveform diff overlays: **SO(3) quaternion SLERP + Euler `±π` unwrap + discrete gripper-safe spike repair**, **1-click control lag alignment**, and **geometry-preserving Savitzky-Golay smoothing**.
+   - Non-destructive remedies stored in `recipe.json` (source folder stays 100% read-only by default, with 1-click **Share Progress** `.json` download/import, explicit sidecar handoff, and 2-choice anti-overwrite conflict guard) plus Before/After waveform diff overlays: **SO(3) quaternion SLERP + Euler `±π` unwrap + discrete gripper-safe spike repair**, **1-click control lag alignment**, and **geometry-preserving Savitzky-Golay smoothing**.
 4. **Multi-Core Export, Safe Merge & Batch Pipeline**
    - Zero-copy hardlink logical export (~`0.2 s` — preserved even when applying lag alignment or smoothing to Parquet!).
    - Multi-core parallel export to **LeRobot v3.0, LeRobot v2.1, ALOHA HDF5, Parquet** with automatic/manual hardware acceleration (`auto / gpu / cpu_mp / cpu_compat`), Transform Toolbox (FPS/resize/crop/units/delta), `safe_sharded` multi-day merger, and Batch Queue Pipeline.

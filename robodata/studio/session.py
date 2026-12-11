@@ -234,6 +234,7 @@ class StudioSession:
     episodes: dict[int, dict[str, Any]] = field(default_factory=dict)
     episodes_cache: dict[int, dict[str, Any]] = field(default_factory=dict)
     recipe: dict[str, Any] = field(default_factory=dict)
+    recipe_handoff: dict[str, Any] = field(default_factory=dict)
     deep_scan_status: str = "running"  # "running" | "completed" | "error"
     deep_scan_completed: int = 0
     deep_scan_total: int = 0
@@ -304,6 +305,7 @@ class StudioSession:
                 },
                 "episodes": ep_list,
                 "recipe": self.recipe,
+                "recipe_handoff": self.recipe_handoff,
                 "summary": summary,
             }
 

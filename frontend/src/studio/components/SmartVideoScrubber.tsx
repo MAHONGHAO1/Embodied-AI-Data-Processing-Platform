@@ -48,7 +48,7 @@ export function SmartVideoScrubber({
     const map = new Map<number, { frame: number; severity: 'error' | 'warning'; label: string }>();
     for (const iss of episode.issues) {
       if (iss.frame_index === null || iss.frame_index === undefined) continue;
-      if (iss.rule === 'head_tail_idle') continue;
+      if (iss.rule === 'head_tail_idle' || iss.severity === 'info') continue;
       const existing = map.get(iss.frame_index);
       if (!existing || (existing.severity === 'warning' && iss.severity === 'error')) {
         map.set(iss.frame_index, {

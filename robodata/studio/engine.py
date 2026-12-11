@@ -12,10 +12,8 @@ import uuid
 
 from ..dataset import load_metadata
 from ..hf_hub import fetch_hf_dataset
-from .curation import (
-    export_clean_lerobot_v3,
-    load_recipe,
-)
+from .curation import compute_before_after_summary, export_clean_lerobot_v3
+from .custom_rules import apply_custom_rules_to_episodes
 from .deep_scan import _SCAN_POOL, decode_video_frame_jpeg, start_stage2_scan
 from .demo_data import ensure_studio_demo
 from .engine_loaders import (
@@ -34,12 +32,15 @@ from .formats import (
     save_mapping,
 )
 from .fs import normalize_user_path, record_recent_dataset
+from .metrics import compute_quality_score
 from .mutations import apply_batch_action, apply_curation_mutation
+from .recipe_handoff import import_recipe_into_session, resolve_recipe_on_open, save_session_sidecar_for
 from .session import (
     NeedsMappingError,
     StudioSession,
     _extract_feature_names,
     _finite_float,
+    _sort_episodes_bad_first,
     validate_saved_mapping,
 )
 from .settings import load_settings
@@ -274,10 +275,18 @@ class StudioManager:
                 progress_cb=lambda done, total, detail: self._set_open_progress(
                     active=True, stage="scanning_table", completed=done, total=total, detail=detail,
                 ),
+                custom_rules=cfg.get("custom_rules"),
             )
 
             stage1_ms = round((time.perf_counter() - t0) * 1000.0, 1)
-            recipe = load_recipe(recipe_id, root, self._recipe_cache_root)
+            ep_rows = {ep_i: int(ep_d["row_count"]) for ep_i, ep_d in episodes_summary.items()}
+            recipe, handoff = resolve_recipe_on_open(
+                recipe_id=recipe_id,
+                source_root=root,
+                source_kind=kind,
+                cache_root=self._recipe_cache_root,
+                episode_rows=ep_rows,
+            )
             should_scan = bool(start_deep_scan and all_indices and cameras)
             session = StudioSession(
                 session_id=session_id,
@@ -296,6 +305,7 @@ class StudioManager:
                 episodes=episodes_summary,
                 episodes_cache=episodes_cache,
                 recipe=recipe,
+                recipe_handoff=handoff,
                 deep_scan_status="running" if should_scan else "completed",
                 deep_scan_completed=0 if should_scan else len(all_indices),
                 deep_scan_total=len(all_indices),
@@ -368,6 +378,7 @@ class StudioManager:
             progress_cb=lambda done, total, detail: self._set_open_progress(
                 active=True, stage="scanning_table", completed=done, total=total, detail=detail,
             ),
+            custom_rules=cfg.get("custom_rules"),
         )
 
         stage1_ms = round((time.perf_counter() - t0) * 1000.0, 1)
@@ -375,7 +386,14 @@ class StudioManager:
         recipe_seed = f"{fmt}:{layout_tag}:{root}" if layout_tag.startswith("hdf5_per_frame") else f"{fmt}:{root}"
         recipe_id = hashlib.sha256(recipe_seed.encode("utf-8")).hexdigest()[:16]
         session_id = f"{recipe_id}-{uuid.uuid4().hex[:6]}"
-        recipe = load_recipe(recipe_id, root, self._recipe_cache_root)
+        ep_rows = {ep_i: int(ep_d["row_count"]) for ep_i, ep_d in episodes_summary.items()}
+        recipe, handoff = resolve_recipe_on_open(
+            recipe_id=recipe_id,
+            source_root=root,
+            source_kind="local",
+            cache_root=self._recipe_cache_root,
+            episode_rows=ep_rows,
+        )
         info = build_frame_dataset_info(loaded, ep_items, fps, feature_names)
 
         should_scan = bool(start_deep_scan and all_indices and cameras)
@@ -398,6 +416,7 @@ class StudioManager:
             episodes=episodes_summary,
             episodes_cache=episodes_cache,
             recipe=recipe,
+            recipe_handoff=handoff,
             deep_scan_status="running" if should_scan else "completed",
             deep_scan_completed=0 if should_scan else len(all_indices),
             deep_scan_total=len(all_indices),
@@ -523,6 +542,33 @@ class StudioManager:
             with self._progress_lock:
                 if session_id in self._export_progress:
                     self._export_progress[session_id]["active"] = False
+
+    def reapply_custom_rules(self, custom_rules: dict[str, Any] | None) -> None:
+        with self._lock:
+            sessions = list(self._sessions.values())
+        for s in sessions:
+            with s._lock:
+                apply_custom_rules_to_episodes(
+                    s.episodes, s.episodes_cache,
+                    cameras=s.cameras, feature_names=s.feature_names,
+                    custom_rules=custom_rules, score_fn=compute_quality_score,
+                )
+                s._insights_cache = None
+                ep_list = _sort_episodes_bad_first(list(s.episodes.values()))
+                summary = compute_before_after_summary(ep_list, s.recipe, repo_or_path=s.repo_or_path)
+            s.broadcast("scan_complete", {
+                "elapsed_ms": s.deep_scan_ms or 0.0,
+                "completed": s.deep_scan_completed,
+                "total": s.deep_scan_total,
+                "episodes": ep_list,
+                "summary": summary,
+            })
+
+    def save_session_sidecar(self, session_id: str) -> dict[str, Any]:
+        return save_session_sidecar_for(self.get_session(session_id), cache_root=self._recipe_cache_root)
+
+    def import_session_recipe(self, session_id: str, raw_recipe: Any) -> dict[str, Any]:
+        return import_recipe_into_session(self.get_session(session_id), raw_recipe, cache_root=self._recipe_cache_root)
 
 
 _GLOBAL_MANAGER = StudioManager()

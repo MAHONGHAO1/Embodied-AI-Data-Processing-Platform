@@ -1,7 +1,9 @@
-import { CheckCircle2, FolderSearch } from 'lucide-react';
+import { useState } from 'react';
+import { CheckCircle2, FolderSearch, Laptop, Loader2 } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { cn } from '../../lib/utils';
+import { studioApi } from '../api';
 import { useI18n } from '../i18n';
 import type { AccelModeOption, HardwareProfile, RobotProfileItem, StudioSettings } from '../types';
 
@@ -31,6 +33,30 @@ export function SettingsGeneralTab({
   onToggleTheme,
 }: SettingsGeneralTabProps) {
   const { lang, toggleLang, t } = useI18n();
+  const [creatingShortcut, setCreatingShortcut] = useState(false);
+  const [shortcutFeedback, setShortcutFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const handleCreateDesktopShortcut = async () => {
+    setCreatingShortcut(true);
+    setShortcutFeedback(null);
+    try {
+      const res = await studioApi.createDesktopShortcut();
+      setShortcutFeedback({
+        ok: true,
+        text: t(
+          `已在电脑桌面生成启动图标：${res.shortcut_path}`,
+          `Desktop launcher created at ${res.shortcut_path}`,
+        ),
+      });
+    } catch (err) {
+      setShortcutFeedback({
+        ok: false,
+        text: err instanceof Error ? err.message : t('生成桌面图标失败', 'Failed to create desktop shortcut'),
+      });
+    } finally {
+      setCreatingShortcut(false);
+    }
+  };
 
   const accelOptions: Array<{
     id: AccelModeOption;
@@ -251,6 +277,49 @@ export function SettingsGeneralTab({
             className="accent-indigo-600"
           />
         </label>
+      </div>
+
+      {/* Zero-CLI 1-Click Desktop Launcher Shortcut */}
+      <div className="space-y-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="space-y-0.5">
+            <div className="flex items-center gap-1.5 font-semibold text-[var(--fg-primary)]">
+              <Laptop className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+              <span>{t('免敲命令桌面快捷图标（给不懂命令行的外包/标注员双击启动）', '1-Click Desktop Launcher Icon (Zero-CLI Double-Click Start)')}</span>
+            </div>
+            <p className="text-[11px] text-[var(--fg-muted)]">
+              {t(
+                '在电脑桌面放置一个轻量启动图标，以后不用开黑框输命令，直接双击桌面图标就能打开本工作台。',
+                'Places a lightweight double-click launcher on your Desktop so anyone can open RoboData without using a terminal.',
+              )}
+            </p>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            data-testid="create-desktop-shortcut-btn"
+            disabled={creatingShortcut || !browseEnabled}
+            onClick={() => void handleCreateDesktopShortcut()}
+            className="gap-1.5 shrink-0"
+          >
+            {creatingShortcut ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Laptop className="h-3.5 w-3.5" />}
+            <span>{t('在电脑桌面生成启动图标', 'Create Desktop Shortcut')}</span>
+          </Button>
+        </div>
+        {shortcutFeedback && (
+          <div
+            data-testid="desktop-shortcut-feedback"
+            className={cn(
+              'rounded-md border px-2.5 py-1.5 text-[11px]',
+              shortcutFeedback.ok
+                ? 'border-emerald-500/35 bg-[var(--ok-soft)] text-[var(--ok)]'
+                : 'border-[var(--danger)]/35 bg-[var(--danger-soft)] text-[var(--danger)]',
+            )}
+          >
+            {shortcutFeedback.text}
+          </div>
+        )}
       </div>
     </div>
   );
