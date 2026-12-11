@@ -55,7 +55,7 @@ jobs:
           uv run --locked robodata check work/samples/so100-e0-1 --json --out work/acceptance/check-source.json
       - name: Upload acceptance report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: robodata-acceptance-source
           path: |
@@ -90,7 +90,7 @@ jobs:
             --output work/linux-preview-resume
       - name: Upload Linux conversion evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: robodata-linux-conversion
           path: |
@@ -137,7 +137,7 @@ jobs:
         run: tools\conversion\.venv\Scripts\python.exe scripts\verify_preview_resume.py --output work\preview-resume
       - name: Upload acceptance report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: robodata-acceptance-full
           path: |
