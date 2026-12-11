@@ -480,7 +480,14 @@ def compute_dataset_insights(
     outcome_triage = compute_task_outcome_triage(
         active_eps, episodes_cache, trims, spike_repairs, task_overrides, feature_names, fps
     )
-    action_conflicts = compute_action_conflicts(active_eps, eff_mats, trims, task_overrides, feature_names)
+    has_cameras = any(
+        bool(c.get("camera_paths") or c.get("frame_providers"))
+        for c in episodes_cache.values()
+        if isinstance(c, dict)
+    )
+    action_conflicts = compute_action_conflicts(
+        active_eps, eff_mats, trims, task_overrides, feature_names, has_cameras=has_cameras
+    )
     workspace_coverage = compute_workspace_coverage(active_eps, eff_mats, trims, feature_names)
     diversity_selection = compute_diversity_selection(active_eps, duplicate_clusters)
 

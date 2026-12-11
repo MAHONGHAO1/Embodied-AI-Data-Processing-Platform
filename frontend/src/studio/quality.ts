@@ -11,7 +11,7 @@ export type WizardStep = 1 | 2 | 3 | 4;
 export type StudioUiMode = 'simple' | 'pro';
 
 /**
- * Plain-Chinese labels for all 17 backend inspection rules.
+ * Plain-Chinese labels for all 23 backend inspection rules.
  * Preserves 100% factual alignment with backend rules while avoiding jargon in Simple Mode.
  */
 const PLAIN_RULE_LABELS: Record<string, string> = {

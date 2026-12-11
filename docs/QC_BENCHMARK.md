@@ -40,6 +40,6 @@ Audited across 8 real robot datasets (bundled real SO-101 + 7 real OSS field cap
 | `20261006_095640_box_grasp` | LeRobot v3.0 | 2 | 65.0 | 46 | 0 | — | None (0 FP) | 0.31 s |
 | `20261010_095927_stack_box` | LeRobot v3.0 | 1 | 46.0 | 94 | 0 | 9.4% | `visual_blur: 1`, `state_action_lag: 1` | 0.20 s |
 | `20261024_140902_L_mixture_R_mixture` | LeRobot v3.0 | 2 | 43.5 | 46 | 0 | 3.1% | `visual_blur: 2`, `action_tracking_stall: 1` | 0.25 s |
-| `bundled_so101_demo` (`svla_so101_pickplace`) | LeRobot v3.0 | 8 | 67.6 | 85 | 14 | 34.4% | `state_action_lag: 8` (real ~3f servo lag) | 3.23 s |
+| `bundled_so101_demo` (`svla_so101_pickplace`) | LeRobot v3.0 | 8 | 67.6 | 100 | 0 | 28.1% | `state_action_lag: 8` (real ~3f servo lag) | 2.71 s |
 
 > **Engineering note on `bundled_so101_demo`**: Real Feetech/Dynamixel leader-follower SO-101 teleoperation genuinely exhibits ~3 frames (~100 ms at 30 Hz) of mechanical follower servo lag behind leader commands. RoboData flags this as an informational **Warning** (never a blocking Error) and offers 1-click non-destructive `lag_shifts` alignment so teams can choose whether to compensate servo delay before training.

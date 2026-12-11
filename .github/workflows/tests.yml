@@ -27,6 +27,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Set up Python 3.12 and locked backend dependencies
+        run: |
+          uv python install 3.12
+          uv sync --locked --extra all
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -42,12 +50,28 @@ jobs:
           npm run check:dead
           npm test
           npm run build
+      - name: Sync frontend bundle into robodata/_frontend_dist
+        run: uv run --locked python scripts/sync_frontend_dist.py
       - name: Install Chromium for browser tests
         working-directory: frontend
         run: npx playwright install --with-deps chromium
-      - name: Run browser tests
-        working-directory: frontend
-        run: npm run test:e2e
+      - name: Run browser tests (including zero-mock live FastAPI backend)
+        env:
+          ROBODATA_LIVE_BACKEND_URL: http://127.0.0.1:18765
+        run: |
+          export ROBODATA_HOME="$(mktemp -d)"
+          uv run --locked uvicorn robodata.web:create_app --factory --host 127.0.0.1 --port 18765 >/tmp/robodata-live.log 2>&1 &
+          LIVE_PID=$!
+          trap "kill $LIVE_PID 2>/dev/null || true" EXIT
+          for i in $(seq 1 40); do
+            if curl -sf http://127.0.0.1:18765/api/studio/settings >/dev/null; then
+              break
+            fi
+            sleep 0.25
+          done
+          curl -sf http://127.0.0.1:18765/api/studio/settings >/dev/null || { cat /tmp/robodata-live.log; exit 1; }
+          cd frontend
+          npm run test:e2e
 
   python-tests:
     strategy:
@@ -129,6 +153,7 @@ jobs:
           .venv-compat/bin/robodata verify-fixtures
           .venv-compat/bin/python -m pytest -q \
             tests/test_quality.py \
-            tests/test_studio_api.py \
+            tests/test_studio_phase1.py \
             tests/test_v211_semantics_and_multimodal_triage.py \
-            tests/test_v212_parallel_export_and_ingest.py
+            tests/test_v212_parallel_export_and_ingest.py \
+            tests/test_v220_qc_engine.py

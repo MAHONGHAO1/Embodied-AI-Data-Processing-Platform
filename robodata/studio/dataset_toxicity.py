@@ -49,11 +49,35 @@ def _active_continuous_dims(stacked: np.ndarray, feature_names: list[str] | None
     return [d for d in range(stacked.shape[1]) if d not in skip and float(stds[d]) > 1e-5]
 
 
+def _episode_motion_vectors(s: np.ndarray, a: np.ndarray | None) -> tuple[np.ndarray, np.ndarray]:
+    """Compute true multi-step motion intent vectors (immune to static servo holding offset)."""
+    n = int(s.shape[0])
+    h = min(3, max(1, n - 1))
+    s64 = s.astype(np.float64, copy=False)
+    ds = s64[h:] - s64[:-h]
+    if a is not None and a.shape == s.shape and np.isfinite(a).all():
+        a64 = a.astype(np.float64, copy=False)
+        s_span = np.maximum(np.ptp(s64, axis=0), 1e-4)
+        is_pos = float(np.median(np.percentile(np.abs(a64 - s64), 50, axis=0) / s_span)) < 0.45
+        if is_pos:
+            da = a64[h:] - a64[:-h]
+            step_vec = 0.5 * (da + ds)
+        else:
+            # Rolling sum of delta actions over h steps
+            csum = np.vstack([np.zeros((1, a64.shape[1]), dtype=np.float64), np.cumsum(a64, axis=0)])
+            step_vec = csum[h : n] - csum[: n - h]
+    else:
+        step_vec = ds
+    return s64[:-h], step_vec
+
+
 def _collect_task_anchors(
     group_eps: list[dict[str, Any]],
     effective_mats: dict[int, tuple[np.ndarray | None, np.ndarray | None]],
     trims: dict[str, Any],
     feature_names: list[str] | None,
+    *,
+    has_cameras: bool = False,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None:
     per_ep_pairs: list[tuple[int, np.ndarray, np.ndarray]] = []
     for ep in group_eps:
@@ -64,14 +88,9 @@ def _collect_task_anchors(
         if s is None or s.shape[0] < 6 or not np.isfinite(s).all():
             continue
         a = _slice_mat(a_raw, trim)
-        if a is not None and a.shape == s.shape and np.isfinite(a).all():
-            # Action intent vector: position delta if position-like else direct delta
-            s_span = np.maximum(np.ptp(s, axis=0), 1e-4)
-            is_pos = float(np.median(np.percentile(np.abs(a - s), 50, axis=0) / s_span)) < 0.45
-            step_vec = (a[:-1] - s[:-1]) if is_pos else a[:-1]
-        else:
-            step_vec = np.diff(s, axis=0)
-        per_ep_pairs.append((idx, s[:-1].astype(np.float64), step_vec.astype(np.float64)))
+        s_base, step_vec = _episode_motion_vectors(s, a)
+        if s_base.shape[0] >= 3:
+            per_ep_pairs.append((idx, s_base, step_vec))
 
     if len(per_ep_pairs) < 2:
         return None
@@ -88,8 +107,7 @@ def _collect_task_anchors(
 
     for idx, s_mat, st_mat in per_ep_pairs:
         n = s_mat.shape[0]
-        pick = np.linspace(0, n - 1, min(per_ep_cap, n)).round().astype(int)
-        pick = np.unique(pick)
+        pick = np.unique(np.linspace(0, n - 1, min(per_ep_cap, n)).round().astype(int))
         states_list.append(s_mat[pick, :common_d])
         steps_list.append(st_mat[pick, :common_d])
         ep_ids.extend([idx] * pick.size)
@@ -98,18 +116,22 @@ def _collect_task_anchors(
 
     all_s = np.vstack(states_list)
     all_v = np.vstack(steps_list)
-    dims = _active_continuous_dims(all_s, feature_names)
-    if not dims:
+    vel_dims = _active_continuous_dims(all_s, feature_names)
+    if not vel_dims:
         return None
 
-    s_sel = all_s[:, dims]
-    v_sel = all_v[:, dims]
+    # Include all non-constant state channels (including gripper open/close state) for state matching
+    state_dims = [d for d in range(all_s.shape[1]) if float(np.std(all_s[:, d])) > 1e-5] or vel_dims
+    s_sel = all_s[:, state_dims]
+    v_sel = all_v[:, vel_dims]
     s_std = np.maximum(np.std(s_sel, axis=0), 1e-4)
     v_rms = np.maximum(np.sqrt(np.mean(v_sel * v_sel, axis=0)), 1e-4)
     s_norm = (s_sel - np.mean(s_sel, axis=0)) / s_std
     v_norm = v_sel / v_rms
-    v_mag = np.linalg.norm(v_norm, axis=1) / math.sqrt(len(dims))
-    moving = v_mag >= 0.30
+    v_mag = np.linalg.norm(v_norm, axis=1) / math.sqrt(len(vel_dims))
+    phase_np = np.asarray(phases, dtype=np.float64)
+    # Vision policies observe target object placement in camera images when departing a shared reset/home pose
+    moving = (v_mag >= 0.38) & ((phase_np >= 0.12) if has_cameras else (phase_np >= 0.0))
     if int(np.sum(moving)) < 4:
         return None
 
@@ -119,7 +141,7 @@ def _collect_task_anchors(
         v_unit,
         np.asarray(ep_ids, dtype=np.int64)[moving],
         np.asarray(frame_ids, dtype=np.int64)[moving],
-        np.asarray(phases, dtype=np.float64)[moving],
+        phase_np[moving],
     )
 
 
@@ -129,6 +151,8 @@ def compute_action_conflicts(
     trims: dict[str, Any],
     task_overrides: dict[str, str],
     feature_names: list[str] | None = None,
+    *,
+    has_cameras: bool = False,
 ) -> dict[str, Any]:
     """Detect cross-episode state-action multi-modal conflicts within each task cohort."""
     by_task: dict[str, list[dict[str, Any]]] = {}
@@ -144,20 +168,22 @@ def compute_action_conflicts(
     for task, group in by_task.items():
         if len(group) < 2:
             continue
-        collected = _collect_task_anchors(group, effective_mats, trims, feature_names)
+        collected = _collect_task_anchors(group, effective_mats, trims, feature_names, has_cameras=has_cameras)
         if collected is None:
             continue
         s_norm, v_unit, ep_ids, frame_ids, phase_arr = collected
-        m, d_act = s_norm.shape
+        m, d_state = s_norm.shape
         total_anchors += m
-        state_eps = 0.25 * math.sqrt(max(1, d_act))
+        state_eps = 0.16 * math.sqrt(max(1, d_state))
 
         sq = np.sum(s_norm * s_norm, axis=1, keepdims=True)
         dist_sq = np.maximum(0.0, sq + sq.T - 2.0 * (s_norm @ s_norm.T))
+        max_joint_diff = np.max(np.abs(s_norm[:, None, :] - s_norm[None, :, :]), axis=2)
         cos_mat = v_unit @ v_unit.T
         diff_ep = ep_ids[:, None] != ep_ids[None, :]
-        same_phase = np.abs(phase_arr[:, None] - phase_arr[None, :]) <= 0.22
-        conflict_mask = diff_ep & same_phase & (dist_sq <= state_eps * state_eps) & (cos_mat <= -0.50)
+        same_phase = np.abs(phase_arr[:, None] - phase_arr[None, :]) <= 0.15
+        close_state = (dist_sq <= state_eps * state_eps) & (max_joint_diff <= 0.30)
+        conflict_mask = diff_ep & same_phase & close_state & (cos_mat <= -0.55)
 
         if not conflict_mask.any():
             continue
@@ -169,7 +195,7 @@ def compute_action_conflicts(
             if ea > eb:
                 ea, eb, fa, fb = eb, ea, fb, fa
             cval = float(cos_mat[i, j])
-            sdist = float(math.sqrt(dist_sq[i, j] / max(1, d_act)))
+            sdist = float(math.sqrt(dist_sq[i, j] / max(1, d_state)))
             prev = best_by_pair.get((ea, eb))
             if prev is None or cval < prev["cosine_sim"]:
                 best_by_pair[(ea, eb)] = {

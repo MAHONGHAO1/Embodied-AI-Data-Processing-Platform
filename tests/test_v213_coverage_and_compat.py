@@ -134,6 +134,7 @@ def test_export_accel_hw_probe_fallback_and_label_variants(monkeypatch: pytest.M
     assert "4 进程" in zh_aloha and "4 procs" in en_aloha
 
     # select_export_execution_plan across GPU available, cpu_mp, compat, low RAM
+    monkeypatch.setattr("robodata.studio.export_accel.os.cpu_count", lambda: 8)
     monkeypatch.setattr("robodata.studio.export_accel.probe_hardware_h264_config", lambda w, h, fps: ("h264_nvenc", {"preset": "p4"}))
     monkeypatch.setattr("robodata.studio.export_accel.available_memory_gb", lambda: 16.0)
     plan_gpu = select_export_execution_plan(

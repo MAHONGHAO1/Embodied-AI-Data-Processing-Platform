@@ -194,6 +194,18 @@ def test_dataset_toxicity_conflicts_coverage_and_diversity_selection():
     assert conf["flagged"] is True
     assert conf["top_conflicts"][0]["cosine_sim"] < -0.5
 
+    # Vision-conditioned tasks (`has_cameras=True`) departing a shared reset/home pose at t=0 must NOT false-positive,
+    # whereas genuine mid-task opposing crossings (`phase ~ 0.5`) must still flag even with cameras present.
+    conf_vision_home = compute_action_conflicts(eps, eff, {}, {}, ["eef_x", "eef_y", "eef_z"], has_cameras=True)
+    assert conf_vision_home["flagged"] is False
+    t_mid = np.linspace(-1.0, 1.0, 60)
+    sa_mid = np.column_stack([t_mid, 0.2 * t_mid, np.ones_like(t_mid)])
+    sb_mid = np.column_stack([-t_mid, -0.2 * t_mid, np.ones_like(t_mid)])
+    conf_vision_mid = compute_action_conflicts(
+        eps, {0: (sa_mid, sa_mid), 1: (sb_mid, sb_mid)}, {}, {}, ["eef_x", "eef_y", "gripper"], has_cameras=True
+    )
+    assert conf_vision_mid["flagged"] is True
+
     # Coverage heatmap: eef_xy projection detected
     cov = compute_workspace_coverage(eps, eff, {}, ["eef_x", "eef_y", "eef_z"])
     assert cov["projection_mode"] == "eef_xy"
