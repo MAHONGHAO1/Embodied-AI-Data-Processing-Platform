@@ -375,6 +375,13 @@ def format_accel_labels(
 
     codec_values = list(codecs.values())
     if all(c == "hdf5_rgb" for c in codec_values):
+        if process_worker_count > 1:
+            zh = f"ALOHA HDF5 多进程写入 ({process_worker_count} 进程)"
+            en = f"ALOHA HDF5 multiprocess ({process_worker_count} procs)"
+            if fallback_suffix:
+                zh = f"{zh} · 自动降级"
+                en = f"{en} · fallback"
+            return zh, en, False, False
         return "ALOHA HDF5 流式写入", "ALOHA HDF5 streaming write", False, False
     hw_codecs = sorted({c for c in codec_values if c in {"h264_nvenc", "h264_videotoolbox"}})
     hw_used = len(hw_codecs) > 0

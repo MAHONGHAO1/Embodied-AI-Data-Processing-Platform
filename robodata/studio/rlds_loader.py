@@ -9,6 +9,8 @@ and flat step-stream TFRecords delimited by `is_first` / `is_last` / `episode_in
 from __future__ import annotations
 
 from collections import OrderedDict
+from concurrent.futures import ProcessPoolExecutor, as_completed
+import multiprocessing as mp
 from pathlib import Path
 import re
 import threading
@@ -16,6 +18,7 @@ from typing import Any, Callable
 
 import numpy as np
 
+from .export_parallel import select_ingest_process_workers
 from .formats_common import (
     _bytes_to_rgb,
     _natural_sort_key,
@@ -298,6 +301,67 @@ def _extract_rlds_episode_record(
     return _extract_language_task(feat, fallback_task), s_mat, a_mat, ts_np, c_lists
 
 
+def _rlds_shard_worker(
+    args: tuple[int, str, str, str, str, list[str], str | None],
+) -> tuple[int, list[tuple[str, np.ndarray, np.ndarray, np.ndarray | None, dict[str, list[Any]]]], bool]:
+    """Top-level spawn-safe worker parsing episode-level TFRecords in a single RLDS shard."""
+    shard_idx, shard_str, fallback_task, state_key, action_key, cam_keys, ts_key = args
+    episodes: list[tuple[str, np.ndarray, np.ndarray, np.ndarray | None, dict[str, list[Any]]]] = []
+    for feat in iter_tfrecord_examples(Path(shard_str)):
+        if any(k.startswith("steps/") for k in feat) or _infer_episode_step_count(feat) > 1:
+            ep = _extract_rlds_episode_record(
+                feat, state_key=state_key, action_key=action_key, ts_key=ts_key,
+                cam_keys=cam_keys, fallback_task=fallback_task,
+            )
+            if ep is not None:
+                episodes.append(ep)
+        elif state_key in feat:
+            return shard_idx, [], True
+    return shard_idx, episodes, False
+
+
+def _collect_rlds_raw_episodes_parallel(
+    shards: list[Path],
+    meta_dir: Path,
+    *,
+    state_key: str,
+    action_key: str,
+    cam_keys: list[str],
+    ts_key: str | None,
+    max_episodes: int | None,
+    progress_cb: Callable[[int, int, str], None] | None,
+) -> list[tuple[str, np.ndarray, np.ndarray, np.ndarray | None, dict[str, list[Any]]]] | None:
+    """Parse episode-level RLDS TFRecord shards in parallel across processes when size-gated."""
+    if max_episodes and max_episodes < len(shards):
+        return None
+    mp_workers = select_ingest_process_workers(shards)
+    if mp_workers <= 1:
+        return None
+    tasks = [
+        (idx, str(shard), meta_dir.name, state_key, action_key, cam_keys, ts_key)
+        for idx, shard in enumerate(shards)
+    ]
+    ordered: list[list[tuple[str, np.ndarray, np.ndarray, np.ndarray | None, dict[str, list[Any]]]] | None] = [
+        None
+    ] * len(shards)
+    done = 0
+    try:
+        with ProcessPoolExecutor(max_workers=mp_workers, mp_context=mp.get_context("spawn")) as pool:
+            futs = {pool.submit(_rlds_shard_worker, t): t[0] for t in tasks}
+            for fut in as_completed(futs):
+                s_idx, s_eps, saw_step_stream = fut.result()
+                if saw_step_stream:
+                    return None
+                ordered[s_idx] = s_eps
+                done += 1
+                if progress_cb is not None:
+                    progress_cb(done, len(shards), shards[s_idx].name)
+    except Exception:
+        return None
+    merged = [ep for part in ordered if part for ep in part]
+    return merged[:max_episodes] if max_episodes else merged
+
+
 def _collect_rlds_raw_episodes(
     shards: list[Path],
     meta_dir: Path,
@@ -309,6 +373,12 @@ def _collect_rlds_raw_episodes(
     max_episodes: int | None,
     progress_cb: Callable[[int, int, str], None] | None,
 ) -> list[tuple[str, np.ndarray, np.ndarray, np.ndarray | None, dict[str, list[Any]]]]:
+    par = _collect_rlds_raw_episodes_parallel(
+        shards, meta_dir, state_key=state_key, action_key=action_key, cam_keys=cam_keys,
+        ts_key=ts_key, max_episodes=max_episodes, progress_cb=progress_cb,
+    )
+    if par is not None:
+        return par
     raw_episodes: list[tuple[str, np.ndarray, np.ndarray, np.ndarray | None, dict[str, list[Any]]]] = []
     step_s: list[np.ndarray] = []
     step_a: list[np.ndarray] = []

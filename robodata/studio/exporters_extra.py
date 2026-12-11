@@ -18,16 +18,21 @@ from .export_accel import (
     select_export_execution_plan,
     write_export_quality_reports,
 )
+from .export_parallel import (
+    run_aloha_hdf5_export,
+    run_v21_export,
+    run_v3_transformed_export,
+    select_aloha_worker_count,
+    select_v21_worker_plan,
+    select_v3_transform_cam_workers,
+)
 from .export_pipeline import OnlineRgbStatsAccumulator, resolve_video_preset
 from .exporter import export_clean_lerobot_v3
 from .exporter_aloha import (
     cleanup_partial_output,
-    encode_v3_transformed_episode_videos,
     unique_cam_names,
-    write_aloha_hdf5_episode,
     write_multiformat_v21_metadata,
     write_multiformat_v3_metadata,
-    write_v21_episode,
 )
 from .fs import normalize_user_path
 from .lerobot_stats import compute_splits_dict
@@ -305,6 +310,50 @@ def _close_v3_containers(
     v3_containers.clear()
 
 
+def _prepare_multiformat_episodes(
+    *,
+    kept_plan: list[tuple[int, int, int, np.ndarray, list[str], dict[str, Any]]],
+    episodes_data: dict[int, dict[str, Any]],
+    spike_repairs_map: dict[str, Any],
+    spec: dict[str, Any],
+    export_fps: float,
+    fmt: str,
+) -> tuple[list[dict[str, Any]], list[str], int, int, int]:
+    """Pre-compute deterministic tabular arrays, task indices, and global frame offsets in O(N)."""
+    prepared: list[dict[str, Any]] = []
+    tasks_list: list[str] = []
+    task_to_idx: dict[str, int] = {}
+    state_dim, action_dim, global_frame = 0, 0, 0
+
+    for new_ep_idx, (old_ep_idx, t_in, t_out, pick, frame_tasks, _ep_sum) in enumerate(kept_plan):
+        cached = episodes_data[old_ep_idx]
+        st_raw, ac_raw, _ = apply_spike_repairs_to_matrices(
+            cached["state"], cached["action"], spike_repairs_map.get(str(old_ep_idx)),
+        )
+        out_len = int(pick.size)
+        st_seg, ac_seg = transform_tabular_arrays(st_raw[t_in : t_out + 1], ac_raw[t_in : t_out + 1], spec, pick_indices=pick)
+        state_dim, action_dim = int(st_seg.shape[1]), int(ac_seg.shape[1])
+        ep_task_arr, ep_unique_tasks = _map_picked_tasks([frame_tasks[int(i)] for i in pick.tolist()], tasks_list, task_to_idx)
+        ep_rel_ts = np.round(np.arange(out_len, dtype=np.float64) / export_fps, 6).astype(np.float32)
+        ep_row: dict[str, Any] = {
+            "episode_index": new_ep_idx, "tasks": ep_unique_tasks, "length": out_len,
+            "dataset_from_index": global_frame, "dataset_to_index": global_frame + out_len,
+            "data/chunk_index": 0 if fmt == "lerobot_v3" else (new_ep_idx // 1000), "data/file_index": 0,
+        }
+        prepared.append({
+            "new_ep_idx": new_ep_idx, "old_ep_idx": old_ep_idx, "t_in": t_in, "t_out": t_out,
+            "pick": pick, "out_len": out_len, "global_frame": global_frame,
+            "st_seg": st_seg, "ac_seg": ac_seg, "ep_rel_ts": ep_rel_ts,
+            "ep_task_arr": ep_task_arr, "ep_unique_tasks": ep_unique_tasks,
+            "ep_idx_arr": np.full(out_len, new_ep_idx, dtype=np.int64),
+            "fr_idx_arr": np.arange(out_len, dtype=np.int64),
+            "gl_idx_arr": np.arange(global_frame, global_frame + out_len, dtype=np.int64),
+            "ep_row": ep_row,
+        })
+        global_frame += out_len
+    return prepared, tasks_list, state_dim, action_dim, global_frame
+
+
 def export_dataset_multiformat(
     *,
     source_root: Path,
@@ -375,11 +424,31 @@ def export_dataset_multiformat(
         cameras=[] if fmt == "aloha_hdf5" else cameras, total_frames=total_planned_frames,
         dims_by_cam=out_dims, export_fps=export_fps, has_compressed_hdf5_frames=False,
     )
-    if fmt == "aloha_hdf5":
-        exec_plan = {**exec_plan, "preview_label_zh": "ALOHA HDF5 流式写入", "preview_label_en": "ALOHA HDF5 streaming write"}
-    x264_threads = max(1, int(exec_plan["cpu_count"]) // max(1, len(cameras)))
+    cpu_cnt = int(exec_plan["cpu_count"])
+    avail_ram = exec_plan.get("available_mem_gb")
+    aloha_workers = (
+        select_aloha_worker_count(
+            accel_mode=resolved_accel, n_episodes=total_steps,
+            total_frames=total_planned_frames, cpu_count=cpu_cnt, avail_mem_gb=avail_ram,
+        )
+        if fmt == "aloha_hdf5"
+        else 1
+    )
     pref_codecs: dict[str, str] = dict(exec_plan.get("preferred_codecs") or {})
     pref_opts: dict[str, Any] = dict(exec_plan.get("preferred_opts") or {})
+    has_hw_codec = any(c in {"h264_nvenc", "h264_videotoolbox"} for c in pref_codecs.values())
+    v21_workers, v21_x264_threads, v21_hw_cap = select_v21_worker_plan(
+        accel_mode=resolved_accel, n_episodes=total_steps, n_cameras=len(cameras),
+        has_hw_codec=has_hw_codec, cpu_count=cpu_cnt, avail_mem_gb=avail_ram,
+    )
+    v3t_cam_workers = select_v3_transform_cam_workers(
+        accel_mode=resolved_accel, n_cameras=len(cameras), cpu_count=cpu_cnt,
+    )
+    if fmt == "aloha_hdf5":
+        preview_zh = f"ALOHA HDF5 多进程写入 ({aloha_workers} 进程)" if aloha_workers > 1 else "ALOHA HDF5 流式写入"
+        preview_en = f"ALOHA HDF5 multiprocess ({aloha_workers} procs)" if aloha_workers > 1 else "ALOHA HDF5 streaming write"
+        exec_plan = {**exec_plan, "preview_label_zh": preview_zh, "preview_label_en": preview_en}
+    x264_threads = max(1, cpu_cnt // max(1, len(cameras)))
     accel_state = {"zh": str(exec_plan["preview_label_zh"]), "en": str(exec_plan["preview_label_en"]), "fallback": None}
     _emit = _make_multiformat_emitter(
         progress_cb, started=started, total_steps=total_steps,
@@ -392,14 +461,15 @@ def export_dataset_multiformat(
     v3_streams: dict[str, av.video.stream.VideoStream] = {}
     v3_stats: dict[str, OnlineRgbStatsAccumulator] = {}
     actual_codecs: dict[str, str] = {}
-    tasks_list: list[str] = []
-    task_to_idx: dict[str, int] = {}
     arrays: dict[str, list[np.ndarray]] = {k: [] for k in ("ep", "frame", "index", "ts", "task", "state", "action")}
-    new_episode_rows: list[dict[str, Any]] = []
     v21_ep_stats: list[dict[str, Any]] = []
     cam_slug_map = unique_cam_names(cameras)
-    spike_repairs_map = recipe.get("spike_repairs", {})
-    state_dim, action_dim, global_frame = 0, 0, 0
+    prepared, tasks_list, state_dim, action_dim, global_frame = _prepare_multiformat_episodes(
+        kept_plan=kept_plan, episodes_data=episodes_data,
+        spike_repairs_map=recipe.get("spike_repairs", {}), spec=spec, export_fps=export_fps, fmt=fmt,
+    )
+    new_episode_rows = [item["ep_row"] for item in prepared]
+    used_process_workers = 0
 
     try:
         target.mkdir(parents=True, exist_ok=True)
@@ -409,60 +479,30 @@ def export_dataset_multiformat(
                 eff_preset=eff_preset, x264_threads=x264_threads, eff_crf=eff_crf,
                 pref_codecs=pref_codecs, pref_opts=pref_opts, total_planned_frames=total_planned_frames,
             )
+            run_v3_transformed_export(
+                prepared=prepared, episodes_data=episodes_data, target=target, cameras=cameras,
+                out_dims=out_dims, media_kind=media_kind, src_fps=src_fps, export_fps=export_fps,
+                spec=spec, v3_containers=v3_containers, v3_streams=v3_streams, v3_stats=v3_stats,
+                actual_codecs=actual_codecs, pref_codecs=pref_codecs, eff_preset=eff_preset,
+                x264_threads=x264_threads, eff_crf=eff_crf, cam_workers=v3t_cam_workers,
+                accel_state=accel_state, arrays=arrays, emit=_emit,
+            )
         elif fmt == "lerobot_v21":
             (target / "meta").mkdir(parents=True, exist_ok=True)
-
-        for new_ep_idx, (old_ep_idx, t_in, t_out, pick, frame_tasks, _ep_sum) in enumerate(kept_plan):
-            _emit("exporting", eps_done=new_ep_idx, frames_done=global_frame, episode_index=old_ep_idx, detail=f"ep #{old_ep_idx} ({fmt})", force=(new_ep_idx == 0))
-            cached = episodes_data[old_ep_idx]
-            st_raw, ac_raw, _ = apply_spike_repairs_to_matrices(cached["state"], cached["action"], spike_repairs_map.get(str(old_ep_idx)))
-            out_len = int(pick.size)
-            st_seg, ac_seg = transform_tabular_arrays(st_raw[t_in : t_out + 1], ac_raw[t_in : t_out + 1], spec, pick_indices=pick)
-            state_dim, action_dim = int(st_seg.shape[1]), int(ac_seg.shape[1])
-            ep_task_arr, ep_unique_tasks = _map_picked_tasks([frame_tasks[int(i)] for i in pick.tolist()], tasks_list, task_to_idx)
-            ep_rel_ts = np.round(np.arange(out_len, dtype=np.float64) / export_fps, 6).astype(np.float32)
-            ep_idx_arr = np.full(out_len, new_ep_idx, dtype=np.int64)
-            fr_idx_arr = np.arange(out_len, dtype=np.int64)
-            gl_idx_arr = np.arange(global_frame, global_frame + out_len, dtype=np.int64)
-            ep_row: dict[str, Any] = {
-                "episode_index": new_ep_idx, "tasks": ep_unique_tasks, "length": out_len,
-                "dataset_from_index": global_frame, "dataset_to_index": global_frame + out_len,
-                "data/chunk_index": 0 if fmt == "lerobot_v3" else (new_ep_idx // 1000), "data/file_index": 0,
-            }
-
-            if fmt == "lerobot_v3":
-                for k, arr in (("ep", ep_idx_arr), ("frame", fr_idx_arr), ("index", gl_idx_arr), ("ts", ep_rel_ts), ("task", ep_task_arr), ("state", st_seg), ("action", ac_seg)):
-                    arrays[k].append(arr)
-                fb_note, fb_zh, fb_en = encode_v3_transformed_episode_videos(
-                    target=target, cameras=cameras, out_dims=out_dims, cached=cached, media_kind=media_kind,
-                    t_in=t_in, t_out=t_out, pick=pick, src_fps=src_fps, export_fps=export_fps, spec=spec,
-                    global_frame=global_frame, ep_row=ep_row, v3_containers=v3_containers, v3_streams=v3_streams,
-                    v3_stats=v3_stats, actual_codecs=actual_codecs, pref_codecs=pref_codecs,
-                    eff_preset=eff_preset, x264_threads=x264_threads, eff_crf=eff_crf,
-                )
-                if fb_note is not None:
-                    accel_state["fallback"], accel_state["zh"], accel_state["en"] = fb_note, fb_zh or accel_state["zh"], fb_en or accel_state["en"]
-            elif fmt == "lerobot_v21":
-                ep_stat, pref_codecs, fb = write_v21_episode(
-                    target=target, new_ep_idx=new_ep_idx, ep_idx_arr=ep_idx_arr, fr_idx_arr=fr_idx_arr,
-                    gl_idx_arr=gl_idx_arr, ep_rel_ts=ep_rel_ts, ep_task_arr=ep_task_arr,
-                    st_seg=st_seg, ac_seg=ac_seg, cameras=cameras, out_dims=out_dims, cached=cached,
-                    media_kind=media_kind, t_in=t_in, t_out=t_out, pick=pick, src_fps=src_fps,
-                    export_fps=export_fps, spec=spec, eff_preset=eff_preset, x264_threads=x264_threads,
-                    eff_crf=eff_crf, pref_codecs=pref_codecs, pref_opts=pref_opts, actual_codecs=actual_codecs,
-                )
-                v21_ep_stats.append(ep_stat)
-                if fb[0] is not None:
-                    accel_state["fallback"], accel_state["zh"], accel_state["en"] = fb[0], fb[1] or accel_state["zh"], fb[2] or accel_state["en"]
-            else:
-                write_aloha_hdf5_episode(
-                    target=target, new_ep_idx=new_ep_idx, export_fps=export_fps, ep_unique_tasks=ep_unique_tasks,
-                    st_seg=st_seg, ac_seg=ac_seg, ep_rel_ts=ep_rel_ts, cameras=cameras, cam_slug_map=cam_slug_map,
-                    out_dims=out_dims, cached=cached, media_kind=media_kind, t_in=t_in, t_out=t_out,
-                    pick=pick, src_fps=src_fps, spec=spec, actual_codecs=actual_codecs,
-                )
-            new_episode_rows.append(ep_row)
-            global_frame += out_len
+            v21_ep_stats = run_v21_export(
+                prepared=prepared, episodes_data=episodes_data, target=target, cameras=cameras,
+                out_dims=out_dims, media_kind=media_kind, src_fps=src_fps, export_fps=export_fps,
+                spec=spec, eff_preset=eff_preset, v21_x264_threads=v21_x264_threads, eff_crf=eff_crf,
+                pref_codecs=pref_codecs, pref_opts=pref_opts, actual_codecs=actual_codecs,
+                ep_workers=v21_workers, hw_cap=v21_hw_cap, accel_state=accel_state, emit=_emit,
+            )
+        else:
+            used_process_workers = run_aloha_hdf5_export(
+                prepared=prepared, episodes_data=episodes_data, target=target, cameras=cameras,
+                cam_slug_map=cam_slug_map, out_dims=out_dims, media_kind=media_kind,
+                src_fps=src_fps, export_fps=export_fps, spec=spec, aloha_workers=aloha_workers,
+                actual_codecs=actual_codecs, accel_state=accel_state, emit=_emit,
+            )
 
         _close_v3_containers(v3_containers, v3_streams, flush=True)
         splits = compute_splits_dict(len(new_episode_rows), val_ratio)
@@ -486,7 +526,7 @@ def export_dataset_multiformat(
 
         accel_summary = build_acceleration_summary(
             plan=exec_plan, effective_mode="physical", actual_codecs=actual_codecs,
-            process_worker_count=0, runtime_fallback=accel_state["fallback"],
+            process_worker_count=used_process_workers, runtime_fallback=accel_state["fallback"],
         )
         summary = compute_before_after_summary(episodes_summary, recipe, repo_or_path=str(source_root))
         elapsed_ms = round((time.perf_counter() - started) * 1000.0, 1)

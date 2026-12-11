@@ -1,5 +1,15 @@
 # 变更记录
 
+## v2.1.2（2026-12-11）· 多格式并行导出（ALOHA HDF5 / LeRobot v2.1 / 变换 v3.0）与大批量 ROS/RLDS 多进程导入
+
+- **多格式导出多核并行引擎（`export_parallel.py` + `exporters_extra.py` + `exporter_aloha.py`）**：
+  - **ALOHA HDF5 进程级并行**：新增可序列化数据源描述符 `describe_episode_media` 与 `aloha_hdf5_episode_worker`，按轨迹粒度启用 `ProcessPoolExecutor`（彻底绕开 `libhdf5` 全局 C 锁并并行压 `gzip=1`），100% 保持 4D RGB 张量格式与下游训练兼容；16 核实测 24 条 3 相机轨迹由 `27.40s` 降至 `8.79s`（**3.12×** 加速）；
+  - **LeRobot v2.1 轨迹级多线程并发**：按轨迹并发解码、变换、写 Parquet 与编码 MP4，增加 NVENC 并发硬件编码会话上限保护（`BoundedSemaphore(3)` 防消费级显卡会话打满回退），结果严格按 `episode_index` 保序汇总 `episodes_stats.jsonl`；16 核实测由 `14.86s` 降至 `6.69s`（**2.22×** 加速）；
+  - **带变换（降帧 / 缩放 / 中心裁剪）LeRobot v3.0 相机级并行**：同一轨迹下多路相机通过复用线程池并行解码、PIL 变换与 H.264/NVENC 编码；16 核实测由 `6.09s` 降至 `3.43s`（**1.78×** 加速）。
+- **大批量原生格式多进程导入（`mcap_loader.py` + `ros1_bag_loader.py` + `rlds_loader.py`）**：
+  - 新增大小门限自适应规划器 `select_ingest_process_workers`（Windows 默认 `>= 64 MB`、POSIX `>= 16 MB` 且 `>= 4` 文件），子进程内先将数值矩阵堆叠为连续 NumPy 数组消除 IPC 序列化瓶颈，小批量零启动开销、大批量自动开启 `ProcessPoolExecutor` 按文件/分片并行解码并严格保序；
+  - 统一复用现有 `accel_mode`（`auto` / `gpu` / `cpu_mp` / `cpu_compat`）与可用内存守卫，老旧低配机器或兼容模式自动退回单线程低占用。
+
 ## v2.1.1（2026-12-11）· SO(3)/欧拉角/离散通道语义毛刺修复、k-NN 多峰终点分诊与一线环境零干扰兼容
 
 - **算法正确性升级（`channel_semantics.py` + `spike_repair.py` + `outcome_triage.py`）**：

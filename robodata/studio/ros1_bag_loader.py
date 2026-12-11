@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import bz2
 from collections import OrderedDict
+from concurrent.futures import ProcessPoolExecutor, as_completed
+import multiprocessing as mp
 from pathlib import Path
 import re
 import struct
@@ -18,11 +20,13 @@ from typing import Any, Callable
 
 import numpy as np
 
+from .export_parallel import select_ingest_process_workers
 from .formats_common import (
     _bytes_to_rgb,
     _natural_sort_key,
     _rgb_to_jpeg,
 )
+from .logging_utils import get_studio_logger
 from .ros1_bag_codec import (
     _decode_ros1_image_msg,
     _decode_ros1_numeric_msg,
@@ -373,6 +377,139 @@ def _topic_to_cam_name(topic: str) -> str:
     return f"observation.images.{cleaned}"
 
 
+def _parse_single_rosbag_payload(
+    ep_idx: int,
+    bag_file: Path,
+    *,
+    state_topic: str,
+    action_topic: str,
+    cam_topics: list[str],
+    cam_map: dict[str, str],
+    fps: float,
+) -> tuple[int, dict[str, Any], list[str]]:
+    """Scan and stack one ROS 1 `.bag` file into compact picklable arrays + camera pointer specs."""
+    scanned = _scan_bag_structure(
+        bag_file,
+        summary_only=False,
+        numeric_topics={state_topic, action_topic},
+        camera_topics=set(cam_topics),
+    )
+    topic_types = {topic: mtype for _cid, (topic, mtype) in scanned["conns"].items()}
+    s_raw = scanned["num_msgs"].get(state_topic) or []
+    if not s_raw:
+        raise ValueError(f"{bag_file.name} 中 Topic {state_topic} 无可解码数值消息")
+    primary_dim = int(s_raw[0][1].size)
+    s_sorted = sorted([x for x in s_raw if int(x[1].size) == primary_dim], key=lambda x: x[0])
+    ep_names = list(s_sorted[0][2]) if s_sorted[0][2] else []
+    s_ts = np.asarray([x[0] for x in s_sorted], dtype=np.int64)
+    state_mat = np.vstack([x[1] for x in s_sorted]).astype(np.float32)
+    ts_arr = (s_ts - s_ts[0]).astype(np.float64) * 1e-9
+
+    a_raw = scanned["num_msgs"].get(action_topic) or []
+    if action_topic == state_topic or not a_raw:
+        action_mat = state_mat.copy()
+    else:
+        a_dim = int(a_raw[0][1].size)
+        a_sorted = sorted([x for x in a_raw if int(x[1].size) == a_dim], key=lambda x: x[0])
+        a_ts = np.asarray([x[0] for x in a_sorted], dtype=np.int64)
+        pos = np.clip(np.searchsorted(a_ts, s_ts), 0, len(a_sorted) - 1)
+        prev_p = np.clip(pos - 1, 0, len(a_sorted) - 1)
+        pick = np.where(np.abs(a_ts[prev_p] - s_ts) < np.abs(a_ts[pos] - s_ts), prev_p, pos)
+        action_mat = np.vstack([a_sorted[int(i)][1] for i in pick]).astype(np.float32)
+
+    cam_specs: dict[str, tuple[str, list[tuple[str, int, int, int, int]], int, int]] = {}
+    cam_meta: dict[str, dict[str, Any]] = {}
+    for c_topic in cam_topics:
+        cname = cam_map[c_topic]
+        c_raw = sorted(scanned["cam_ptrs"].get(c_topic) or [], key=lambda x: x[0])
+        if not c_raw:
+            cam_meta[cname] = {"width": 0, "height": 0, "fps": fps, "codec": "missing", "missing": True}
+            continue
+        c_ts = np.asarray([x[0] for x in c_raw], dtype=np.int64)
+        pos = np.clip(np.searchsorted(c_ts, s_ts), 0, len(c_raw) - 1)
+        prev_p = np.clip(pos - 1, 0, len(c_raw) - 1)
+        pick = np.where(np.abs(c_ts[prev_p] - s_ts) < np.abs(c_ts[pos] - s_ts), prev_p, pos)
+        aligned_ptrs = [c_raw[int(i)][1] for i in pick]
+        mtype = topic_types.get(c_topic, "sensor_msgs/Image")
+        prov_tmp = Ros1BagFrameProvider(bag_file, mtype, aligned_ptrs)
+        try:
+            rgb0 = prov_tmp.get_rgb(0)
+            w, h = int(rgb0.shape[1]), int(rgb0.shape[0])
+        except Exception:
+            w, h = 0, 0
+        cam_specs[cname] = (mtype, aligned_ptrs, w, h)
+        cam_meta[cname] = {"width": w, "height": h, "fps": fps, "codec": prov_tmp.codec, "missing": False}
+
+    return ep_idx, {
+        "episode_index": ep_idx,
+        "task": bag_file.stem,
+        "state": state_mat,
+        "action": action_mat,
+        "timestamps": ts_arr,
+        "n_frames": len(s_sorted),
+        "cam_specs": cam_specs,
+        "camera_meta": cam_meta,
+    }, ep_names
+
+
+def _rosbag_file_worker(
+    args: tuple[int, str, str, str, list[str], dict[str, str], float],
+) -> tuple[int, dict[str, Any], list[str]]:
+    """Top-level spawn-safe worker returning compact stacked arrays for one `.bag` file."""
+    ep_idx, file_str, state_topic, action_topic, cam_topics, cam_map, fps = args
+    return _parse_single_rosbag_payload(
+        ep_idx, Path(file_str),
+        state_topic=state_topic, action_topic=action_topic,
+        cam_topics=cam_topics, cam_map=cam_map, fps=fps,
+    )
+
+
+def _scan_rosbag_files(
+    files: list[Path],
+    *,
+    state_topic: str,
+    action_topic: str,
+    cam_topics: list[str],
+    cam_map: dict[str, str],
+    fps: float,
+    progress_cb: Callable[[int, int, str], None] | None,
+) -> list[tuple[int, dict[str, Any], list[str]]]:
+    """Parse all `.bag` files in parallel across processes when size-gated, preserving order."""
+    mp_workers = select_ingest_process_workers(files)
+    if mp_workers > 1:
+        tasks = [
+            (idx, str(fp), state_topic, action_topic, cam_topics, cam_map, fps)
+            for idx, fp in enumerate(files)
+        ]
+        try:
+            ordered: list[tuple[int, dict[str, Any], list[str]] | None] = [None] * len(files)
+            done = 0
+            with ProcessPoolExecutor(max_workers=mp_workers, mp_context=mp.get_context("spawn")) as pool:
+                futs = {pool.submit(_rosbag_file_worker, t): t[0] for t in tasks}
+                for fut in as_completed(futs):
+                    ep_idx, payload, ep_names = fut.result()
+                    ordered[ep_idx] = (ep_idx, payload, ep_names)
+                    done += 1
+                    if progress_cb is not None:
+                        progress_cb(done, len(files), files[ep_idx].name)
+            return [item for item in ordered if item is not None]
+        except Exception as mp_exc:
+            get_studio_logger(__name__).debug("ROS1 bag multiprocess scan fallback: %s", mp_exc)
+
+    results: list[tuple[int, dict[str, Any], list[str]]] = []
+    for ep_idx, bag_file in enumerate(files):
+        if progress_cb is not None:
+            progress_cb(ep_idx + 1, len(files), bag_file.name)
+        results.append(
+            _parse_single_rosbag_payload(
+                ep_idx, bag_file,
+                state_topic=state_topic, action_topic=action_topic,
+                cam_topics=cam_topics, cam_map=cam_map, fps=fps,
+            )
+        )
+    return results
+
+
 def load_rosbag_dataset(
     root: Path,
     mapping: dict[str, Any],
@@ -396,72 +533,33 @@ def load_rosbag_dataset(
     episodes_loaded: list[dict[str, Any]] = []
     discovered_names: list[str] = []
 
-    for ep_idx, bag_file in enumerate(files):
-        if progress_cb is not None:
-            progress_cb(ep_idx + 1, len(files), bag_file.name)
-        scanned = _scan_bag_structure(
-            bag_file,
-            summary_only=False,
-            numeric_topics={state_topic, action_topic},
-            camera_topics=set(cam_topics),
-        )
-        topic_types = {topic: mtype for _cid, (topic, mtype) in scanned["conns"].items()}
-        s_raw = scanned["num_msgs"].get(state_topic) or []
-        if not s_raw:
-            raise ValueError(f"{bag_file.name} 中 Topic {state_topic} 无可解码数值消息")
-        primary_dim = int(s_raw[0][1].size)
-        s_sorted = sorted([x for x in s_raw if int(x[1].size) == primary_dim], key=lambda x: x[0])
-        if s_sorted[0][2] and not discovered_names:
-            discovered_names = list(s_sorted[0][2])
-        s_ts = np.asarray([x[0] for x in s_sorted], dtype=np.int64)
-        state_mat = np.vstack([x[1] for x in s_sorted]).astype(np.float32)
-        ts_arr = (s_ts - s_ts[0]).astype(np.float64) * 1e-9
+    parsed_all = _scan_rosbag_files(
+        files,
+        state_topic=state_topic,
+        action_topic=action_topic,
+        cam_topics=cam_topics,
+        cam_map=cam_map,
+        fps=fps,
+        progress_cb=progress_cb,
+    )
 
-        a_raw = scanned["num_msgs"].get(action_topic) or []
-        if action_topic == state_topic or not a_raw:
-            action_mat = state_mat.copy()
-        else:
-            a_dim = int(a_raw[0][1].size)
-            a_sorted = sorted([x for x in a_raw if int(x[1].size) == a_dim], key=lambda x: x[0])
-            a_ts = np.asarray([x[0] for x in a_sorted], dtype=np.int64)
-            pos = np.clip(np.searchsorted(a_ts, s_ts), 0, len(a_sorted) - 1)
-            prev_p = np.clip(pos - 1, 0, len(a_sorted) - 1)
-            pick = np.where(np.abs(a_ts[prev_p] - s_ts) < np.abs(a_ts[pos] - s_ts), prev_p, pos)
-            action_mat = np.vstack([a_sorted[int(i)][1] for i in pick]).astype(np.float32)
-
-        providers: dict[str, Ros1BagFrameProvider] = {}
-        cam_meta: dict[str, dict[str, Any]] = {}
-        for c_topic in cam_topics:
-            cname = cam_map[c_topic]
-            c_raw = sorted(scanned["cam_ptrs"].get(c_topic) or [], key=lambda x: x[0])
-            if not c_raw:
-                cam_meta[cname] = {"width": 0, "height": 0, "fps": fps, "codec": "missing", "missing": True}
-                continue
-            c_ts = np.asarray([x[0] for x in c_raw], dtype=np.int64)
-            pos = np.clip(np.searchsorted(c_ts, s_ts), 0, len(c_raw) - 1)
-            prev_p = np.clip(pos - 1, 0, len(c_raw) - 1)
-            pick = np.where(np.abs(c_ts[prev_p] - s_ts) < np.abs(c_ts[pos] - s_ts), prev_p, pos)
-            aligned_ptrs = [c_raw[int(i)][1] for i in pick]
-            mtype = topic_types.get(c_topic, "sensor_msgs/Image")
-            prov = Ros1BagFrameProvider(bag_file, mtype, aligned_ptrs)
-            try:
-                rgb0 = prov.get_rgb(0)
-                w, h = int(rgb0.shape[1]), int(rgb0.shape[0])
-            except Exception:
-                w, h = 0, 0
-            prov.width, prov.height = w, h
-            providers[cname] = prov
-            cam_meta[cname] = {"width": w, "height": h, "fps": fps, "codec": prov.codec, "missing": False}
-
+    for ep_idx, payload, ep_names in parsed_all:
+        if ep_names and not discovered_names:
+            discovered_names = ep_names
+        bag_file = files[ep_idx]
+        providers = {
+            cname: Ros1BagFrameProvider(bag_file, mtype, aligned_ptrs, width=w, height=h)
+            for cname, (mtype, aligned_ptrs, w, h) in payload["cam_specs"].items()
+        }
         episodes_loaded.append({
             "episode_index": ep_idx,
-            "task": bag_file.stem,
-            "state": state_mat,
-            "action": action_mat,
-            "timestamps": ts_arr,
-            "frame_indices": np.arange(len(s_sorted), dtype=np.int64),
+            "task": payload["task"],
+            "state": payload["state"],
+            "action": payload["action"],
+            "timestamps": payload["timestamps"],
+            "frame_indices": np.arange(int(payload["n_frames"]), dtype=np.int64),
             "frame_providers": providers,
-            "camera_meta": cam_meta,
+            "camera_meta": payload["camera_meta"],
         })
 
     if not mapping.get("fps") and episodes_loaded and len(episodes_loaded[0]["timestamps"]) >= 2:

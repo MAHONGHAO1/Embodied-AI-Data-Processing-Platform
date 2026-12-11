@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from collections import OrderedDict
+from concurrent.futures import ProcessPoolExecutor
+import multiprocessing as mp
 from pathlib import Path
 import re
 import threading
@@ -10,6 +12,7 @@ from typing import Any
 
 import numpy as np
 
+from .export_parallel import select_ingest_process_workers
 from .formats_common import (
     _bytes_to_rgb,
     _get_mcap,
@@ -383,7 +386,7 @@ def _read_mcap_episode_streams(
     }, discovered_names
 
 
-def _build_mcap_episode(
+def _assemble_mcap_episode_payload(
     ep_idx: int,
     mcap_file: Path,
     streams: dict[str, Any],
@@ -394,6 +397,7 @@ def _build_mcap_episode(
     cam_topic_to_name: dict[str, str],
     fps: float,
 ) -> dict[str, Any]:
+    """Assemble compact picklable episode arrays and camera pointer specs (zero Lock objects)."""
     state_vecs: list[np.ndarray] = streams["state_vecs"]
     if not state_vecs:
         raise ValueError(f"{mcap_file.name} 中 Topic {state_topic} 没有可解码数值消息")
@@ -423,7 +427,7 @@ def _build_mcap_episode(
         aligned_idx = _nearest_ts_indices(a_ts_np, s_ts_np)
         action_mat = np.vstack([paired_act[int(i)][1] for i in aligned_idx]).astype(np.float32)
 
-    providers: dict[str, McapFrameProvider] = {}
+    cam_specs: dict[str, tuple[str, str, list[int], int, int]] = {}
     cam_meta: dict[str, dict[str, Any]] = {}
     for topic in cam_topics:
         cname = cam_topic_to_name[topic]
@@ -435,7 +439,7 @@ def _build_mcap_episode(
         aligned_cam_ts = [raw_cam_ts[int(i)] for i in aligned_idx]
         w, h = streams["cam_dims"].get(topic, (0, 0))
         schema_name = streams["cam_schemas"].get(topic, "")
-        providers[cname] = McapFrameProvider(mcap_file, topic, schema_name, aligned_cam_ts, width=w, height=h)
+        cam_specs[cname] = (topic, schema_name, aligned_cam_ts, w, h)
         cam_meta[cname] = {
             "width": w,
             "height": h,
@@ -450,10 +454,51 @@ def _build_mcap_episode(
         "state": state_mat,
         "action": action_mat,
         "timestamps": ts_arr,
-        "frame_indices": np.arange(n_frames, dtype=np.int64),
-        "frame_providers": providers,
+        "n_frames": n_frames,
+        "cam_specs": cam_specs,
         "camera_meta": cam_meta,
     }
+
+
+def _hydrate_mcap_episode(mcap_file: Path, payload: dict[str, Any]) -> dict[str, Any]:
+    providers = {
+        cname: McapFrameProvider(mcap_file, topic, schema_name, aligned_cam_ts, width=w, height=h)
+        for cname, (topic, schema_name, aligned_cam_ts, w, h) in payload["cam_specs"].items()
+    }
+    return {
+        "episode_index": payload["episode_index"],
+        "task": payload["task"],
+        "state": payload["state"],
+        "action": payload["action"],
+        "timestamps": payload["timestamps"],
+        "frame_indices": np.arange(int(payload["n_frames"]), dtype=np.int64),
+        "frame_providers": providers,
+        "camera_meta": payload["camera_meta"],
+    }
+
+
+def _mcap_file_worker(
+    args: tuple[int, str, list[str], str, str, list[str], dict[str, str], float],
+) -> tuple[int, dict[str, Any], list[str]]:
+    """Top-level spawn-safe worker returning compact stacked NumPy arrays (no per-msg IPC overhead)."""
+    ep_idx, file_str, numeric_topics, state_topic, action_topic, cam_topics, cam_topic_to_name, fps = args
+    make_reader, DecoderFactory = _get_mcap()
+    mcap_file = Path(file_str)
+    streams, ep_names = _read_mcap_episode_streams(
+        mcap_file,
+        numeric_topics=numeric_topics,
+        state_topic=state_topic,
+        action_topic=action_topic,
+        cam_topics=cam_topics,
+        make_reader=make_reader,
+        decoder_factory=DecoderFactory,
+    )
+    payload = _assemble_mcap_episode_payload(
+        ep_idx, mcap_file, streams,
+        state_topic=state_topic, action_topic=action_topic,
+        cam_topics=cam_topics, cam_topic_to_name=cam_topic_to_name, fps=fps,
+    )
+    return ep_idx, payload, ep_names
 
 
 def load_mcap_dataset(root: Path, mapping: dict[str, Any]) -> dict[str, Any]:
@@ -473,28 +518,42 @@ def load_mcap_dataset(root: Path, mapping: dict[str, Any]) -> dict[str, Any]:
     episodes_loaded: list[dict[str, Any]] = []
     discovered_names: list[str] = []
 
-    for ep_idx, mcap_file in enumerate(files):
-        streams, ep_names = _read_mcap_episode_streams(
-            mcap_file,
-            numeric_topics=numeric_topics,
-            state_topic=state_topic,
-            action_topic=action_topic,
-            cam_topics=cam_topics,
-            make_reader=make_reader,
-            decoder_factory=DecoderFactory,
-        )
+    raw_results: list[tuple[int, dict[str, Any], list[str]]] | None = None
+    mp_workers = select_ingest_process_workers(files)
+    if mp_workers > 1:
+        tasks = [
+            (ep_idx, str(mcap_file), numeric_topics, state_topic, action_topic, cam_topics, cam_topic_to_name, fps)
+            for ep_idx, mcap_file in enumerate(files)
+        ]
+        try:
+            with ProcessPoolExecutor(max_workers=mp_workers, mp_context=mp.get_context("spawn")) as pool:
+                raw_results = list(pool.map(_mcap_file_worker, tasks))
+        except Exception:
+            raw_results = None
+
+    if raw_results is None:
+        raw_results = []
+        for ep_idx, mcap_file in enumerate(files):
+            streams, ep_names = _read_mcap_episode_streams(
+                mcap_file,
+                numeric_topics=numeric_topics,
+                state_topic=state_topic,
+                action_topic=action_topic,
+                cam_topics=cam_topics,
+                make_reader=make_reader,
+                decoder_factory=DecoderFactory,
+            )
+            payload = _assemble_mcap_episode_payload(
+                ep_idx, mcap_file, streams,
+                state_topic=state_topic, action_topic=action_topic,
+                cam_topics=cam_topics, cam_topic_to_name=cam_topic_to_name, fps=fps,
+            )
+            raw_results.append((ep_idx, payload, ep_names))
+
+    for ep_idx, payload, ep_names in raw_results:
         if ep_names and not discovered_names:
             discovered_names = ep_names
-        episodes_loaded.append(_build_mcap_episode(
-            ep_idx,
-            mcap_file,
-            streams,
-            state_topic=state_topic,
-            action_topic=action_topic,
-            cam_topics=cam_topics,
-            cam_topic_to_name=cam_topic_to_name,
-            fps=fps,
-        ))
+        episodes_loaded.append(_hydrate_mcap_episode(files[ep_idx], payload))
 
     if not mapping.get("fps") and episodes_loaded and len(episodes_loaded[0]["timestamps"]) >= 2:
         dt = np.diff(episodes_loaded[0]["timestamps"])

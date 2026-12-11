@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 import math
 from pathlib import Path
 import re
 import shutil
+import threading
 from typing import Any
 
 import av
@@ -123,6 +125,71 @@ def write_aloha_hdf5_episode(
                 actual_codecs[cam] = "hdf5_rgb"
 
 
+def _encode_v3_transformed_single_camera(
+    *,
+    target: Path,
+    cam: str,
+    dims: tuple[int, int],
+    cached: dict[str, Any],
+    media_kind: str,
+    t_in: int,
+    t_out: int,
+    pick: np.ndarray,
+    src_fps: float,
+    export_fps: float,
+    spec: dict[str, Any],
+    global_frame: int,
+    v3_containers: dict[str, av.container.OutputContainer],
+    v3_streams: dict[str, av.video.stream.VideoStream],
+    v3_stats: dict[str, OnlineRgbStatsAccumulator],
+    cur_codec: str,
+    pref_codec: str,
+    eff_preset: str,
+    x264_threads: int,
+    eff_crf: int,
+) -> tuple[str, str, tuple[str | None, str | None, str | None]]:
+    w, h = dims
+    used_codec = cur_codec
+    fallback: tuple[str | None, str | None, str | None] = (None, None, None)
+    for lf, rgb in enumerate(
+        iter_episode_rgb_frames(
+            cached=cached, media_kind=media_kind, cam=cam,
+            t_in=t_in, t_out=t_out, pick_idx=pick, src_fps=src_fps, spec=spec, target_dims=(w, h),
+        )
+    ):
+        if v3_stats[cam].should_sample(global_frame + lf):
+            v3_stats[cam].add_rgb(rgb)
+        vf = av.VideoFrame.from_ndarray(rgb, format="rgb24")
+        if used_codec != "libx264":
+            vf = vf.reformat(format="yuv420p")
+        vf.pts = global_frame + lf
+        try:
+            for pkt in v3_streams[cam].encode(vf):
+                v3_containers[cam].mux(pkt)
+        except Exception as enc_exc:
+            if global_frame + lf != 0 or used_codec == "libx264":
+                raise
+            v3_containers[cam].close()
+            out_p = target / "videos" / cam / "chunk-000" / "file-000.mp4"
+            out_p.unlink(missing_ok=True)
+            c2, s2, _ = open_h264_output_stream(
+                out_p, width=w, height=h, export_fps=export_fps, preset=eff_preset,
+                x264_threads=x264_threads, video_crf=eff_crf, preferred_codec="libx264",
+            )
+            v3_containers[cam], v3_streams[cam] = c2, s2
+            used_codec = "libx264"
+            fallback = (
+                f"{pref_codec or 'hw'} 帧编码回退 libx264 ({type(enc_exc).__name__})",
+                "CPU 多线程 (libx264 · GPU 回退)",
+                "CPU multithread (libx264 · GPU fallback)",
+            )
+            vf2 = av.VideoFrame.from_ndarray(rgb, format="rgb24")
+            vf2.pts = 0
+            for pkt in s2.encode(vf2):
+                c2.mux(pkt)
+    return cam, used_codec, fallback
+
+
 def encode_v3_transformed_episode_videos(
     *,
     target: Path,
@@ -146,6 +213,7 @@ def encode_v3_transformed_episode_videos(
     eff_preset: str,
     x264_threads: int,
     eff_crf: int,
+    cam_pool: ThreadPoolExecutor | None = None,
 ) -> tuple[str | None, str | None, str | None]:
     out_len = int(pick.size)
     new_from = round(global_frame / export_fps, 6)
@@ -154,41 +222,25 @@ def encode_v3_transformed_episode_videos(
     fallback_zh: str | None = None
     fallback_en: str | None = None
 
-    for cam in cameras:
-        w, h = out_dims[cam]
-        for lf, rgb in enumerate(
-            iter_episode_rgb_frames(
-                cached=cached, media_kind=media_kind, cam=cam,
-                t_in=t_in, t_out=t_out, pick_idx=pick, src_fps=src_fps, spec=spec, target_dims=(w, h),
-            )
-        ):
-            if v3_stats[cam].should_sample(global_frame + lf):
-                v3_stats[cam].add_rgb(rgb)
-            vf = av.VideoFrame.from_ndarray(rgb, format="rgb24")
-            if actual_codecs.get(cam) != "libx264":
-                vf = vf.reformat(format="yuv420p")
-            vf.pts = global_frame + lf
-            try:
-                for pkt in v3_streams[cam].encode(vf):
-                    v3_containers[cam].mux(pkt)
-            except Exception as enc_exc:
-                if global_frame + lf != 0 or actual_codecs.get(cam) == "libx264":
-                    raise
-                v3_containers[cam].close()
-                out_p = target / "videos" / cam / "chunk-000" / "file-000.mp4"
-                out_p.unlink(missing_ok=True)
-                c2, s2, _ = open_h264_output_stream(
-                    out_p, width=w, height=h, export_fps=export_fps, preset=eff_preset,
-                    x264_threads=x264_threads, video_crf=eff_crf, preferred_codec="libx264",
-                )
-                v3_containers[cam], v3_streams[cam], actual_codecs[cam] = c2, s2, "libx264"
-                fallback_note = f"{pref_codecs.get(cam) or 'hw'} 帧编码回退 libx264 ({type(enc_exc).__name__})"
-                fallback_zh = "CPU 多线程 (libx264 · GPU 回退)"
-                fallback_en = "CPU multithread (libx264 · GPU fallback)"
-                vf2 = av.VideoFrame.from_ndarray(rgb, format="rgb24")
-                vf2.pts = 0
-                for pkt in s2.encode(vf2):
-                    c2.mux(pkt)
+    def _run_cam(cam: str) -> tuple[str, str, tuple[str | None, str | None, str | None]]:
+        return _encode_v3_transformed_single_camera(
+            target=target, cam=cam, dims=out_dims[cam], cached=cached, media_kind=media_kind,
+            t_in=t_in, t_out=t_out, pick=pick, src_fps=src_fps, export_fps=export_fps, spec=spec,
+            global_frame=global_frame, v3_containers=v3_containers, v3_streams=v3_streams,
+            v3_stats=v3_stats, cur_codec=str(actual_codecs.get(cam) or "libx264"),
+            pref_codec=str(pref_codecs.get(cam) or "libx264"),
+            eff_preset=eff_preset, x264_threads=x264_threads, eff_crf=eff_crf,
+        )
+
+    if cam_pool is not None and len(cameras) > 1:
+        results = [fut.result() for fut in [cam_pool.submit(_run_cam, cam) for cam in cameras]]
+    else:
+        results = [_run_cam(cam) for cam in cameras]
+
+    for cam, used_codec, fb in results:
+        actual_codecs[cam] = used_codec
+        if fb[0] is not None:
+            fallback_note, fallback_zh, fallback_en = fb
         ep_row[f"videos/{cam}/chunk_index"] = 0
         ep_row[f"videos/{cam}/file_index"] = 0
         ep_row[f"videos/{cam}/from_timestamp"] = new_from
@@ -223,6 +275,7 @@ def write_v21_episode(
     pref_codecs: dict[str, str],
     pref_opts: dict[str, Any],
     actual_codecs: dict[str, str],
+    hw_sem: threading.BoundedSemaphore | None = None,
 ) -> tuple[dict[str, Any], dict[str, str], tuple[str | None, str | None, str | None]]:
     chunk_idx = new_ep_idx // 1000
     chunk_dir = target / "data" / f"chunk-{chunk_idx:03d}"
@@ -257,6 +310,7 @@ def write_v21_episode(
             pick=pick, src_fps=src_fps, export_fps=export_fps, spec=spec,
             eff_preset=eff_preset, x264_threads=x264_threads, eff_crf=eff_crf,
             pref_codec=str(updated_prefs.get(cam) or "libx264"), pref_opt=pref_opts.get(cam),
+            hw_sem=hw_sem,
         )
         actual_codecs[cam] = used_c
         if cam_fb[0] is not None:
@@ -287,18 +341,28 @@ def _encode_v21_camera(
     eff_crf: int,
     pref_codec: str,
     pref_opt: Any,
+    hw_sem: threading.BoundedSemaphore | None = None,
 ) -> tuple[dict[str, Any] | None, str, tuple[str | None, str | None, str | None]]:
     w, h = dims
     v_out = target / "videos" / f"chunk-{chunk_idx:03d}" / cam / f"episode_{new_ep_idx:06d}.mp4"
     v_out.parent.mkdir(parents=True, exist_ok=True)
     acc = OnlineRgbStatsAccumulator(max_samples=24, total_expected_frames=int(pick.size))
-    c_out, s_out, used = open_h264_output_stream(
-        v_out, width=w, height=h, export_fps=export_fps, preset=eff_preset,
-        x264_threads=x264_threads, video_crf=eff_crf,
-        preferred_codec=pref_codec, preferred_opts=pref_opt,
-    )
+    wants_hw = pref_codec in {"h264_nvenc", "h264_videotoolbox"}
+    sem_held = False
+    if wants_hw and hw_sem is not None:
+        hw_sem.acquire()
+        sem_held = True
+    c_out: av.container.OutputContainer | None = None
     fallback: tuple[str | None, str | None, str | None] = (None, None, None)
     try:
+        c_out, s_out, used = open_h264_output_stream(
+            v_out, width=w, height=h, export_fps=export_fps, preset=eff_preset,
+            x264_threads=x264_threads, video_crf=eff_crf,
+            preferred_codec=pref_codec, preferred_opts=pref_opt,
+        )
+        if sem_held and used == "libx264":
+            hw_sem.release()  # type: ignore[union-attr]
+            sem_held = False
         for pts, rgb in enumerate(
             iter_episode_rgb_frames(
                 cached=cached, media_kind=media_kind, cam=cam,
@@ -319,6 +383,10 @@ def _encode_v21_camera(
                     raise
                 prev_codec = used
                 c_out.close()
+                c_out = None
+                if sem_held:
+                    hw_sem.release()  # type: ignore[union-attr]
+                    sem_held = False
                 v_out.unlink(missing_ok=True)
                 c_out, s_out, used = open_h264_output_stream(
                     v_out, width=w, height=h, export_fps=export_fps, preset=eff_preset,
@@ -336,7 +404,10 @@ def _encode_v21_camera(
         for pkt in s_out.encode():
             c_out.mux(pkt)
     finally:
-        c_out.close()
+        if c_out is not None:
+            c_out.close()
+        if sem_held and hw_sem is not None:
+            hw_sem.release()
     return (acc.finalize() if acc.sampled > 0 else None), used, fallback
 
 
