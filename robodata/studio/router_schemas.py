@@ -33,12 +33,20 @@ class SpikeRepairPayload(BaseModel):
     dims: list[int] = Field(min_length=1)
 
 
+class SmoothConfigPayload(BaseModel):
+    window: Literal[5, 7, 9] = 5
+    polyorder: int = Field(default=2, ge=1, le=2)
+    columns: list[Literal["action", "observation.state"]] = Field(default_factory=lambda: ["action"])
+
+
 class CurationPatchRequest(BaseModel):
     decisions: dict[str, Literal["keep", "drop", "unreviewed"]] | None = None
     trims: dict[str, list[int] | None] | None = None
     task_overrides: dict[str, str | None] | None = None
     segments: dict[str, list[SubtaskSegmentPayload] | None] | None = None
     spike_repairs: dict[str, list[SpikeRepairPayload] | None] | None = None
+    lag_shifts: dict[str, int | None] | None = None
+    smooth_configs: dict[str, SmoothConfigPayload | None] | None = None
 
 
 class BatchActionRequest(BaseModel):
@@ -48,6 +56,9 @@ class BatchActionRequest(BaseModel):
         "adopt_all_trims",
         "align_tail_mismatches",
         "repair_all_spikes",
+        "adopt_lag_alignments",
+        "smooth_high_jerk",
+        "apply_diversity_dedup",
         "relabel_tasks",
         "reset_all",
     ]
@@ -76,6 +87,7 @@ class SettingsPatchRequest(BaseModel):
     video_crf: int | None = Field(default=None, ge=18, le=28)
     default_export_dir: str | None = None
     inspect_profile: Literal["balanced", "strict", "relaxed"] | None = None
+    robot_profile: str | None = None
     default_min_frames: int | None = Field(default=None, ge=1, le=1000)
     idle_trim_sensitivity: Literal["normal", "sensitive", "conservative"] | None = None
     hf_endpoint: str | None = None

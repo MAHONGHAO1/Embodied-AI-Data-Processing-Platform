@@ -348,15 +348,15 @@ describe('RoboData Studio Single-Screen Workbench', () => {
     fireEvent.click(demoBtn);
 
     // 2. Step 2 Health Overview shows score ring + 3 aligned quality dimensions + dataset color strip + Layer-4 insights
-    expect(await screen.findByText('三项核心质检评分')).toBeInTheDocument();
-    expect(screen.getByText('画面与时间同步')).toBeInTheDocument();
-    expect(screen.getByText('动作有效度')).toBeInTheDocument();
-    expect(screen.getByText('格式完整度')).toBeInTheDocument();
+    expect(await screen.findByText('四维具身数据健康评分')).toBeInTheDocument();
+    expect(screen.getByText('视觉感知可用性')).toBeInTheDocument();
+    expect(screen.getByText('物理控制与平滑度')).toBeInTheDocument();
+    expect(screen.getByText('格式与时序完整度')).toBeInTheDocument();
     expect(screen.getByText(/全集健康色块图/)).toBeInTheDocument();
     expect(await screen.findByText('数据集分布洞察')).toBeInTheDocument();
     expect(screen.getByText(/分布健康度 76/)).toBeInTheDocument();
     expect(screen.getByText('零方差')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /保留每组首条，剔除 1 条重复/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /按多样性保留高分代表，剔除 1 条重复/ })).toBeInTheDocument();
 
     // 3. Click One-Click Auto Clean -> invokes PATCH /curation
     fireEvent.click(screen.getByRole('button', { name: /一键自动修好/ }));
@@ -647,11 +647,11 @@ describe('RoboData Studio Single-Screen Workbench', () => {
     // Open built-in demo and verify Step 2 Overview + 17-Rule Board + Dataset Insights render in English
     fireEvent.click(screen.getByRole('button', { name: /Try Built-in SO-101 Demo/i }));
     expect(await screen.findByText('Dataset Distribution Insights')).toBeInTheDocument();
-    expect(await screen.findByText('17 Quality Checks Live Board')).toBeInTheDocument();
+    expect(await screen.findByText('23 Embodied QC Checks Live Board')).toBeInTheDocument();
 
     // Switch back to Chinese seamlessly
     fireEvent.click(screen.getByRole('button', { name: 'Switch language' }));
-    expect(await screen.findByText('17 项质检规则实时状态')).toBeInTheDocument();
+    expect(await screen.findByText('23 项具身质检规则实时状态')).toBeInTheDocument();
     expect(window.localStorage.getItem('robodata-studio-lang')).toBe('zh');
   });
 
@@ -667,12 +667,12 @@ describe('RoboData Studio Single-Screen Workbench', () => {
       const session = makeMockSession();
       const htmlEn = generateHtmlQualityReport(session, null, null, 'en');
       expect(htmlEn).toContain('RoboData Dataset Quality & Curation Report');
-      expect(htmlEn).toContain('Core Quality Dimensions (17 Automated Teleoperation Checks)');
+      expect(htmlEn).toContain('4D Embodied Data Health Scores');
       expect(htmlEn).not.toContain('RoboData 数据体检与清洗报告');
 
       const htmlZh = generateHtmlQualityReport(session, null, null, 'zh');
       expect(htmlZh).toContain('RoboData 数据体检与清洗报告');
-      expect(htmlZh).toContain('三大质检维度得分');
+      expect(htmlZh).toContain('四维具身数据健康评分');
     } finally {
       Object.defineProperty(window.navigator, 'language', { configurable: true, value: prevLang });
     }
@@ -981,7 +981,7 @@ describe('RoboData Studio Single-Screen Workbench', () => {
 
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: /一键体验演示数据/ }));
-    expect(await screen.findByText('三项核心质检评分')).toBeInTheDocument();
+    expect(await screen.findByText('四维具身数据健康评分')).toBeInTheDocument();
 
     // 1. Asset Library (via Toolbox dropdown): edit custom tag via PATCH /api/studio/catalog/{id}/tags
     fireEvent.click(screen.getByTestId('toolbox-trigger'));

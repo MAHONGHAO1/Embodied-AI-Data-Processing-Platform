@@ -33,7 +33,13 @@ interface StepInspectOverviewProps {
   insightsLoading: boolean;
   busy: boolean;
   canUndo: boolean;
-  onAutoClean: (options: { dropBad: boolean; trimIdle: boolean; repairSpikes?: boolean }) => Promise<void>;
+  onAutoClean: (options: {
+    dropBad: boolean;
+    trimIdle: boolean;
+    repairSpikes?: boolean;
+    alignLag?: boolean;
+    smoothJerk?: boolean;
+  }) => Promise<void>;
   onDropDuplicates: (episodeIndices: number[]) => Promise<void>;
   onAlignTailMismatches?: () => Promise<void>;
   onResetAll: () => void;
@@ -63,6 +69,8 @@ export function StepInspectOverview({
   const [dropBad, setDropBad] = useState(false);
   const [trimIdle, setTrimIdle] = useState(true);
   const [repairSpikes, setRepairSpikes] = useState(true);
+  const [alignLag, setAlignLag] = useState(true);
+  const [smoothJerk, setSmoothJerk] = useState(false);
   const [confirmMassDrop, setConfirmMassDrop] = useState(false);
   const [didAutoDrop, setDidAutoDrop] = useState(false);
   const prevBadUndroppedRef = useRef<number>(0);
@@ -71,8 +79,8 @@ export function StepInspectOverview({
 
   const stats = useMemo(() => computeDatasetOverviewStats(session), [session]);
   const dimensions = useMemo(
-    () => computeDimensionScores(session.episodes, session.recipe, lang),
-    [session.episodes, session.recipe, lang],
+    () => computeDimensionScores(session.episodes, session.recipe, lang, insights),
+    [session.episodes, session.recipe, lang, insights],
   );
   const histogram = useMemo(
     () => computeScoreHistogram(session.episodes, session.recipe),
@@ -125,7 +133,9 @@ export function StepInspectOverview({
   const nothingLeftToAutoFix =
     (!dropBad || projectedDropCount === 0) &&
     (!trimIdle || stats.trimUnappliedCount === 0) &&
-    (!repairSpikes || stats.spikeRepairUnappliedCount === 0);
+    (!repairSpikes || stats.spikeRepairUnappliedCount === 0) &&
+    (!alignLag || stats.lagUnappliedCount === 0) &&
+    (!smoothJerk || stats.smoothUnappliedCount === 0);
 
   const pendingDropRatio =
     dropBad && stats.totalEpisodes > 0 ? projectedDropCount / stats.totalEpisodes : 0;
@@ -134,7 +144,7 @@ export function StepInspectOverview({
     setConfirmMassDrop(false);
     if (dropBad) setDidAutoDrop(true);
     setNewlyFoundAlert(0);
-    await onAutoClean({ dropBad, trimIdle, repairSpikes });
+    await onAutoClean({ dropBad, trimIdle, repairSpikes, alignLag, smoothJerk });
   };
 
   const handleRunAutoClean = async () => {
@@ -277,7 +287,7 @@ export function StepInspectOverview({
 
                   <label
                     className="inline-flex items-center gap-2 cursor-pointer select-none"
-                    title={t('仅对前后帧连续的孤立单帧毛刺做线性插值，不改帧数与时间戳', 'Linearly interpolate isolated 1-frame spikes only (preserves frame count & timestamps)')}
+                    title={t('按通道物理语义修复孤立单帧毛刺（四元数 SLERP / 欧拉角防卷绕 / 离散夹爪保护）', 'Geometry-safe 1-frame spike repair (SLERP / Euler unwrap / discrete gripper protection)')}
                   >
                     <input
                       type="checkbox"
@@ -287,6 +297,36 @@ export function StepInspectOverview({
                     />
                     <span>{t(`修复飞点 (${stats.spikeRepairUnappliedCount})`, `Repair Spikes (${stats.spikeRepairUnappliedCount})`)}</span>
                   </label>
+
+                  {stats.lagUnappliedCount > 0 && (
+                    <label
+                      className="inline-flex items-center gap-2 cursor-pointer select-none"
+                      title={t('按互相关实测延迟一键对齐动作与状态时间戳，非破坏性可撤销', 'Align action-state control lag non-destructively (undoable)')}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={alignLag}
+                        onChange={(e) => setAlignLag(e.target.checked)}
+                        className="h-4 w-4 rounded accent-indigo-700 cursor-pointer"
+                      />
+                      <span>{t(`对齐滞后 (${stats.lagUnappliedCount})`, `Align Lag (${stats.lagUnappliedCount})`)}</span>
+                    </label>
+                  )}
+
+                  {stats.smoothUnappliedCount > 0 && (
+                    <label
+                      className="inline-flex items-center gap-2 cursor-pointer select-none"
+                      title={t('对高频手抖轨迹做几何保真 Savitzky-Golay 平滑，自动跳过夹爪与四元数走单位归一化', 'Geometry-safe Savitzky-Golay smoothing (skips discrete grippers, preserves SO(3))')}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={smoothJerk}
+                        onChange={(e) => setSmoothJerk(e.target.checked)}
+                        className="h-4 w-4 rounded accent-indigo-700 cursor-pointer"
+                      />
+                      <span>{t(`几何平滑 (${stats.smoothUnappliedCount})`, `Smooth Jerk (${stats.smoothUnappliedCount})`)}</span>
+                    </label>
+                  )}
 
                   <label
                     className="inline-flex items-center gap-2 cursor-pointer select-none"

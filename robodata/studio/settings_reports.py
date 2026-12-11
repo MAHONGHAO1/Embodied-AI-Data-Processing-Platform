@@ -48,6 +48,7 @@ def write_export_html_report(
   </div>
   <div class="card">
     <div><strong>导出模式：</strong>{esc(effective_mode)} · <strong>加速引擎：</strong>{esc(accel_label)} · <strong>耗时：</strong>{elapsed_ms} ms</div>
+    <div style="margin-top:8px;"><strong>非破坏性信号治理：</strong>毛刺几何修复 {summary.get('repaired_spike_count', 0)} 处 · 控制滞后对齐 {summary.get('lag_aligned_episodes', 0)} 条 · 几何保真平滑 {summary.get('smoothed_episodes', 0)} 条</div>
     <div style="margin-top:8px;"><strong>PTS 容差自检：</strong>{'SKIPPED（非 LeRobot v3 格式）' if ts_verify.get('skipped_format') else ('PASS' if ts_verify.get('ok') else 'WARN')}（校验 {ts_verify.get('checked_segments', 0)} 段，最大漂移 {ts_verify.get('max_duration_drift_s', 0)} s）</div>
   </div>
 </body>

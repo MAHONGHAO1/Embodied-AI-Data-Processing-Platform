@@ -42,8 +42,8 @@ from .lerobot_stats import (
     _link_or_copy,
 )
 from .logging_utils import get_studio_logger
-from .metrics import apply_spike_repairs_to_matrices
 from .settings import effective_video_preset, load_settings
+from .signal_remedies import apply_all_signal_remedies
 from .transforms import build_hf_upload_command
 
 logger = get_studio_logger(__name__)
@@ -427,6 +427,14 @@ def export_clean_lerobot_v3(
     task_to_idx: dict[str, int] = {}
     new_episode_rows: list[dict[str, Any]] = []
     spike_repairs_map = recipe.get("spike_repairs") or {}
+    lag_shifts_map = recipe.get("lag_shifts") or {}
+    smooth_configs_map = recipe.get("smooth_configs") or {}
+    src_feat_names = []
+    for _fk in ("action", "observation.state"):
+        _fd = (info.get("features") or {}).get(_fk)
+        if isinstance(_fd, dict) and isinstance(_fd.get("names"), list) and _fd["names"]:
+            src_feat_names = [str(n) for n in _fd["names"]]
+            break
     global_frame = 0
     export_failed = False
 
@@ -443,7 +451,15 @@ def export_clean_lerobot_v3(
             for new_ep_idx, (old_ep_idx, t_in, t_out, frame_tasks, _ep_summary) in enumerate(kept_plan):
                 emit("exporting", completed_eps=new_ep_idx, completed_frames=global_frame, episode_index=old_ep_idx, detail=f"ep #{old_ep_idx}", force=True)
                 cached = episodes_data[old_ep_idx]
-                state_mat, action_mat, _ = apply_spike_repairs_to_matrices(cached["state"], cached["action"], spike_repairs_map.get(str(old_ep_idx)))
+                ep_key = str(old_ep_idx)
+                state_mat, action_mat, _ = apply_all_signal_remedies(
+                    cached["state"],
+                    cached["action"],
+                    spike_repairs=spike_repairs_map.get(ep_key),
+                    lag_shift=int(lag_shifts_map.get(ep_key) or 0),
+                    smooth_config=smooth_configs_map.get(ep_key),
+                    feature_names=src_feat_names,
+                )
                 seg_len = t_out - t_in + 1
                 ep_task_indices, ep_unique_tasks = _register_frame_tasks(frame_tasks, tasks_list, task_to_idx)
                 ep_rel_ts = build_episode_relative_timestamps(

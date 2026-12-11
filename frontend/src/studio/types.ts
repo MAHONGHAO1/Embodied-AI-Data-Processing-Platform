@@ -45,6 +45,62 @@ export interface StudioMetrics {
   min_stream_frames?: number;
   camera_blackout_frames: number[];
   camera_freeze_runs: Array<{ camera: string; start_frame: number; end_frame: number }>;
+  action_space?: string;
+  lag_frames?: number;
+  lag_ms?: number;
+  lag_flagged?: boolean;
+  suggested_lag_shift?: number;
+  tracking_nrmse?: number;
+  stall_runs?: Array<{ start_frame: number; end_frame: number; length: number }>;
+  stall_flagged?: boolean;
+  joint_limit_flagged?: boolean;
+  saturation_hits?: Array<{ dim: number; mode: string; frame: number; length: number }>;
+  velocity_hits?: Array<{ dim: number; frame: number; peak_vel: number; limit_vel: number }>;
+  robot_profile_used?: string;
+  sparc_score?: number | null;
+  ldj_score?: number | null;
+  visual_blur_frames?: number[];
+  visual_exposure_frames?: number[];
+  visual_occlusion_frames?: number[];
+  visual_sharpness_median?: number | null;
+  deep_visual_scanned?: boolean;
+}
+
+export interface SmoothConfig {
+  window: 5 | 7 | 9;
+  polyorder: number;
+  columns: Array<'action' | 'observation.state'>;
+}
+
+export interface RobotProfileItem {
+  id: string;
+  name_zh: string;
+  name_en: string;
+  description_zh: string;
+  description_en: string;
+  dof: number | null;
+  units: string;
+}
+
+export interface DeepVisualScanResponse {
+  episode: StudioEpisodeSummary;
+  summary: BeforeAfterSummary;
+  audit: {
+    sample_fps: number;
+    elapsed_ms: number;
+    issues: StudioIssue[];
+    blur_frames: number[];
+    exposure_frames: number[];
+    occlusion_frames: number[];
+    sharpness_median: number | null;
+    cameras: Record<string, {
+      sampled_frames: number;
+      sharpness_median: number | null;
+      blur_frames: number[];
+      exposure_frames: number[];
+      occlusion_frames: number[];
+    }>;
+  };
 }
 
 export interface StudioEpisodeSummary {
@@ -89,6 +145,8 @@ export interface StudioEpisodeDetail extends StudioEpisodeSummary {
   task_override?: string | null;
   segments?: SubtaskSegment[];
   spike_repairs?: SpikeRepairEntry[];
+  lag_shift?: number;
+  smooth_config?: SmoothConfig | null;
   repair_overlay?: SpikeRepairOverlayItem[];
   channel_names: string[];
   timestamps: number[];
@@ -108,6 +166,8 @@ export interface StudioRecipe {
   task_overrides?: Record<string, string>;
   segments?: Record<string, SubtaskSegment[]>;
   spike_repairs?: Record<string, SpikeRepairEntry[]>;
+  lag_shifts?: Record<string, number>;
+  smooth_configs?: Record<string, SmoothConfig>;
 }
 
 export interface BeforeAfterSummary {
@@ -120,6 +180,8 @@ export interface BeforeAfterSummary {
   trimmed_frames: number;
   repaired_spike_episodes?: number;
   repaired_spike_count?: number;
+  lag_aligned_episodes?: number;
+  smoothed_episodes?: number;
   tail_mismatch_unaligned?: number;
   relabeled_episodes?: number;
   segmented_episodes?: number;
@@ -316,6 +378,7 @@ export interface StudioSettings {
   default_export_dir: string;
   effective_export_root?: string;
   inspect_profile: 'balanced' | 'strict' | 'relaxed';
+  robot_profile?: string;
   default_min_frames: number;
   idle_trim_sensitivity: 'normal' | 'sensitive' | 'conservative';
   hf_endpoint: string;
@@ -512,6 +575,53 @@ export interface OutcomeTriageSummary {
   flagged_episodes: OutcomeFlaggedEpisode[];
 }
 
+export interface ActionConflictItem {
+  episode_a: number;
+  frame_a: number;
+  episode_b: number;
+  frame_b: number;
+  task: string;
+  cosine_sim: number;
+  state_dist: number;
+}
+
+export interface ActionConflictsSummary {
+  checked_anchors: number;
+  conflict_pair_count: number;
+  conflict_episode_count: number;
+  conflict_rate_pct: number;
+  conflict_episode_indices: number[];
+  top_conflicts: ActionConflictItem[];
+  flagged: boolean;
+}
+
+export interface WorkspaceCoverageSummary {
+  projection_mode: 'eef_xy' | 'pca_2d';
+  axis_labels: [string, string];
+  grid_size: number;
+  grid: number[][];
+  grid_max: number;
+  occupied_cells: number;
+  grid_coverage_pct: number;
+  spatial_entropy_score: number;
+  top2_cell_concentration_pct: number;
+  hotspot_flagged: boolean;
+  start_points: Array<[number, number]>;
+  end_points: Array<[number, number]>;
+}
+
+export interface DiversitySelectionSummary {
+  recommended_keep_indices: number[];
+  recommended_drop_indices: number[];
+  dedup_savings_count: number;
+  cluster_plan: Array<{
+    cluster_id: number;
+    keep_episode: number;
+    drop_episodes: number[];
+    keep_score: number;
+  }>;
+}
+
 export interface DatasetInsights {
   active_episodes: number;
   total_episodes: number;
@@ -549,6 +659,9 @@ export interface DatasetInsights {
     clusters: DuplicateCluster[];
   };
   outcome_triage?: OutcomeTriageSummary;
+  action_conflicts?: ActionConflictsSummary;
+  workspace_coverage?: WorkspaceCoverageSummary;
+  diversity_selection?: DiversitySelectionSummary;
 }
 
 export interface BatchTemplate {

@@ -28,6 +28,7 @@ from .metrics_rules import (
     _validate_timestamps,
     _validate_vector_columns,
 )
+from .physics_qc import analyze_episode_physics_qc
 from .spike_repair import (
     _detect_signal_spikes,
     apply_spike_repairs_to_matrices,
@@ -74,6 +75,12 @@ STUDIO_RULE_LABELS: dict[str, str] = {
     "high_action_jerk": "动作高频抖动 (Jerk)",
     "gripper_chatter": "夹爪反复犹豫抽搐",
     "camera_blackout_or_freeze": "相机黑屏或画面冻结",
+    "state_action_lag": "状态-动作控制滞后",
+    "action_tracking_stall": "指令发出但机械臂卡停",
+    "joint_limit_saturation": "关节限位饱和或超速",
+    "visual_blur": "画面运动模糊或失焦",
+    "visual_exposure": "画面严重过曝或欠曝",
+    "visual_occlusion_or_flash": "镜头遮挡或光照骤变",
 }
 
 REQUIRED_TABLE_COLUMNS = ("episode_index", "frame_index", "timestamp", "observation.state", "action")
@@ -98,6 +105,23 @@ def _empty_metrics() -> dict[str, Any]:
         "spike_frames": [],
         "camera_blackout_frames": [],
         "camera_freeze_runs": [],
+        "action_space": "unknown",
+        "lag_frames": 0,
+        "lag_ms": 0.0,
+        "lag_flagged": False,
+        "suggested_lag_shift": 0,
+        "tracking_nrmse": 0.0,
+        "stall_runs": [],
+        "stall_flagged": False,
+        "joint_limit_flagged": False,
+        "saturation_hits": [],
+        "velocity_hits": [],
+        "sparc_score": None,
+        "ldj_score": None,
+        "visual_blur_frames": [],
+        "visual_exposure_frames": [],
+        "visual_occlusion_frames": [],
+        "visual_sharpness_median": None,
     }
 
 
@@ -123,6 +147,18 @@ def compute_quality_score(
         score -= 28.0
     elif metrics.get("camera_freeze_runs"):
         score -= 22.0
+    if metrics.get("lag_flagged"):
+        score -= min(16.0, 8.0 + abs(int(metrics.get("lag_frames") or 0)) * 2.0)
+    if metrics.get("stall_flagged"):
+        score -= 15.0
+    if metrics.get("joint_limit_flagged"):
+        score -= 12.0
+    if metrics.get("visual_blur_frames"):
+        score -= 14.0
+    if metrics.get("visual_exposure_frames"):
+        score -= 10.0
+    if metrics.get("visual_occlusion_frames"):
+        score -= 12.0
 
     final_score = max(0, min(100, int(round(score))))
     if hard_rules:
@@ -144,15 +180,20 @@ def _parse_numeric_column(columns: dict[str, Any], key: str, rule: str, msg: str
         return None
 
 
-def _resolve_inspect_profiles(inspect_profile: str | None, idle_trim_sensitivity: str | None) -> tuple[str, str]:
-    if idle_trim_sensitivity is None or inspect_profile is None:
+def _resolve_inspect_profiles(
+    inspect_profile: str | None,
+    idle_trim_sensitivity: str | None,
+    robot_profile: str | None = None,
+) -> tuple[str, str, str]:
+    if idle_trim_sensitivity is None or inspect_profile is None or robot_profile is None:
         from .settings import load_settings
         cfg = load_settings(sync_env=False)
         return (
             str(inspect_profile or cfg.get("inspect_profile") or "balanced"),
             str(idle_trim_sensitivity or cfg.get("idle_trim_sensitivity") or "normal"),
+            str(robot_profile or cfg.get("robot_profile") or "auto"),
         )
-    return str(inspect_profile), str(idle_trim_sensitivity)
+    return str(inspect_profile), str(idle_trim_sensitivity), str(robot_profile)
 
 
 def _first_column_row_count(columns: dict[str, Any]) -> int:
@@ -174,6 +215,7 @@ def analyze_episode_table(
     expected_length: int | None = None,
     inspect_profile: str | None = None,
     idle_trim_sensitivity: str | None = None,
+    robot_profile: str | None = None,
 ) -> dict[str, Any]:
     """Run all 10 table integrity rules + 3 teleoperation soft metrics in milliseconds."""
     issues: list[dict[str, Any]] = []
@@ -266,7 +308,9 @@ def analyze_episode_table(
         state_mat, action_mat, max_step_delta=max_step_delta, feature_names=feature_names
     )
 
-    inspect_prof, idle_sens = _resolve_inspect_profiles(inspect_profile, idle_trim_sensitivity)
+    inspect_prof, idle_sens, rob_prof = _resolve_inspect_profiles(
+        inspect_profile, idle_trim_sensitivity, robot_profile
+    )
     idle = _detect_head_tail_idle(state_mat, action_mat, fps, sensitivity=idle_sens)
     if idle["flagged"]:
         add_issue(
@@ -295,6 +339,35 @@ def analyze_episode_table(
             severity="warning", frame_index=first_chatter, timestamp=ts_at(first_chatter), evidence=chatter,
         )
 
+    phys = analyze_episode_physics_qc(
+        state_mat, action_mat, fps,
+        feature_names=feature_names, inspect_profile=inspect_prof, robot_profile=rob_prof,
+    )
+    lag_res, sat_res, sparc_res = phys["lag"], phys["saturation"], phys["smoothness"]
+    if lag_res["lag_flagged"]:
+        add_issue(
+            "state_action_lag",
+            f"状态相对动作存在 {lag_res['lag_frames']} 帧控制滞后（约 {lag_res['lag_ms']} ms，相关性 {lag_res['lag_corr_zero']} → {lag_res['lag_corr_best']}）",
+            severity="warning", frame_index=0, timestamp=ts_at(0), evidence=lag_res,
+        )
+    if sat_res["flagged"]:
+        first_hit = (sat_res["saturation_hits"] or sat_res["velocity_hits"])[0]
+        hit_f = int(first_hit.get("frame", 0))
+        add_issue(
+            "joint_limit_saturation",
+            f"关节触及限位饱和或速度包络异常（饱和 {len(sat_res['saturation_hits'])} 处，超速 {len(sat_res['velocity_hits'])} 处）",
+            severity="warning", frame_index=hit_f, timestamp=ts_at(hit_f), evidence=sat_res,
+        )
+    if lag_res["stall_flagged"]:
+        first_stall = lag_res["stall_runs"][0]
+        sf = int(first_stall["start_frame"])
+        add_issue(
+            "action_tracking_stall",
+            f"动作指令显著偏离但机械臂持续静止（第 {sf} 帧起连续 {first_stall['length']} 帧疑似卡停/顶死）",
+            severity="warning", frame_index=sf, timestamp=ts_at(sf),
+            evidence={"tracking_nrmse": lag_res["tracking_nrmse"], "stall_runs": lag_res["stall_runs"]},
+        )
+
     metrics = {
         "idle_head_frames": idle["idle_head_frames"],
         "idle_tail_frames": idle["idle_tail_frames"],
@@ -315,6 +388,24 @@ def analyze_episode_table(
         "repairable_spike_count": len(repairable_spikes),
         "camera_blackout_frames": [],
         "camera_freeze_runs": [],
+        "action_space": lag_res["action_space"],
+        "lag_frames": lag_res["lag_frames"],
+        "lag_ms": lag_res["lag_ms"],
+        "lag_flagged": lag_res["lag_flagged"],
+        "suggested_lag_shift": lag_res["suggested_lag_shift"],
+        "tracking_nrmse": lag_res["tracking_nrmse"],
+        "stall_runs": lag_res["stall_runs"],
+        "stall_flagged": lag_res["stall_flagged"],
+        "joint_limit_flagged": sat_res["flagged"],
+        "saturation_hits": sat_res["saturation_hits"],
+        "velocity_hits": sat_res["velocity_hits"],
+        "robot_profile_used": sat_res["profile_id"],
+        "sparc_score": sparc_res["sparc_score"],
+        "ldj_score": sparc_res["ldj_score"],
+        "visual_blur_frames": [],
+        "visual_exposure_frames": [],
+        "visual_occlusion_frames": [],
+        "visual_sharpness_median": None,
     }
     score, grade = compute_quality_score(issues, metrics)
     return {

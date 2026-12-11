@@ -87,10 +87,10 @@ export function StepInspectBottomPanels({
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 text-sm font-bold text-[var(--fg-primary)]">
             <ShieldCheck className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
-            <span>{t('17 项质检规则实时状态', '17 Quality Checks Live Board')}</span>
+            <span>{t(`${ruleBoard.length} 项具身质检规则实时状态`, `${ruleBoard.length} Embodied QC Checks Live Board`)}</span>
           </div>
           <span className="font-mono text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-            {t(`${passedRulesCount}/17 通过`, `${passedRulesCount}/17 pass`)}
+            {t(`${passedRulesCount}/${ruleBoard.length} 通过`, `${passedRulesCount}/${ruleBoard.length} pass`)}
           </span>
         </div>
 

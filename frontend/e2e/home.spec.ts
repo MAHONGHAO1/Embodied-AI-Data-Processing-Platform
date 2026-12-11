@@ -656,8 +656,8 @@ test('Studio v1.3 defaults to light 4-step guided pipeline with 17-rule board, s
   await page.getByRole('button', { name: /一键体验演示数据/ }).click();
 
   // Step 2: Health Overview with 3 dimensions + 17-rule board + histogram + Layer-4 insights
-  await expect(page.getByText('三项核心质检评分')).toBeVisible();
-  await expect(page.getByText('17 项质检规则实时状态')).toBeVisible();
+  await expect(page.getByText('四维具身数据健康评分')).toBeVisible();
+  await expect(page.getByText('23 项具身质检规则实时状态')).toBeVisible();
   await expect(page.getByText('质量分分布')).toBeVisible();
   await expect(page.getByText('数据集分布洞察')).toBeVisible();
   await expect(page.getByText('未发现重复或高度雷同轨迹')).toBeVisible();
@@ -734,8 +734,8 @@ test.describe('Overseas en-US browser auto-locale', () => {
     await expect(page.getByText('Import Dataset')).toBeVisible();
     await page.getByRole('button', { name: /Try Built-in SO-101 Demo/i }).click();
 
-    await expect(page.getByText('Core Quality Dimensions')).toBeVisible();
-    await expect(page.getByText('17 Quality Checks Live Board')).toBeVisible();
+    await expect(page.getByText('4D Embodied Quality Score')).toBeVisible();
+    await expect(page.getByText('23 Embodied QC Checks Live Board')).toBeVisible();
     await expect(page.getByText('Dataset Distribution Insights')).toBeVisible();
 
     await page.getByRole('button', { name: /Inspect Video/i }).click();

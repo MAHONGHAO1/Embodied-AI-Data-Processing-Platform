@@ -8,6 +8,7 @@ import type {
   ExportResponse,
   FieldMapping,
   FormatProbe,
+  SmoothConfig,
   SpikeRepairEntry,
   StudioRecipe,
   StudioSessionSnapshot,
@@ -22,6 +23,8 @@ export interface UndoEntry {
   task_overrides?: Record<string, string | null>;
   segments?: Record<string, SubtaskSegment[] | null>;
   spike_repairs?: Record<string, SpikeRepairEntry[] | null>;
+  lag_shifts?: Record<string, number | null>;
+  smooth_configs?: Record<string, SmoothConfig | null>;
 }
 
 interface UseCurationSessionOptions {
@@ -62,6 +65,8 @@ export function useCurationSession({
       session?.summary?.episodes_after ?? 0,
       session?.summary?.trimmed_frames ?? 0,
       session?.summary?.repaired_spike_count ?? 0,
+      session?.summary?.lag_aligned_episodes ?? 0,
+      session?.summary?.smoothed_episodes ?? 0,
       session?.summary?.relabeled_episodes ?? 0,
     ],
     queryFn: async () => {
@@ -186,6 +191,8 @@ export function useCurationSession({
         task_overrides?: Record<string, string | null>;
         segments?: Record<string, SubtaskSegment[] | null>;
         spike_repairs?: Record<string, SpikeRepairEntry[] | null>;
+        lag_shifts?: Record<string, number | null>;
+        smooth_configs?: Record<string, SmoothConfig | null>;
       },
       recordUndo = true,
     ): Promise<boolean> => {
@@ -224,6 +231,18 @@ export function useCurationSession({
             inverse.spike_repairs[k] = session.recipe.spike_repairs?.[k] ?? null;
           }
         }
+        if (patch.lag_shifts) {
+          inverse.lag_shifts = {};
+          for (const k of Object.keys(patch.lag_shifts)) {
+            inverse.lag_shifts[k] = session.recipe.lag_shifts?.[k] ?? null;
+          }
+        }
+        if (patch.smooth_configs) {
+          inverse.smooth_configs = {};
+          for (const k of Object.keys(patch.smooth_configs)) {
+            inverse.smooth_configs[k] = session.recipe.smooth_configs?.[k] ?? null;
+          }
+        }
         setUndoStack((prev) => [...prev.slice(-24), inverse]);
       }
 
@@ -234,6 +253,8 @@ export function useCurationSession({
         const nextTasks = { ...(prev.recipe.task_overrides || {}) };
         const nextSegs = { ...(prev.recipe.segments || {}) };
         const nextRepairs = { ...(prev.recipe.spike_repairs || {}) };
+        const nextLags = { ...(prev.recipe.lag_shifts || {}) };
+        const nextSmooth = { ...(prev.recipe.smooth_configs || {}) };
         if (patch.decisions) {
           for (const [k, v] of Object.entries(patch.decisions)) {
             if (v === 'unreviewed') delete nextDecisions[k];
@@ -264,6 +285,18 @@ export function useCurationSession({
             else nextRepairs[k] = v;
           }
         }
+        if (patch.lag_shifts) {
+          for (const [k, v] of Object.entries(patch.lag_shifts)) {
+            if (!v) delete nextLags[k];
+            else nextLags[k] = v;
+          }
+        }
+        if (patch.smooth_configs) {
+          for (const [k, v] of Object.entries(patch.smooth_configs)) {
+            if (!v) delete nextSmooth[k];
+            else nextSmooth[k] = v;
+          }
+        }
         const nextRecipe: StudioRecipe = {
           ...prev.recipe,
           decisions: nextDecisions,
@@ -271,6 +304,8 @@ export function useCurationSession({
           task_overrides: nextTasks,
           segments: nextSegs,
           spike_repairs: nextRepairs,
+          lag_shifts: nextLags,
+          smooth_configs: nextSmooth,
         };
         return { ...prev, recipe: nextRecipe };
       });
@@ -286,7 +321,7 @@ export function useCurationSession({
               ? { ...prev, recipe: res.recipe, summary: res.summary }
               : prev,
           );
-          if (patch.spike_repairs) {
+          if (patch.spike_repairs || patch.lag_shifts || patch.smooth_configs) {
             void qc.invalidateQueries({ queryKey: ['studio-ep', targetSessionId] });
           }
         })
@@ -459,6 +494,62 @@ export function useCurationSession({
     showToast(tr(`已采纳建议裁剪 [${sIn}–${sOut}]`, `Applied suggested trim [${sIn}–${sOut}]`));
   }, [episodeDetail, handleTrimChange, showToast, tr]);
 
+  const handleToggleEpisodeLag = useCallback(
+    (episodeIndex: number, suggestedShift: number) => {
+      if (!session) return;
+      const key = String(episodeIndex);
+      const cur = session.recipe.lag_shifts?.[key] ?? 0;
+      const nextShift = cur !== 0 ? null : (suggestedShift || 0);
+      void applyCurationPatch({ lag_shifts: { [key]: nextShift } }, true);
+      showToast(
+        nextShift
+          ? tr(`已启用控制滞后对齐 (${nextShift} 帧)`, `Applied lag alignment (${nextShift}f)`)
+          : tr('已还原控制滞后对齐', 'Cleared lag alignment'),
+      );
+    },
+    [session, applyCurationPatch, showToast, tr],
+  );
+
+  const handleToggleEpisodeSmooth = useCallback(
+    (episodeIndex: number) => {
+      if (!session) return;
+      const key = String(episodeIndex);
+      const cur = session.recipe.smooth_configs?.[key];
+      const nextCfg: SmoothConfig | null = cur ? null : { window: 5, polyorder: 2, columns: ['action'] };
+      void applyCurationPatch({ smooth_configs: { [key]: nextCfg } }, true);
+      showToast(
+        nextCfg
+          ? tr('已启用几何保真平滑 (Savitzky-Golay 5f)', 'Applied geometry-safe smoothing (5f)')
+          : tr('已还原几何保真平滑', 'Cleared smoothing'),
+      );
+    },
+    [session, applyCurationPatch, showToast, tr],
+  );
+
+  const handleDeepVisualScan = useCallback(
+    async (episodeIndex: number) => {
+      if (!session) return;
+      const sid = session.session_id;
+      const res = await studioApi.deepVisualScan(sid, episodeIndex, 2.0);
+      setSession((prev) => {
+        if (!prev || prev.session_id !== sid) return prev;
+        return {
+          ...prev,
+          summary: res.summary,
+          episodes: prev.episodes.map((e) => (e.episode_index === episodeIndex ? res.episode : e)),
+        };
+      });
+      void qc.invalidateQueries({ queryKey: ['studio-ep', sid, episodeIndex] });
+      showToast(
+        tr(
+          `深度视觉精扫完成（${res.audit.elapsed_ms}ms，发现 ${res.audit.issues.length} 项视觉提示）`,
+          `Deep visual scan done (${res.audit.elapsed_ms}ms, ${res.audit.issues.length} visual findings)`,
+        ),
+      );
+    },
+    [session, qc, showToast, tr],
+  );
+
   const {
     busyBatch,
     handleBatchRelabel,
@@ -520,6 +611,9 @@ export function useCurationSession({
     handleSetTrimIn,
     handleSetTrimOut,
     handleAdoptSuggestedTrim,
+    handleToggleEpisodeLag,
+    handleToggleEpisodeSmooth,
+    handleDeepVisualScan,
     handleAlignTailMismatches,
     handleAutoClean,
     handleDropDuplicates,

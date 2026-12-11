@@ -1,120 +1,87 @@
-# RoboData v2.0.1 — 社区发帖宣传文案（可直接复制）
+# RoboData v2.2.0 — 社区发帖与对外介绍文案（可直接复制）
 
-所有数字均来自本仓可复现云端实验（[BENCHMARKS_CLOUD.md](BENCHMARKS_CLOUD.md)）与公开集审计（[PUBLIC_STUDIO_AUDIT.md](PUBLIC_STUDIO_AUDIT.md)），不夸大、不藏边界。
+所有数据均来自本仓可复现实验（[BENCHMARKS_CLOUD.md](BENCHMARKS_CLOUD.md)、[QC_BENCHMARK.md](QC_BENCHMARK.md)、[PUBLIC_STUDIO_AUDIT.md](PUBLIC_STUDIO_AUDIT.md)），不夸大、不藏边界。
 
-**推荐统一配图：**
-1. `docs/assets/aloha-3d-2x2-eval1042.gif` — **首图首选**（3D 双臂 ALOHA 同场景 4 格闭环动图，一眼看懂脏数据/盲删失败 vs 修好通关）
-2. `docs/assets/aloha-3d-3seed-benchmark.png` — 3 种子统计曲线 + 柱状图
-3. `docs/assets/studio-demo-v13.gif`（中文）/ `docs/assets/studio-demo-en.gif`（英文）— 软件 10 秒实际操作录屏
-4. `docs/assets/pusht-2d-benchmark.png` & `docs/assets/so101-real-benchmark.png` — 深度帖补充图
+**推荐配图顺序：**
+1. `docs/assets/aloha-3d-2x2-eval1042.gif` — **首图首选**（3D 双臂 ALOHA 同场景 4 格闭环动图）
+2. `docs/assets/studio-v220-overview.png` — **产品主角图**（v2.2.0 四维具身健康看板 + 工作空间 2D 覆盖热力图 + 23 项规则实时状态）
+3. `docs/assets/robodata-studio-demo.gif` — 本地工作台 15 秒实操演示
+4. `docs/assets/aloha-3d-3seed-benchmark.png` — 3 种子统计曲线与柱状图
 
 ---
 
-## 1. 知乎 / 掘金（实打实的工程师复盘）
+## 1. 知乎 / 掘金（一线工程师深度复盘版）
 
 **备选标题：**
-- 《训 ALOHA 之前，数据里有毛刺是“整条删”还是“修好留下来”？我跑了 3 个种子 2400 条闭环评测》
-- 《为了不再训一整晚才发现脏数据，我开源了一个本地只读的机器人数据清洗工具 RoboData》
-
-**配图顺序**：`aloha-3d-2x2-eval1042.gif` → `aloha-3d-3seed-benchmark.png` → `studio-demo-v13.gif` → `so101-real-benchmark.png`
+- 《为什么训 VLA/ACT 前我不再盲删脏数据？开源一个懂机器人物理与训练毒性的本地质检工作台 RoboData v2.2》
+- 《采回来的具身数据到底能不能训？我们把 23 项物理/视觉质检 + 多模态冲突体检做成了一键本地工具》
 
 **正文：**
 
-> 做具身智能模仿学习（ACT / Diffusion Policy / VLA）的同学应该都踩过类似坑：辛辛苦苦遥操采了一批数据，直接丢进 `lerobot-train` 训完，真机一跑要么原地发呆、要么末端莫名抽一下，回头排查才发现混了几条相机冻帧、单帧编码器毛刺、头尾静止几十帧，或者多天数据合完直接报错 `FrameTimestampError`。
+> 做具身智能模仿学习（ACT / Diffusion Policy / VLA）的团队，现在几乎都卡在同一件事上：**数据采集完 → 进模型训练前** 这最后一公里。
 >
-> 之前我自己写了一堆一次性脚本，后来干脆整理成一个本地开源小工具 **RoboData**（MIT，PyPI 直接 `pip install "robodata-workbench[all]"`）。它跑在自己机器上，只读打开 LeRobot v2/v3、HF 仓库、HDF5、RLDS（免装 TF）、ROS 2 `.mcap` 和 ROS 1 `.bag`（免装 ROS 1），绝不改原始文件。
+> 格式一地鸡毛（ROS 2 `.mcap`、老设备 ROS 1 `.bag`、开源 RLDS / HDF5、训练要 LeRobot v2/v3），更要命的是**好不容易采回来的真机轨迹，一遇到脏帧或异常，行业常规做法居然是“直接整条删”**；或者更惨——格式明明全通过，结果里面混着控制滞后、机械臂卡停、镜头糊片、甚至不同数采员在同一状态下往相反方向拉的多模态冲突，白烧几十小时 GPU 训完策略上真机发呆。
 >
-> 这阵子趁手头有 Colab GPU，我把之前大家最常问的一个问题认真测了一遍：**遇到单帧毛刺、相机尾帧少几帧这种毛病，直接把整条轨迹删掉不行吗？干嘛还要做“插值/对齐挽救”？**
+> 为此我们开源了 **RoboData (`v2.2.0`, MIT)**：一套 100% 跑在本地、绝不改动原始文件的具身智能数据质检与提纯工作台。单条隔离命令即装即用（不装 ROS 也不装 TensorFlow，绝不冲坏你现有的 PyTorch / ROS 2 环境）：
 >
-> 所以在 3D 双臂 ALOHA（`AlohaTransferCube-v0`，官方原版 LeRobot `ACTPolicy`，`480×640`）上，我加了一个公平删数据组 **Arm D**——和 RoboData 一样做头尾裁剪，但只要遇到毛刺、尾差或硬故障，一律整条删掉不修。4 组各跑了 **3 个独立随机种子（42 / 102 / 202）× 20,000 步**，每 `5k` 步测 `50` 个固定 3D 位姿（单节点 `150` 条、全流程每组 `600` 条评估），清洗全程不给任何真值标签（坏片检出 `100% F1`，`36.8 秒` 救回 14 条毛刺/尾差轨迹）：
->
-> - **Arm A（原始脏数据，56 条）**：峰值 **`20.0% ± 3.5%`**（全 `5k–20k` 均值 `11.8%`）
-> - **Arm D（有问题直接删，26 条）**：峰值 **`42.0% ± 10.0%`**（均值 `30.8%`）
-> - **Arm B（RoboData 能修则修，40 条）**：峰值 **`48.0% ± 10.0%`**（均值 `39.2%`）
-> - **Arm C（纯净上限，40 条）**：峰值 **`56.0% ± 12.0%`**（均值 `48.7%`）
->
-> 几个比较实在的结论：
-> 1. 脏数据直训真的会崩：Arm B 峰值是 Arm A 的 **2.4 倍**（`p = 9.61e-8`），全节点均值 **3.31 倍**（`p = 3.54e-28`）。
-> 2. **盲删确实会吃亏**：三个独立种子上，Arm B 峰值**每一个都刚好比盲删高 `+6.0 pp`**（`48 vs 42`、`38 vs 32`、`58 vs 52`）；合看全部检查点（`N=600`）显著高 **`+8.3 pp`**（`p = 4.64e-4`），`10k` 步早期高 **`+13.3 pp`**（`p = 0.0039`）。真机遥操每一条数据都很贵，能修好的真没必要丢。
-> 3. **顺手说一个真机 SO-101 上踩出来的反直觉点**：我在 `lerobot/svla_so101_pickplace`（10 条未见过的真机轨迹）上也跑了同样 4 组。RoboData 4 项指标全胜盲删，`RMSE` 和 `p99` 极端跳变也低于脏数据；但如果**只看开环均值 L1**，脏数据（`4.40°`）看起来居然和纯净数据（`4.32°`）差不多。原因很简单：L1 类似中位数，偶发尖峰会被大量正常帧稀释，可真放到闭环里滚动，误差马上就滚雪球了。
->
-> 除此之外，工具最近也补齐了 v2.0.1 的常用功能：支持 6 种格式纯 Python 只读打开、多天数据防时间戳报错合并（`safe_sharded`）、LeRobot v3.0 / v2.1 / ALOHA HDF5 导出、改帧率/缩放/单位变换、3D 末端轨迹与深度伪彩，还能选配本地 Ollama / Qwen-VL / Gemini 拼四宫格做视觉复核（不配 Key 完全离线可用）。
->
-> 想试试可以直接两行命令（内置了一个 2.16 MB 的真实 SO-101 双摄样本，离线可开）：
 > ```bash
-> pip install "robodata-workbench[all]"
+> uv tool install "robodata-workbench[all]"
 > robodata open demo
 > ```
 >
+> **三个最硬核的实测亮点：**
+> 1. **用下游策略闭环证明“能修则修”确实胜过“发现就删”**：在 3D 双臂 ALOHA 官方 `ACTPolicy`（3 随机种子 × 20k 步、NVIDIA L4）上，零标注自动修复把峰值成功率从 **`20.0%` 拉到 `48.0%`**（`2.40×`），对比“有问题直接整条删”（`42.0%`），3 个种子每次峰值都稳高 **`+6.0 pp`**，全检查点均值高 **`+8.3 pp`**（`N = 600`，`p = 4.64e-4`）。
+> 2. **v2.2.0 升级到四维具身专业质检内核（23 项单条规则 + 全局训练毒性诊断，零 OpenCV / 零 SciPy）**：
+>    - **物理与控制**：自动区分绝对位置与 Delta 动作空间，检测 **State–Action 控制滞后**、**发指令卡停**、**零配置/按机型关节限位饱和**，并计算时长无关的 **SPARC / LDJ 平滑度**；
+>    - **视觉可用性**：在黑屏/冻帧基础上新增 **模糊/失焦、过曝/欠曝、瞬间镜头遮挡/闪爆** 检测，并支持单条 **2 fps 深度视觉精扫**；
+>    - **数据集级训练毒性**：检测同任务相近物理状态下的 **多模态动作冲突**（防 BC/ACT 取平均撞墙）、生成 **8×8 工作空间 2D 覆盖热力图**、以及按多样性保留高分代表的去重方案；
+>    - **物理可逆一键治**：单帧毛刺按通道语义修（四元数 SLERP / 欧拉角解卷绕 / 离散夹爪保护）、控制滞后一键对齐、高频抖动一键几何保真平滑，支持 Before/After 波形叠图，**导出 LeRobot 时仍保留 ~0.2s 视频硬链接零拷贝通道**。
+> 3. **实测检出精度与真机低误报**：6 类可控注入故障全部 **100.0% F1（0 误报）**，并在 8 套真实机器人数据（含原生双臂 ROS 2 MCAP、QuicCollect、真机 SO-101）上跑过误报审计（复现脚本 `scripts/bench_v220_qc_accuracy.py`）。
+>
+> 坦诚说边界：我们不做多人云端标注 SaaS，也不做采数硬件驱动，专注把单机/产线级「数据体检 → 物理提纯 → 多核转格式/安全合并」做到最顺手。
+>
 > - GitHub（MIT）：https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform
-> - 展示页 + 在线交互体验：https://mahonghao1.github.io/robodata/
-> - 三个实验的 Colab Notebook 都放仓库 `notebooks/` 里了，有卡可以直接复现。欢迎提 Issue 吐槽你平时最头疼的数据坑。
+> - 欢迎直接提 Issue 或来 Discussions 贴你的真机格式/脏数据痛点！
 
 ---
 
-## 2. 小红书 / 朋友圈 / 微信群（短平快版）
+## 2. 小红书 / 朋友圈 / 交流群（短平快版）
 
-**首图放**：`aloha-3d-2x2-eval1042.gif`（4 格双臂同场对比最直观），后接 `aloha-3d-3seed-benchmark.png`、`studio-demo-v13.gif`。
-
-> 跑具身智能的同学，遥操数据里混了毛刺和缺尾帧，你是直接删还是修？🤖
+> 具身智能开训前，别再靠肉眼抽查或盲删脏数据了 🤖
 >
-> 我拿官方 LeRobot ACT 在 3D 双臂 ALOHA 上连跑了 3 个种子（每组测了 600 条闭环）：
-> - 脏数据硬训：峰值成功率 **20.0%**，全过程均值 **11.8%**
-> - 有毛病整条删：峰值 **42.0%**（数据直接砍掉快一半）
-> - 用我开源的 **RoboData** 自动修毛刺+对齐尾帧+裁发呆（零标注，36 秒搞定）：峰值 **48.0%**（三个种子每次都稳赢盲删 +6 个点，追回纯净上限 85.7%）
+> 我们把开源的本地机器人数据后处理工作台 **RoboData** 升到了 **v2.2.0**（MIT 开源，纯本地只读，绝不改原盘）：
+> - ✅ **4 维体检看板 + 23 项专业规则**：不止查丢帧黑屏，还能抓 **状态-动作控制滞后、机械臂卡停、关节限位饱和、SPARC 平滑度、镜头模糊/过曝/遮挡**；
+> - ✅ **训练集级“毒性”体检**：直接给你画出 **工作空间 2D 覆盖热力图**，还能定位同一状态下动作相反的 **多模态冲突轨迹**（防 BC/ACT 学傻）；
+> - ✅ **能修不盲删**：四元数 SLERP 修毛刺 + 一键对齐控制滞后 + 几何保真平滑，ALOHA 3 种子官方 ACTPolicy 实测峰值 **`20% → 48%`**，比直接删坏条高 **`+6.0~+8.3 pp`**；
+> - ✅ **6 格式免装 ROS/TF 直开 + 4ms 递归扫 OSS 总目录 + 16 核并行导出**。
 >
-> 顺手也跑了 2D PushT（DiffusionPolicy）和真机 SO-101，3 份 Colab Notebook 全开源放仓库了。
+> 两条命令离线体验内置 SO-101 真机样本（隔离装包，不碰你的训练环境）：
+> `uv tool install "robodata-workbench[all]" && robodata open demo`
 >
-> 工具本身纯本地只读，LeRobot / HDF5 / RLDS / ROS 2 MCAP / ROS 1 bag 都能直接开，不用装 ROS 也不用装 TensorFlow，两行命令就能离线跑内置 SO-101 样本：
-> `pip install "robodata-workbench[all]" && robodata open demo`
->
-> 觉得有用顺手点个 Star，平时遇到啥奇葩脏数据也欢迎评论区甩过来👇
 > GitHub 搜：`MAHONGHAO1/Embodied-AI-Data-Processing-Platform`
 
 ---
 
-## 3. English — HuggingFace LeRobot Discord (`#show-and-tell`)
+## 3. English — Reddit (`r/robotics` / `r/MachineLearning`) & HuggingFace LeRobot Discord
 
-**Attach**: `docs/assets/aloha-3d-2x2-eval1042.gif` + `docs/assets/aloha-3d-3seed-benchmark.png`
+**Title**: `[P] RoboData v2.2 (MIT): Local read-only embodied dataset QC & refinery — 23 physics/vision checks, state-action conflict & lag alignment, 3-seed ALOHA ACT proof`
 
-> Hey folks — quick update on **RoboData** (`v2.0.1`, MIT, local read-only inspector/cleaner/merger for LeRobot v2/v3, HF Hub, HDF5, RLDS, ROS 2 `.mcap`, and ROS 1 `.bag` — no ROS or TensorFlow install needed).
+> Before burning GPU hours on ACT / Diffusion Policy / VLA training, most robotics teams still rely on ad-hoc scripts, visual-only players (Foxglove/Rerun), or deleting entire noisy episodes whenever 1–2 frames glitch.
 >
-> People kept asking whether repairing noisy demos actually beats just dropping them, so I ran a **3-seed 4-arm ablation on 3D `AlohaTransferCube-v0`** using unmodified official LeRobot `ACTPolicy` (`480×640`, 20k steps/arm, 50 fixed eval poses → 150 rollouts/arm/ckpt, 600 across 5k–20k):
-> - **Raw dirty (56 eps):** `20.0% ± 3.5%` peak (`11.8%` avg 5k–20k)
-> - **Fair drop-only (26 eps, same idle trims, drops all faulty eps):** `42.0% ± 10.0%` peak (`30.8%` avg)
-> - **RoboData zero-label auto-rescue (40 eps, `100%` F1, 36.8s):** **`48.0% ± 10.0%` peak** (`39.2%` avg) — beat drop-only by `+6.0 pp` on every seed (`48/38/58` vs `42/32/52`), `+8.3 pp` across all checkpoints (`p = 4.64e-4`), and `+13.3 pp` at 10k (`p = 0.0039`).
-> - **Clean ceiling (40 eps):** `56.0% ± 12.0%` peak (`48.7%` avg)
+> I just shipped **RoboData `v2.2.0`** (MIT, 100% local, strictly read-only on source files, pure Python — no ROS, TensorFlow, OpenCV, or SciPy required):
 >
-> Also ran official `DiffusionPolicy` on 2D PushT (`69.3%` peak IoU vs `55.1%` raw / `61.4%` drop-only at 15k) and real dual-cam SO-101 (`ACTPolicy` — beats drop-only on all 4 metrics, lower RMSE & p99 than raw, though interestingly open-loop mean L1 hides sparse spikes). All 3 Colab notebooks are in `notebooks/`.
+> - **Closed-loop policy proof (3-seed 3D ALOHA, unmodified official LeRobot `ACTPolicy`, NVIDIA L4):** Zero-label repair lifted peak transfer from **`20.0%` → `48.0%`** (`2.40×`, `p = 9.61e-8`) and beat a fair drop-only baseline (`42.0%`) by **`+6.0 pp` on every seed** at peak and **`+8.3 pp`** across all 5k–20k checkpoints (`N = 600`, `p = 4.64e-4`).
+> - **New in `v2.2.0` — 4D Embodied QC Engine (23 built-in checks + dataset toxicity):**
+>   - *Physics & Control*: Auto-detects position vs. delta action spaces; catches **state-action control lag**, **tracking stalls**, **zero-config / per-robot-profile joint limit saturation**, and duration-invariant **SPARC / LDJ smoothness**.
+>   - *Visual Usability*: Adds pure-NumPy **motion blur/defocus, over/under-exposure, and occlusion/lighting shock** detection plus an on-demand **2 fps deep visual scan**.
+>   - *Dataset-Level Training Toxicity*: Flags cross-episode **state-action multi-modal conflicts** (same phase & state, opposite actions), builds an **8×8 2D workspace coverage heatmap**, and recommends **diversity-guided deduplication**.
+>   - *Physically Reversible Remedies*: Non-destructive Recipe v3 (`lag_shifts`, geometry-safe Savitzky-Golay smoothing preserving SO(3) unit quaternions & discrete grippers, SLERP spike repair) with Before/After waveform diff overlays and zero-copy hardlinked video export.
+> - **Reproducible accuracy benchmark (`scripts/bench_v220_qc_accuracy.py`)**: `100.0%` F1 (`0` FP) across all 6 fault-injection tracks + real-robot false-positive audit on 8 field captures (native dual-arm ROS 2 `.mcap` & LeRobot v3.0).
 >
-> Offline 30-second try (bundled 2.16 MB real SO-101 sample):
+> Try offline in 30 seconds (isolated install never touches your ROS 2 / PyTorch / `numpy 1.26` env):
 > ```bash
-> pip install "robodata-workbench[all]"
+> uv tool install "robodata-workbench[all]"
 > robodata open demo
 > ```
+>
 > Repo: https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform
-> Page + interactive check demo: https://mahonghao1.github.io/robodata/
-
----
-
-## 4. English — Reddit (`r/robotics` / `r/MachineLearning` `[P]`)
-
-**Title**: `[P] Repairing vs. dropping bad robot demos: 3-seed official LeRobot ACT ablation on 3D ALOHA (open-source local tool, MIT)`
-
-**Attach**: `docs/assets/aloha-3d-2x2-eval1042.gif`, `docs/assets/aloha-3d-3seed-benchmark.png`, `docs/assets/studio-demo-en.gif`
-
-> When teleop datasets contain encoder spikes, camera tail mismatches, or frozen recordings, the usual shortcut is deleting every suspect episode. Since real robot demos are slow to collect, I tested whether deterministic zero-label repair actually buys anything over a fair drop-only baseline.
->
-> Using unmodified HuggingFace LeRobot `ACTPolicy` on `gym_aloha/AlohaTransferCube-v0` (`480×640`, 3 seeds `42/102/202`, 20k steps/arm, evaluated every 5k steps on 50 fixed cube poses = 600 rollouts/arm total):
-> - **Arm A (raw dirty, 56 eps):** `20.0% ± 3.5%` peak | `11.8%` mean across 5k–20k
-> - **Arm D (drop-only + same idle trims, 26 eps):** `42.0% ± 10.0%` peak | `30.8%` mean across 5k–20k
-> - **Arm B (RoboData auto-rescue, 40 eps, 0 labels, `100%` F1):** **`48.0% ± 10.0%` peak** | **`39.2%` mean across 5k–20k** (`p = 9.61e-8` vs A at peak; `p = 4.64e-4` vs D across all checkpoints; `+13.3 pp` vs D at 10k)
-> - **Arm C (clean ceiling, 40 eps):** `56.0% ± 12.0%` peak | `48.7%` mean across 5k–20k
->
-> Also included in the repo: official `DiffusionPolicy` 4-arm results on 2D PushT (`69.3%` peak mean max IoU), real dual-cam 6-DoF SO-101 (`ACTPolicy` on 10 untouched held-out episodes — beats drop-only on all 4 metrics and cuts `RMSE`/`p99` vs raw, while showing why open-loop mean L1 is misleadingly blind to rare spikes), and 3 Colab notebooks to reproduce every run.
->
-> The tool itself (**RoboData**, MIT) runs locally and strictly read-only on LeRobot v2/v3, HF Hub, HDF5, pure-Python RLDS, ROS 2 `.mcap`, and ROS 1 `.bag`, and exports LeRobot v3.0 / v2.1 / ALOHA HDF5 with recomputed `meta/stats.json`.
->
-> - Code & notebooks: https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform
-> - Overview & interactive 17-check sandbox: https://mahonghao1.github.io/robodata/
-> - Try offline: `pip install "robodata-workbench[all]" && robodata open demo`

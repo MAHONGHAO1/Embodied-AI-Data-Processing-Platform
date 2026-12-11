@@ -1,0 +1,97 @@
+"""Dedicated FastAPI router for v2.2 embodied QC endpoints (robot profiles & deep visual scan)."""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Any
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
+
+from .curation import compute_before_after_summary
+from .engine import get_studio_manager
+from .metrics import compute_quality_score
+from .robot_profiles import list_robot_profiles
+from .session import _sort_episodes_bad_first
+from .settings import load_settings
+from .visual_qc import run_deep_visual_audit_episode
+
+router_qc = APIRouter(prefix="/api/studio", tags=["studio-qc"])
+
+
+class DeepVisualScanRequest(BaseModel):
+    sample_fps: float = Field(default=2.0, ge=0.5, le=4.0)
+
+
+@router_qc.get("/robot-profiles")
+def get_robot_profiles() -> dict[str, Any]:
+    """List built-in physical robot profiles for joint-limit and velocity envelope QC."""
+    return {"profiles": list_robot_profiles()}
+
+
+@router_qc.post("/sessions/{session_id}/episodes/{episode_index}/deep-visual-scan")
+async def deep_visual_scan_episode(
+    session_id: str,
+    episode_index: int,
+    request: DeepVisualScanRequest | None = None,
+) -> dict[str, Any]:
+    """Run an on-demand 1-2 fps dense visual audit on one episode and merge findings."""
+    sample_fps = float(request.sample_fps) if request is not None else 2.0
+    try:
+        session = get_studio_manager().get_session(session_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    with session._lock:
+        if episode_index not in session.episodes or episode_index not in session.episodes_cache:
+            raise HTTPException(status_code=404, detail=f"未找到轨迹 #{episode_index}")
+        ep = session.episodes[episode_index]
+        cached = session.episodes_cache[episode_index]
+        cameras = list(session.cameras)
+        media_kind = session.media_kind
+        cam_paths = dict(cached.get("camera_paths") or {})
+        cam_segments = dict(cached.get("camera_segments") or {})
+        frame_providers = dict(cached.get("frame_providers") or {})
+        expected_frames = int(ep.get("row_count") or 0)
+        fps = float(session.fps or 30.0)
+
+    inspect_profile = str(load_settings(sync_env=False).get("inspect_profile") or "balanced")
+    audit = await asyncio.to_thread(
+        run_deep_visual_audit_episode,
+        cameras=cameras,
+        media_kind=media_kind,
+        cam_paths=cam_paths,
+        cam_segments=cam_segments,
+        frame_providers=frame_providers,
+        expected_frames=expected_frames,
+        fps=fps,
+        sample_fps=sample_fps,
+        profile=inspect_profile,
+    )
+
+    with session._lock:
+        ep = session.episodes[episode_index]
+        base_issues = [item for item in ep["issues"] if not str(item.get("rule", "")).startswith("visual_")]
+        merged_issues = base_issues + list(audit["issues"])
+        metrics = {
+            **ep["metrics"],
+            "visual_blur_frames": audit["blur_frames"],
+            "visual_exposure_frames": audit["exposure_frames"],
+            "visual_occlusion_frames": audit["occlusion_frames"],
+            "visual_sharpness_median": audit["sharpness_median"],
+            "deep_visual_scanned": True,
+        }
+        score, grade = compute_quality_score(merged_issues, metrics)
+        ep["issues"] = merged_issues
+        ep["metrics"] = metrics
+        ep["score"] = score
+        ep["grade"] = grade
+        ep_payload = dict(ep)
+        ep_list = _sort_episodes_bad_first(list(session.episodes.values()))
+        summary = compute_before_after_summary(ep_list, session.recipe, repo_or_path=session.repo_or_path)
+
+    return {
+        "episode": ep_payload,
+        "summary": summary,
+        "audit": audit,
+    }

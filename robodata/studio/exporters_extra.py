@@ -37,8 +37,8 @@ from .exporter_aloha import (
 from .fs import normalize_user_path
 from .lerobot_stats import compute_splits_dict
 from .logging_utils import get_studio_logger
-from .metrics import apply_spike_repairs_to_matrices
 from .settings import effective_video_preset, load_settings, normalize_accel_mode, write_export_html_report
+from .signal_remedies import apply_all_signal_remedies
 from .transforms import (
     VALID_EXPORT_FORMATS,
     build_hf_upload_command,
@@ -315,6 +315,9 @@ def _prepare_multiformat_episodes(
     kept_plan: list[tuple[int, int, int, np.ndarray, list[str], dict[str, Any]]],
     episodes_data: dict[int, dict[str, Any]],
     spike_repairs_map: dict[str, Any],
+    lag_shifts_map: dict[str, Any] | None = None,
+    smooth_configs_map: dict[str, Any] | None = None,
+    feature_names: list[str] | None = None,
     spec: dict[str, Any],
     export_fps: float,
     fmt: str,
@@ -324,11 +327,19 @@ def _prepare_multiformat_episodes(
     tasks_list: list[str] = []
     task_to_idx: dict[str, int] = {}
     state_dim, action_dim, global_frame = 0, 0, 0
+    lags = lag_shifts_map or {}
+    smooths = smooth_configs_map or {}
 
     for new_ep_idx, (old_ep_idx, t_in, t_out, pick, frame_tasks, _ep_sum) in enumerate(kept_plan):
         cached = episodes_data[old_ep_idx]
-        st_raw, ac_raw, _ = apply_spike_repairs_to_matrices(
-            cached["state"], cached["action"], spike_repairs_map.get(str(old_ep_idx)),
+        ep_key = str(old_ep_idx)
+        st_raw, ac_raw, _ = apply_all_signal_remedies(
+            cached["state"],
+            cached["action"],
+            spike_repairs=spike_repairs_map.get(ep_key),
+            lag_shift=int(lags.get(ep_key) or 0),
+            smooth_config=smooths.get(ep_key),
+            feature_names=feature_names,
         )
         out_len = int(pick.size)
         st_seg, ac_seg = transform_tabular_arrays(st_raw[t_in : t_out + 1], ac_raw[t_in : t_out + 1], spec, pick_indices=pick)
@@ -466,7 +477,10 @@ def export_dataset_multiformat(
     cam_slug_map = unique_cam_names(cameras)
     prepared, tasks_list, state_dim, action_dim, global_frame = _prepare_multiformat_episodes(
         kept_plan=kept_plan, episodes_data=episodes_data,
-        spike_repairs_map=recipe.get("spike_repairs", {}), spec=spec, export_fps=export_fps, fmt=fmt,
+        spike_repairs_map=recipe.get("spike_repairs", {}),
+        lag_shifts_map=recipe.get("lag_shifts", {}),
+        smooth_configs_map=recipe.get("smooth_configs", {}),
+        spec=spec, export_fps=export_fps, fmt=fmt,
     )
     new_episode_rows = [item["ep_row"] for item in prepared]
     used_process_workers = 0

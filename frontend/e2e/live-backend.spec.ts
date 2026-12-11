@@ -54,7 +54,7 @@ test.describe('Live Backend End-to-End Smoke (Zero Mocks)', () => {
 
     // 4. Load real built-in Demo via live FastAPI backend
     await page.getByRole('button', { name: /一键体验演示数据/ }).click();
-    await expect(page.getByText('三项核心质检评分')).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText('四维具身数据健康评分')).toBeVisible({ timeout: 30_000 });
 
     // 5. Navigate to Step 4 Export and trigger a real logical export to a temp folder
     await page.getByRole('button', { name: /终检导出/ }).click();

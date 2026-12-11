@@ -20,6 +20,7 @@ import uuid
 from ..config import _UI_CLEARABLE_CACHE_ENTRIES, runtime_home
 from .export_accel import available_memory_gb, probe_hardware_h264_config
 from .fs import detect_os_family, is_headless_or_ssh, is_loopback_host, is_unc_or_device_path, normalize_user_path, reject_unc_path
+from .robot_profiles import normalize_robot_profile_spec
 from .settings_reports import write_export_html_report
 
 _SETTINGS_LOCK = threading.Lock()
@@ -36,6 +37,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "video_crf": 23,
     "default_export_dir": "",
     "inspect_profile": "balanced",
+    "robot_profile": "auto",
     "default_min_frames": 16,
     "idle_trim_sensitivity": "normal",
     "hf_endpoint": "",
@@ -221,6 +223,11 @@ def _sanitize_settings(raw: dict[str, Any]) -> dict[str, Any]:
             out["accel_mode"] = normalize_accel_mode(str(raw["accel_mode"]))
         except ValueError:
             pass
+    if raw.get("robot_profile") is not None:
+        try:
+            out["robot_profile"] = normalize_robot_profile_spec(str(raw["robot_profile"]))
+        except (ValueError, OSError):
+            out["robot_profile"] = "auto"
     for key, (valid_vals, _err) in _ENUM_FIELD_RULES.items():
         val = str(raw.get(key) or "").strip().lower()
         if val in valid_vals:
@@ -336,6 +343,8 @@ def _apply_secret_patch(
 def _apply_settings_patch(merged: dict[str, Any], patch: dict[str, Any]) -> tuple[bool, bool, bool]:
     if patch.get("accel_mode") is not None:
         merged["accel_mode"] = normalize_accel_mode(str(patch["accel_mode"]))
+    if patch.get("robot_profile") is not None:
+        merged["robot_profile"] = normalize_robot_profile_spec(str(patch["robot_profile"]))
     for key, (valid_vals, err_msg) in _ENUM_FIELD_RULES.items():
         if patch.get(key) is not None:
             val = str(patch[key]).strip().lower()

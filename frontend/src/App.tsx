@@ -299,6 +299,9 @@ function StudioWorkbench() {
                 onPlaybackRateChange={cur.setPlaybackRate}
                 onSetDecision={(d, autoAdv) => cur.handleSetDecision(d, autoAdv)}
                 onAdoptSuggestedTrim={cur.handleAdoptSuggestedTrim}
+            onToggleLagAlign={cur.handleToggleEpisodeLag}
+            onToggleSmooth={cur.handleToggleEpisodeSmooth}
+            onDeepVisualScan={cur.handleDeepVisualScan}
                 onClearTrim={() => cur.handleTrimChange(null)}
                 onSetTrimIn={cur.handleSetTrimIn}
                 onSetTrimOut={cur.handleSetTrimOut}
@@ -447,6 +450,9 @@ function StudioWorkbench() {
             onSetTrimOut={cur.handleSetTrimOut}
             onTrimChange={cur.handleTrimChange}
             onAdoptSuggestedTrim={cur.handleAdoptSuggestedTrim}
+            onToggleLagAlign={cur.handleToggleEpisodeLag}
+            onToggleSmooth={cur.handleToggleEpisodeSmooth}
+            onDeepVisualScan={cur.handleDeepVisualScan}
             onUpdateSegmentTask={cur.handleUpdateSegmentTask}
             onDeleteSegment={cur.handleDeleteSegment}
             onClearSegments={cur.handleClearSegments}

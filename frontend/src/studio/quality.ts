@@ -1,4 +1,5 @@
 import type {
+  DatasetInsights,
   StudioEpisodeSummary,
   StudioRecipe,
   StudioSessionSnapshot,
@@ -31,6 +32,12 @@ const PLAIN_RULE_LABELS: Record<string, string> = {
   high_action_jerk: '机械臂动作持续抖动',
   gripper_chatter: '夹爪反复犹豫开关',
   camera_blackout_or_freeze: '相机黑屏或画面卡死',
+  state_action_lag: '状态-动作控制滞后',
+  action_tracking_stall: '发指令但机械臂卡停',
+  joint_limit_saturation: '关节限位饱和或超速',
+  visual_blur: '画面运动模糊或失焦',
+  visual_exposure: '画面严重过曝或欠曝',
+  visual_occlusion_or_flash: '镜头遮挡或光照骤变',
 };
 
 const SYNC_VISION_RULES = new Set([
@@ -38,9 +45,9 @@ const SYNC_VISION_RULES = new Set([
   'video_frame_count',
   'video_timestamp_mapping',
   'camera_blackout_or_freeze',
-  'timestamp_monotonic',
-  'timestamp_interval',
-  'frame_index',
+  'visual_blur',
+  'visual_exposure',
+  'visual_occlusion_or_flash',
 ]);
 
 const ACTION_QUALITY_RULES = new Set([
@@ -49,6 +56,9 @@ const ACTION_QUALITY_RULES = new Set([
   'gripper_chatter',
   'signal_non_static',
   'signal_step_spike',
+  'state_action_lag',
+  'action_tracking_stall',
+  'joint_limit_saturation',
 ]);
 
 const FORMAT_INTEGRITY_RULES = new Set([
@@ -57,6 +67,9 @@ const FORMAT_INTEGRITY_RULES = new Set([
   'episode_identity',
   'vector_shape',
   'numeric_finite',
+  'timestamp_monotonic',
+  'timestamp_interval',
+  'frame_index',
 ]);
 
 const PLAIN_RULE_LABELS_EN: Record<string, string> = {
@@ -77,6 +90,12 @@ const PLAIN_RULE_LABELS_EN: Record<string, string> = {
   high_action_jerk: 'High action jitter (jerk)',
   gripper_chatter: 'Gripper hesitation chatter',
   camera_blackout_or_freeze: 'Camera blackout or freeze',
+  state_action_lag: 'State-action control lag',
+  action_tracking_stall: 'Command tracking stall',
+  joint_limit_saturation: 'Joint limit saturation / overspeed',
+  visual_blur: 'Motion blur or defocus',
+  visual_exposure: 'Severe over/under-exposure',
+  visual_occlusion_or_flash: 'Camera occlusion or lighting flash',
 };
 
 export function getPlainRuleLabel(rule: string, fallback?: string, lang: 'zh' | 'en' = 'zh'): string {
@@ -85,7 +104,7 @@ export function getPlainRuleLabel(rule: string, fallback?: string, lang: 'zh' | 
 }
 
 export interface DimensionScoreItem {
-  key: 'sync_vision' | 'action_quality' | 'format_integrity';
+  key: 'format_integrity' | 'action_quality' | 'sync_vision' | 'dataset_diversity';
   title: string;
   subtitle: string;
   before: number;
@@ -100,6 +119,8 @@ function scoreSingleEpisodeDimension(
   trimmed: boolean,
   spikesResolved = false,
   tailResolved = false,
+  lagResolved = false,
+  smoothed = false,
 ): { score: number; affected: boolean } {
   let score = 100;
   let affected = false;
@@ -108,6 +129,8 @@ function scoreSingleEpisodeDimension(
     if (trimmed && iss.rule === 'head_tail_idle') continue;
     if (spikesResolved && iss.rule === 'signal_step_spike') continue;
     if (tailResolved && iss.rule === 'video_frame_count') continue;
+    if (lagResolved && iss.rule === 'state_action_lag') continue;
+    if (smoothed && iss.rule === 'high_action_jerk') continue;
     affected = true;
     if (iss.severity === 'error') {
       score -= 45;
@@ -116,7 +139,7 @@ function scoreSingleEpisodeDimension(
     } else if (iss.rule === 'head_tail_idle') {
       score -= Math.min(28, Math.max(10, Math.round((ep.metrics?.idle_ratio ?? 0) * 50)));
     } else {
-      score -= 22;
+      score -= 18;
     }
   }
   return { score: Math.max(0, Math.min(100, score)), affected };
@@ -126,47 +149,50 @@ export function computeDimensionScores(
   episodes: StudioEpisodeSummary[],
   recipe: StudioRecipe,
   lang: 'zh' | 'en' = 'zh',
+  insights?: DatasetInsights | null,
 ): DimensionScoreItem[] {
   const defs: Array<{
-    key: DimensionScoreItem['key'];
+    key: 'format_integrity' | 'action_quality' | 'sync_vision';
     title: string;
     subtitle: string;
     rules: Set<string>;
   }> = [
     {
-      key: 'sync_vision',
-      title: lang === 'en' ? 'Vision & Timing Sync' : '画面与时间同步',
+      key: 'format_integrity',
+      title: lang === 'en' ? 'Schema & Timing Integrity' : '格式与时序完整度',
       subtitle:
         lang === 'en'
-          ? 'Camera blackout/freeze, frame alignment, PTS & timestamp continuity'
-          : '相机黑屏/卡死、音画帧数对齐、时间戳连续性',
-      rules: SYNC_VISION_RULES,
+          ? 'Required columns, vector dimensions, finite values, monotonic timestamps'
+          : '字段完整、维度一致、无 NaN、时间戳单调连续',
+      rules: FORMAT_INTEGRITY_RULES,
     },
     {
       key: 'action_quality',
-      title: lang === 'en' ? 'Action Quality' : '动作有效度',
+      title: lang === 'en' ? 'Physics, Control & Smoothness' : '物理控制与平滑度',
       subtitle:
         lang === 'en'
-          ? 'Head/tail idle, frozen teleop, jerk tremor, gripper chatter, spikes'
-          : '头尾发呆、整条不动、手抖抖动、夹爪犹豫、数值飞点',
+          ? 'State-action lag, stall, joint limit saturation, SPARC/jerk, gripper chatter, spikes'
+          : '控制滞后、卡停、限位饱和、SPARC/抖动、夹爪犹豫、飞点',
       rules: ACTION_QUALITY_RULES,
     },
     {
-      key: 'format_integrity',
-      title: lang === 'en' ? 'Schema Integrity' : '格式完整度',
+      key: 'sync_vision',
+      title: lang === 'en' ? 'Visual Perception Usability' : '视觉感知可用性',
       subtitle:
         lang === 'en'
-          ? 'Required columns, vector dimensions, finite values, ready for training'
-          : '必要字段齐全、维度统一、无损坏坏值、可直接喂训练',
-      rules: FORMAT_INTEGRITY_RULES,
+          ? 'Camera blackout/freeze, blur/defocus, exposure, occlusion/flash, frame alignment'
+          : '黑屏冻帧、模糊失焦、过曝欠曝、镜头遮挡、音画帧对齐',
+      rules: SYNC_VISION_RULES,
     },
   ];
 
   const decisions = recipe.decisions || {};
   const trims = recipe.trims || {};
+  const lagShifts = recipe.lag_shifts || {};
+  const smoothConfigs = recipe.smooth_configs || {};
   const kept = episodes.filter((ep) => decisions[String(ep.episode_index)] !== 'drop');
 
-  return defs.map((def) => {
+  const epDims: DimensionScoreItem[] = defs.map((def) => {
     if (episodes.length === 0) {
       return {
         key: def.key,
@@ -191,10 +217,13 @@ export function computeDimensionScores(
     let affectedAfter = 0;
     if (kept.length > 0) {
       for (const ep of kept) {
-        const isTrimmed = Boolean(trims[String(ep.episode_index)]);
+        const k = String(ep.episode_index);
+        const isTrimmed = Boolean(trims[k]);
         const spikesFixed = isEpisodeSpikesResolved(ep, recipe);
         const tailFixed = isEpisodeTailMismatchResolved(ep, recipe);
-        const r = scoreSingleEpisodeDimension(ep, def.rules, isTrimmed, spikesFixed, tailFixed);
+        const lagFixed = Boolean(lagShifts[k]);
+        const isSmoothed = Boolean(smoothConfigs[k]);
+        const r = scoreSingleEpisodeDimension(ep, def.rules, isTrimmed, spikesFixed, tailFixed, lagFixed, isSmoothed);
         sumAfter += r.score;
         if (r.affected) affectedAfter += 1;
       }
@@ -210,6 +239,26 @@ export function computeDimensionScores(
       affectedAfter,
     };
   });
+
+  const divScore = insights ? Math.max(0, Math.min(100, Math.round(insights.diversity_score))) : 100;
+  const divAffected = insights
+    ? (insights.duplicate_clusters?.duplicate_episode_count ?? 0) +
+      (insights.action_conflicts?.conflict_episode_count ?? 0)
+    : 0;
+  epDims.push({
+    key: 'dataset_diversity',
+    title: lang === 'en' ? 'Dataset Diversity & Consistency' : '训练集多样性与一致性',
+    subtitle:
+      lang === 'en'
+        ? 'Near-duplicate clusters, state-action conflicts, workspace coverage & task balance'
+        : '轨迹去重、状态-动作多模态冲突、工作空间覆盖与任务均衡',
+    before: divScore,
+    after: divScore,
+    affectedBefore: divAffected,
+    affectedAfter: divAffected,
+  });
+
+  return epDims;
 }
 
 export function formatSessionLabel(session: Pick<StudioSessionSnapshot, 'label' | 'source_kind' | 'episodes'>, lang: 'zh' | 'en' = 'zh'): string {
@@ -253,6 +302,8 @@ export interface DatasetOverviewStats {
   trimUnappliedCount: number;
   spikeRepairCandidateCount: number;
   spikeRepairUnappliedCount: number;
+  lagUnappliedCount: number;
+  smoothUnappliedCount: number;
   tailMismatchUnalignedCount: number;
   systemicHardError: SystemicHardErrorAlert | null;
   totalDurationS: number;
@@ -375,6 +426,8 @@ export function computeDatasetOverviewStats(session: StudioSessionSnapshot): Dat
   const taskOverrides = session.recipe.task_overrides || {};
   const segments = session.recipe.segments || {};
   const spikeRepairs = session.recipe.spike_repairs || {};
+  const lagShifts = session.recipe.lag_shifts || {};
+  const smoothConfigs = session.recipe.smooth_configs || {};
   const fps = Math.max(1, session.fps || 30);
 
   let healthyCount = 0;
@@ -385,6 +438,8 @@ export function computeDatasetOverviewStats(session: StudioSessionSnapshot): Dat
   let trimUnappliedCount = 0;
   let spikeRepairCandidateCount = 0;
   let spikeRepairUnappliedCount = 0;
+  let lagUnappliedCount = 0;
+  let smoothUnappliedCount = 0;
   let tailMismatchUnalignedCount = 0;
   let totalDurationS = 0;
   const tasks = new Set<string>();
@@ -409,6 +464,12 @@ export function computeDatasetOverviewStats(session: StudioSessionSnapshot): Dat
     if (spikeCand) {
       spikeRepairCandidateCount += 1;
       if (!isDropped && !isRepaired) spikeRepairUnappliedCount += 1;
+    }
+    if (!isDropped && ep.metrics?.lag_flagged && !lagShifts[key]) {
+      lagUnappliedCount += 1;
+    }
+    if (!isDropped && ep.metrics?.high_action_jerk_flagged && !smoothConfigs[key]) {
+      smoothUnappliedCount += 1;
     }
 
     const minSf = getEpisodeMinStreamFrames(ep);
@@ -486,7 +547,9 @@ export function computeDatasetOverviewStats(session: StudioSessionSnapshot): Dat
     Object.keys(trims).length > 0 ||
     Object.keys(taskOverrides).length > 0 ||
     Object.keys(segments).length > 0 ||
-    Object.keys(spikeRepairs).length > 0;
+    Object.keys(spikeRepairs).length > 0 ||
+    Object.keys(lagShifts).length > 0 ||
+    Object.keys(smoothConfigs).length > 0;
 
   return {
     totalEpisodes: totalEps,
@@ -499,6 +562,8 @@ export function computeDatasetOverviewStats(session: StudioSessionSnapshot): Dat
     trimUnappliedCount,
     spikeRepairCandidateCount,
     spikeRepairUnappliedCount,
+    lagUnappliedCount,
+    smoothUnappliedCount,
     tailMismatchUnalignedCount,
     systemicHardError,
     totalDurationS,
@@ -559,15 +624,21 @@ const RULE_BOARD_DEFS: Array<{
   category: 'sync' | 'action' | 'format';
   severity: 'error' | 'warning';
 }> = [
-  // Sync & Vision (7)
+  // Sync & Vision (7) + Visual Usability (3)
   { rule: 'video_decode', shortLabel: '视频解码', shortLabelEn: 'Video Decode', category: 'sync', severity: 'error' },
   { rule: 'video_frame_count', shortLabel: '音画帧对齐', shortLabelEn: 'Frame Count', category: 'sync', severity: 'error' },
   { rule: 'video_timestamp_mapping', shortLabel: '音画PTS对齐', shortLabelEn: 'PTS Mapping', category: 'sync', severity: 'error' },
   { rule: 'camera_blackout_or_freeze', shortLabel: '黑屏/冻帧', shortLabelEn: 'Blackout/Freeze', category: 'sync', severity: 'warning' },
+  { rule: 'visual_blur', shortLabel: '模糊/失焦', shortLabelEn: 'Blur/Defocus', category: 'sync', severity: 'warning' },
+  { rule: 'visual_exposure', shortLabel: '过曝/欠曝', shortLabelEn: 'Exposure', category: 'sync', severity: 'warning' },
+  { rule: 'visual_occlusion_or_flash', shortLabel: '遮挡/闪爆', shortLabelEn: 'Occlusion/Flash', category: 'sync', severity: 'warning' },
   { rule: 'timestamp_monotonic', shortLabel: '时间单调性', shortLabelEn: 'TS Monotonic', category: 'sync', severity: 'error' },
   { rule: 'timestamp_interval', shortLabel: '采样间隔', shortLabelEn: 'TS Interval', category: 'sync', severity: 'error' },
   { rule: 'frame_index', shortLabel: '帧号连续', shortLabelEn: 'Frame Index', category: 'sync', severity: 'error' },
-  // Action Quality (5)
+  // Physics & Action Quality (8)
+  { rule: 'state_action_lag', shortLabel: '控制滞后', shortLabelEn: 'Control Lag', category: 'action', severity: 'warning' },
+  { rule: 'action_tracking_stall', shortLabel: '跟踪卡停', shortLabelEn: 'Tracking Stall', category: 'action', severity: 'warning' },
+  { rule: 'joint_limit_saturation', shortLabel: '限位饱和', shortLabelEn: 'Limit Sat.', category: 'action', severity: 'warning' },
   { rule: 'head_tail_idle', shortLabel: '头尾发呆', shortLabelEn: 'Head/Tail Idle', category: 'action', severity: 'warning' },
   { rule: 'high_action_jerk', shortLabel: '动作抖动', shortLabelEn: 'Action Jerk', category: 'action', severity: 'warning' },
   { rule: 'gripper_chatter', shortLabel: '夹爪犹豫', shortLabelEn: 'Gripper Chatter', category: 'action', severity: 'warning' },
@@ -605,6 +676,8 @@ export function computeRuleBoard(
       if (def.rule === 'head_tail_idle' && trims[key]) continue;
       if (def.rule === 'signal_step_spike' && isEpisodeSpikesResolved(ep, recipe)) continue;
       if (def.rule === 'video_frame_count' && isEpisodeTailMismatchResolved(ep, recipe)) continue;
+      if (def.rule === 'state_action_lag' && recipe.lag_shifts?.[key]) continue;
+      if (def.rule === 'high_action_jerk' && recipe.smooth_configs?.[key]) continue;
       hitAfter += 1;
     }
 

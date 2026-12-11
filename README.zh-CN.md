@@ -1,6 +1,6 @@
 # RoboData
 
-**别等显卡跑了一整晚，才发现数据里混了坏片。**
+跑在本地、绝不改原文件的**具身智能机器人数据质检、物理级修复与格式提纯工作台**——开训前先过一遍，不糟蹋采集费，不白烧 GPU。
 
 [English (Default)](README.md) | **简体中文**
 
@@ -10,31 +10,33 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![展示页](https://img.shields.io/badge/page-mahonghao1.github.io%2Frobodata-1677ff.svg)](https://mahonghao1.github.io/robodata/)
 
-这是我被机器人遥操数据坑多了以后写的一个本地小工具。
+---
 
-平时录完几百条轨迹，最怕里面偷偷混着几条相机冻帧、传感器突然抽一下、开头结尾几十秒没动弹的废片；或者把两天录的 LeRobot 数据合到一起，一进训练就报时间戳错误。RoboData 跑在你自己电脑上，**绝不动原文件**——先把可疑轨迹排到最前面，能修好的尽量救回来，顺手还能 4×/5× 多机位回放、掐头去尾再导出。
+### 为什么做这个工具？
 
-- **真测过，能修比全删强**：在 3D 双臂 ALOHA 上用官方 `ACTPolicy` 换 3 个种子重训，脏数据硬训最好只有 **`20.0%`**，把有问题的一律删掉能到 `42.0%`，而让 RoboData 自动修好留下来，能拉到 **`48.0%`**（三次实验每次都刚好高 6 个百分点，全程平均 `39.2%` vs `30.8%`）。
-- **不折腾你的训练环境**：纯 Python 直接读 **LeRobot v2/v3、HuggingFace、HDF5、RLDS（不用装 TensorFlow）、ROS 2 `.mcap`（支持双臂多 Topic 自动对齐）、ROS 1 `.bag`（不用装 ROS 1，录崩的残包也能救）**。9 个公开数据集都在**半秒内**打开，1,000 条轨迹也就 `1.43 秒`、多占 `38 MB` 内存。
-- **一行命令直接用（`v2.1`）**：独立隔离安装，不碰你机器上的 ROS 2 / PyTorch / `numpy 1.26`。自带轻量化中英双语界面（~890 KB 前端产物），支持 4×/5× 不卡顿播放、毛刺修复前后波形叠图、多核并行导出、轻量 3D 轨迹，以及断网也能退回规则跑的可选 VLM 助手。
+做具身智能模仿学习（ACT / Diffusion Policy / VLA）的团队，在**「数据采集完 → 进模型训练前」**这最后一公里，普遍被三个现实坑卡死：
+
+1. **格式一地鸡毛、环境互相打架**：数采团队用 ROS 2 `.mcap`、老设备用 ROS 1 `.bag`、开源集是 RLDS / HDF5、训练框架要 LeRobot v2/v3。为了读一眼数据去装 TensorFlow 或 ROS 1，经常直接把训练机的 PyTorch / ROS 2 环境冲坏。
+2. **数据贵得要死，遇脏帧却只能“整条删”**：一条真机遥操作轨迹都是人工带着设备一条条采出来的。行业常规做法是遇到 1~2 帧传感器跳变或尾帧缺帧就直接整条删掉——其实 98% 的帧都是好的，直接删等于白烧采集费。
+3. **“垃圾进，垃圾出”，格式通过照样训崩**：文件能打开不代表能训——里面常混着**状态-动作控制滞后、机械臂卡停、关节顶限位、镜头模糊/遮挡、抓空失败轨迹，甚至同一状态下动作相反的多模态冲突**，花几十小时 GPU 训完上真机才发现发呆乱抓。
 
 ![RoboData Studio 15 秒实操工作流演示](docs/assets/robodata-studio-demo.gif)
-*15 秒实录：只读秒开数据 → 自动体检排序 → 一键修毛刺并叠出前后波形对比 → 零拷贝导出。*
+*本地工作台 15 秒实操：只读秒开数据集 → 四维具身健康看板与 23 项规则体检 → 物理保真修复与前后波形叠图 → 零拷贝导出与四维验收报告。*
 
 ![3D 双臂 ALOHA 同场景 2×2 闭环对比（保留位姿 #1042）](docs/assets/aloha-3d-2x2-eval1042.gif)
-*同一个测试场景（`#1042`）四组同台对比：上面两格，脏数据硬训和「有问题直接删」都没把方块交接过去；下面两格，RoboData 修好救回来的模型和全纯净数据一样，稳稳完成了交接。*
+*保留场景 `#1042` 同位姿闭环对比（官方 LeRobot `ACTPolicy`）：上排原始脏数据（Arm A）与有问题直接删（Arm D）双双失败；下排 RoboData 零标注自动修复（Arm B）与纯净上限（Arm C）顺利完成双臂交接。*
 
 ```bash
-# 推荐：独立隔离安装（不干扰你现有的 ROS 2 / PyTorch / numpy 1.26 环境）
-uv tool install "robodata-workbench[all]"   # 或者：pipx install "robodata-workbench[all]"
-robodata open demo                          # 断网打开内置 2.16 MB 真实 SO-101 双摄小样本
-robodata open /path/to/data                 # 只读打开你自己的目录，绝不改源文件
+# 推荐：独立隔离安装（绝不干扰你现有的 ROS 2 / PyTorch / numpy 1.26 训练环境）
+uv tool install "robodata-workbench[all]"   # 或：pipx install "robodata-workbench[all]"
+robodata open demo                          # 离线打开内置 2.16 MB 真实 SO-101 双摄样本
+robodata open /path/to/data                 # 只读打开你自己的目录，绝不改动源文件
 ```
 
 <details>
-<summary>pip 安装、两天数据合并命令、按需精简安装与升级</summary>
+<summary>pip 安装、多天安全合并命令、精简安装与干净升级</summary>
 
-如果想用 `pip`，建议放在独立虚拟环境里（兼容 `numpy>=1.26,<3` 和 `pyarrow>=16,<26`）：
+兼容 `numpy>=1.26,<3` 与 `pyarrow>=16,<26`（CI 覆盖 Python 3.10 + `numpy 1.26` 最低依赖矩阵）：
 
 ```bash
 pip install "robodata-workbench[all]"
@@ -48,159 +50,107 @@ robodata merge ./day1_am ./day2_pm -o ./merged_v3 \
   --min-frames 16 --val-ratio 0.1
 ```
 
-- `pip install robodata-workbench` — 只要命令行质检
-- `pip install "robodata-workbench[web]"` — 命令行 + 浏览器界面（不用装 Node.js）
-- `pip install "robodata-workbench[formats]"` — 加上纯 Python `h5py`、`mcap`、`mcap-ros2-support`
-- `pip install --upgrade --force-reinstall --no-cache-dir "robodata-workbench[all]"` — 干净升级（自动清旧缓存，绝不动 `exports/`）
+- `pip install robodata-workbench` — 仅装命令行质检
+- `pip install "robodata-workbench[web]"` — 命令行 + 网页工作台（无需 Node.js）
+- `pip install "robodata-workbench[formats]"` — 纯 Python `h5py`、`mcap`、`mcap-ros2-support`
+- `pip install --upgrade --force-reinstall --no-cache-dir "robodata-workbench[all]"` — 干净升级（保留 `exports/`）
 
 </details>
 
 ---
 
-## 一、遇上有毛病的数据，干嘛不直接全删了？
+## 一、从杂乱原始数据到可训练数据集：完整 5 步能力（`v2.2.0`）
 
-我一开始也图省事，看到有毛刺、缺尾帧的轨迹就整条扔掉。可真机遥操每一条都是人戴着设备一点点采出来的，一刀切删下来，动不动半天白干。
+1. **多源零依赖导入 + 总目录毫秒级递归扫描（进得来）**
+   - 纯 Python 只读直开 **LeRobot v2/v3、HuggingFace 仓库、HDF5（整条或单帧分片）、RLDS（免装 TensorFlow）、ROS 2 `.mcap`（含双臂多 Topic 嵌套录包 + 相机时钟自动对齐）、ROS 1 `.bag`（免装 ROS 1，能抢救 `Ctrl+C` 崩溃残包）**。
+   - **「扫描总目录」**：面对从 OSS/网盘下载下来层层嵌套的混合目录，`4.1 ms` 自动归组认出全部子集，支持格式胶囊筛选和批量多选导入/合并/批处理入队。
+2. **四维具身专业质检内核（23 项内置规则 + 成败分诊 + 训练集毒性，零 OpenCV/SciPy）（查得清）**
+   - **格式与时序完整度（8 项）**：必需字段、行数、编号、维度、NaN/Inf、帧号连续、时间单调性、采样间隔。
+   - **物理控制与平滑度（8 项）**：**State–Action 控制滞后**（自动区分绝对位置与 Delta 动作空间防误报）、**发指令卡停**、**零配置/按机型预设（SO-101/ALOHA/Piper/Franka/自定义 JSON）关节限位饱和**、时长无关 **SPARC / LDJ 平滑度**、首尾发呆死区、高频手抖、夹爪犹豫抽搐、死锁静止与单帧飞点。
+   - **视觉感知可用性（每路相机 7 项）**：视频解码、音画帧对齐、PTS 映射、黑屏/冻帧，新增 **运动模糊/失焦、严重过曝/欠曝、瞬间镜头遮挡/闪爆** 检测，支持单条按需 **2 fps 深度视觉精扫**。
+   - **数据集级训练毒性 + 第 3 层成败初筛**：检测同任务相似状态下的 **多模态动作冲突**（防 BC/ACT 取平均撞墙）、画出 **8×8 工作空间 2D 覆盖热力图**、提供 **多样性引导去重**，以及多峰 k-NN 疑似失败轨迹置顶复核（绝不偷偷删数据）。
+3. **高速多摄审查与物理可逆一键修复（看得爽、修得准）**
+   - 多路摄像头支持 **4× / 5× 倍速流畅播放**，配 60fps 波形图、3D 末端轨迹、深度伪彩、子任务切分、在线改指令与可选本地安全 VLM 助手。
+   - 所有修复记在 `recipe.json`（原文件 100% 只读），支持 Before/After 波形叠图对比：**按通道语义修毛刺（四元数 SLERP + 欧拉角防卷绕 + 离散夹爪保护）**、**一键控制滞后对齐**、**几何保真 Savitzky-Golay 平滑**。
+4. **多核并行转格式、多批次安全合并与批处理队列（出得快、合得稳）**
+   - 逻辑硬链接导出 **约 `0.2s` 出盘**（且应用 Lag 对齐或几何平滑重写 Parquet 时**依然保留视频硬链接零拷贝**）。
+   - 支持 **自动 / GPU / CPU 多进程 / 兼容单线程** 加速，导出 **LeRobot v3.0 / v2.1 / ALOHA HDF5 / Parquet**；内置算子工具箱（降帧/缩放/裁剪/单位/增量变换）、专治 `lerobot#5576/#3177` 的 **`safe_sharded` 多批次安全合并** 与批处理队列。
+5. **验收交付与自动化门禁（管得住）**
+   - 一键生成 **四维 HTML / Markdown / JSON 质量验收报告**，本地资产血缘管理，以及可直接卡在流水线里的 **GitHub Action CI 门禁（JUnit / SARIF）**。
 
-为了搞清楚「修好留下来」到底值不值，我拿 **HuggingFace 官方原版 LeRobot**（`ACTPolicy` / `DiffusionPolicy`）在云端认真比了一轮，特意加了个公平的 **「有问题直接全删」对照组（Arm D）**——它和 RoboData 一样会裁掉头尾发呆，只是遇到单帧毛刺、相机尾差或硬故障，一律直接扔掉不挽救。清洗时**不给工具任何答案**。
+---
 
-### 1. 双臂抓方块：3D ALOHA（换 3 个随机种子重训）
+## 二、跟常见工具怎么分工？（坦诚说边界）
 
-| 怎么处理这批数据 | 留下的轨迹 | 最好成功率 | 三次分别（`42 / 102 / 202`） | 全程平均 | 训到一半（`10k`） | 抖动（越低越稳） |
+| | Foxglove / Rerun | 自己写脚本 | LeRobot 原生 CLI | 商业云平台 | **RoboData（MIT）** |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **数据放哪** | 本地 | 本地 | 本地 | 几十 GB 传云端 | **100% 本地，绝不改原盘** |
+| **支持格式** | 录包 / MCAP | 用一个写一个 | 仅 LeRobot | 平台绑定 | **LeRobot v2/v3、HF、HDF5、RLDS、MCAP、ROS 1 bag** |
+| **专业质检** | 只管可视化回放 | 零散 `if-else` | 基础格式校验 | 基础网页播放 | **23 项物理/视觉规则 + 多模态冲突 + 2D 覆盖热力图** |
+| **修复清洗** | 只看不修 | 遇错多半整条删 | 遇错整条删 | 人工重标 | **SLERP 飞点修复 + Lag 对齐 + 几何平滑 + k-NN 分诊** |
+| **合并导出** | 不负责训练导出 | 容易写歪时间戳 | 易撞 `#5576/#3177` | 平台导出 | **`safe_sharded` 安全合并 + 多核 v3/v2.1/HDF5 + CI 门禁** |
+
+**坦诚说我们不做什么**：RoboData 不是多人在线协同标注 SaaS，也不做真机遥操作硬件驱动；我们专注把单机/产线级的**「数据质检 → 物理提纯 → 多核转格式/安全合并」**做到最省心。团队之间靠可复现的 `recipe.json`、HTML 验收报告和标准导出包交接，没有任何平台锁定。
+
+**为什么越来越多团队习惯开训前先过一遍它？**
+- **直接省采集费、涨策略分**：把坏了 1~2 帧的昂贵真机轨迹救回来，不仅保留样本量，下文实测证明比“发现就删”策略分更高；
+- **替 GPU 算力挡枪**：把控制滞后、镜头糊片、时间戳错位、动作冲突挡在几十小时训练之前；
+- **统一交付验收尺子**：数采组、外包团队和算法组拿同一份四维 HTML 体检报告验收，不再扯皮；
+- **装起来零心理负担**：独立工具链安装不碰训练环境，不改原文件，导出全是开源标准格式。
+
+---
+
+## 三、硬核实测证明
+
+### 1. 下游策略闭环实证：「能修则修」真的胜过「发现就删」
+
+基于 **HuggingFace 官方原版 LeRobot `ACTPolicy`** 在 3D 双臂 ALOHA（`480×640`，NVIDIA L4，3 个随机种子 `42/102/202` × `20,000` 步，每 5k 步测 50 个固定 3D 位姿 → 全流程每组 `N = 600` 条闭环评估，**零真值故障标签**；坏片检出 `100% F1`、`0` 误删，`36.8 秒` 救回 14 条可修轨迹）：
+
+| 对照组 | 训练轨迹 | 峰值完整成功率 (`5k–20k`) | 三个种子明细 (`42 / 102 / 202`) | 全节点均值 (`N=600`) | 10k 步对比 | 动作抖动 RMS ↓ |
 |---|---:|---:|:---:|---:|---:|---:|
 | **A · 原始脏数据** | 56 条 | 20.0% ± 3.5% | `22% / 22% / 16%` | 11.8% | 12.0% | 45.1 rad/s² |
 | **D · 有问题直接全删** | 26 条 | 42.0% ± 10.0% | `42% / 32% / 52%` | 30.8% | 28.7% | 37.3 rad/s² |
 | **B · RoboData 自动修好留下来** | **40 条** | **48.0% ± 10.0%** | **`48% / 38% / 58%`** | **39.2%** | **42.0%** | **37.9 rad/s²** |
 | **C · 全纯净数据（参考天花板）** | 40 条 | 56.0% ± 12.0% | `56% / 44% / 68%` | 48.7% | 51.3% | 35.5 rad/s² |
 
-说白了就是：脏数据直接硬训基本废了（全程平均才 `11.8%`）；全删掉能好一大截，但因为一口气扔掉了 14 条本来能修的轨迹，手里只剩 26 条，学得慢、上限也矮。RoboData 花 **`36.8 秒`** 把 8 处单帧毛刺和 6 处尾帧缺帧修好留下来（坏片零漏检、零误删），三次重训里**每一次最好成绩都刚好比「直接删」高 6 个百分点**，追回了纯净上限的 **`85.7%`**。
-
-> <sub>复核口径：官方 `ACTPolicy`（`480×640`，L4 `bf16`，每组训 `20,000` 步，每 `5k` 步测 50 个固定场景，`N = 150`/节点，`5k–20k` 合计 `600` 次；以下 3 赛道基于 `v1.6.1` 跑完，核心 17 条规则与 `v2.1` 一致）。零答案坏片检出 `100% F1`（`16/16, FP=0`）。双侧 Wilcoxon 检验：vs 脏数据峰值 `p = 9.61e-8`、全节点 `p = 3.54e-28`；vs 直接删峰值 `p = 0.208`、全节点 `+8.3 pp (p = 4.64e-4)`、`10k` 步 `+13.3 pp (p = 0.0039)`；vs 纯净上限峰值 `p = 0.077`。</sub>
+- **对比脏数据（A）**：峰值 **`2.40×`**（`+28.0 pp`，`p = 9.61e-8`），全节点均值 **`3.31×`**（`p = 3.54e-28`）。
+- **对比直接删（D）**：3 个种子峰值**全部稳高 `+6.0 pp`**，全检查点均值显著领先 **`+8.3 pp`**（`p = 4.64e-4`），`10k` 步早期高 **`+13.3 pp`**（`p = 0.0039`）。
+- **2D PushT（`DiffusionPolicy`）与真机 6-DoF SO-101（`ACTPolicy`）**：同样跑通 4 组对照，PushT 峰值覆盖率达 `69.3%`（追回纯净上限 `88.4%`），真机 SO-101 4 项指标全胜盲删。[完整统计与 3 份 Colab Notebook →](docs/BENCHMARKS_CLOUD.md)
 
 ![3D 双臂 ALOHA 三种子学习曲线、峰值成功率与平滑度](docs/assets/aloha-3d-3seed-benchmark.png)
 
-### 2. 推 T 块（2D PushT）和真机抓取（SO-101）
+### 2. `v2.2.0` 质检精确度、真机低误报与多核吞吐实测
 
-- **2D PushT（`DiffusionPolicy`，50 个固定场景，20k 步，T4）**：没误删一条好数据（`FP = 0`），救回 `45` 条毛刺和 `24` 条尾差。推块重合度最高到 **`69.3%`**（15k 步；20k 步 `67.8%`，追回纯净上限 `88.4%`），高于脏数据（`55.1% / 60.7%`）和直接删（`61.4% / 59.2%`），动作也更稳（抖动 `599.5` vs `616.3 / 660.5`）。
-- **真机 6-DoF SO-101（`ACTPolicy`，双摄 `480×640`，8k 步，10 条没见过的真机轨迹）**：零答案检出 `93.3% F1`（`TP=14, FP=0, FN=2`），救回 `11` 条毛刺和 `6` 条尾差。对比**直接删（Arm D）**，4 项误差指标全赢（`L1 4.59° vs 4.80°`、`RMSE 7.67° vs 8.09°`、`最差 1% 跳变 29.17° vs 31.27°`、抖动 `492.6 vs 504.2 deg/s²`）；比起脏数据，真机最怕的极端大跳变更低（`RMSE 7.67° vs 7.81°`、`p99 29.17° vs 30.58°`）。
-  > **有个挺坑人的发现**：只看平均误差（`L1`）时，脏数据（`4.40°`）看着居然和纯净数据（`4.32°`）差不多——就好像平时考 90 分、偶尔交一次白卷，看中位数根本看不出来。但一看 `RMSE` 和最差 1%（`p99`），毛刺立刻露馅；真放到闭环里连着动，抽那么一下整条任务就废了。
+本地 12 秒一键复现：`uv run --locked python scripts/bench_v220_qc_accuracy.py`（[完整真机审计报告 →](docs/QC_BENCHMARK.md)）
 
-<details>
-<summary>展开 PushT 与真机 SO-101 对比图</summary>
-
-![2D PushT 4 组 DiffusionPolicy 对比图](docs/assets/pusht-2d-benchmark.png)
-
-![真机 SO-101 4 组 ACTPolicy 对比图](docs/assets/so101-real-benchmark.png)
-
-</details>
-
-> **坦诚说一句口径**：官方仿真集发布前已经人工挑得很干净（`lerobot/pusht` 扫出来 `100.0` 分，`aloha_sim` `99.5` 分），所以闭环对照只能用受控注噪；至于真实数据集里的原生毛病（比如官方真机 `lerobot/svla_so101_pickplace` 本身就有 `13.8%` 头尾发呆和 `3` 处单帧毛刺），零注噪的实测追踪放在 [docs/BENCHMARKS_CLOUD.md](docs/BENCHMARKS_CLOUD.md)。
-
-### 3. 四种格式转成 LeRobot v3.0 有多快？（`640×480`，Colab L4）
-
-| 原始格式 | 转换速度 | 用时 | 时间漂移 | 官方 `LeRobotDataset` 回读 |
-|---|---:|---:|---:|:---:|
-| ALOHA HDF5（双摄） | 58.6 img/s | 13.66 s | 0.000 s | 通过（`400` 帧） |
-| RLDS（`.tfrecord.gz`，不用装 TF） | 50.3 img/s | 7.95 s | 0.000 s | 通过（`400` 帧） |
-| ROS 2 `.mcap`（纯 Python） | 48.6 img/s | 8.22 s | 0.000 s | 通过（`400` 帧） |
-| ROS 1 `.bag`（`bz2`，不用装 ROS 1） | 62.1 img/s | 6.44 s | 0.000 s | 通过（`400` 帧） |
-
-*注：`v2.1.2` 之后本地又补了多核并行导出，16 核机器上 ALOHA HDF5 可再提速 `3.12×`，LeRobot v2.1 `2.22×`，带缩放/降帧的 v3.0 `1.78×`。*
-
-**自己复现：** [完整统计与置信区间](docs/BENCHMARKS_CLOUD.md) · [![Open ALOHA Notebook](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/blob/main/notebooks/colab_01_aloha_and_export_bench.ipynb) · [PushT Notebook](https://colab.research.google.com/github/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/blob/main/notebooks/colab_02_pusht_diffusion.ipynb) · [SO-101 Notebook](https://colab.research.google.com/github/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/blob/main/notebooks/colab_03_so101_real_vla.ipynb)
+| 实测项 | 实测结果 | 说明 |
+| :--- | :--- | :--- |
+| **6 项 v2.2 新质检器**（滞后/卡停/限位/模糊/曝光/遮挡） | **100.0% 精确率 / 100.0% 召回率 / 100.0% F1（`0` 误报）** | 含正常 0–1 帧伺服与 Delta 动作负对照；`20/20` 滞后一键对齐回 `0` |
+| **几何保真平滑（SPARC 改善）** | **`-3.151` → `-2.439`（`+0.713`）** | 四元数严格保持 `‖q‖ = 1.0 ± 1e-4`，二值夹爪逐字节无改动 |
+| **8 套真实真机数据误报审计** | **健康双臂 MCAP 与 QuicCollect 全部 `0` 误报** | 准确揪出真机 SO-101 固有的 ~3 帧伺服滞后（仅黄牌提示不阻断） |
+| **首屏加载与目录扫描** | **9 个公开 HF 集 `< 500 ms` · OSS 总目录扫描 `4.1 ms`** | `1,000` 条 / 10 万帧加载 `1.43 s`（内存增量 `+38.3 MB`） |
+| **16 核多格式并行导出提速** | **ALOHA HDF5 `3.12×` · LeRobot v2.1 `2.22×` · 变换 v3.0 `1.78×`** | LeRobot v3.0 硬链接逻辑导出仅需 `~0.2 s` |
 
 ---
 
-## 二、写这个工具时，我踩过的 6 个坑
+## 四、实际界面与底层工程取舍（`v2.2.0`）
 
-很多地方一开始我也图快写了最简单的版本，结果拿真机数据一跑就翻车。整个流程分成「先读表格秒开」和「后台异步扫视频」两条线，绝不动源文件：
+**1. 四维具身数据健康看板 — 23 项实时规则、状态-动作多模态冲突与 8×8 工作空间 2D 覆盖热力图**
+![RoboData v2.2.0 四维具身数据健康看板](docs/assets/studio-v220-overview.png)
 
-```mermaid
-flowchart LR
-    IN["6 种只读源: LeRobot / HF / HDF5 / RLDS / MCAP / ROS1 bag"]
-    S1["第一步 秒开表格: PyArrow + NumPy, 首屏不到半秒"]
-    S2["第二步 后台扫视频: 解码 / 黑屏 / 冻帧, 扫完一条刷一条"]
-    Q["排查与修复: 17 项检查 / 同类比对 / 单帧毛刺修复 / 尾差对齐"]
-    OUT["安全导出: 硬链接分片合并 / LeRobot v3·v2.1·HDF5 / 新 stats.json"]
-    IN --> S1 --> Q
-    IN --> S2 --> Q
-    Q --> OUT
-```
-
-1. **传感器突然抽一下，不能直接拿 95% 分位一刀切**（[spike_repair.py](robodata/studio/spike_repair.py) · [channel_semantics.py](robodata/studio/channel_semantics.py)）
-   遇到短轨迹（比如只有 8 帧），大毛刺自己就能把 95% 门槛抬飞，直接漏检。现在会先把「上一帧正常、这一帧窜飞、下一帧又乖乖回来」的点挪开，再算正常手速；而且只敢修孤立的单帧跳点，连续乱跳的直接标红留给你看。`v2.1` 还按通道语义分开处理：四元数走 SLERP 球面插值、欧拉角先绕回最短弧、开关型夹爪绝不瞎算「半开合」，时间轴上还能一键叠出修复前后的曲线对比。
-
-2. **文件一点没坏，但机械臂压根没抓到**（[outcome_triage.py](robodata/studio/outcome_triage.py)）
-   画面清晰、帧率齐整，不代表这条能拿去训——中途放弃、抓空了、滑掉后反复重抓，纯查文件坏没坏根本看不出来。我把同一个任务的轨迹放一块儿比：特别短的、别人夹爪都合上了它全程没动的、快结束时一直反复重抓的、终点离附近同类太远的（`v2.1.1` 改成看 k-NN 近邻，多工位任务也不会误伤正常副工位），全顶到最前面。**只置顶，绝不偷偷替你删。**
-
-3. **两天录的数据合一起，一训就报 `FrameTimestampError`**（[merge.py](robodata/studio/merge.py)）
-   周一和周二录的 MP4，底层时间刻度经常对不上（`lerobot#5576` / `#3177`），硬拼成一个大视频，接缝处时间戳就歪了。干脆不硬拼——默认用 `safe_sharded` 硬链接分片分开存，不重编码也不占双倍硬盘，顺带把改名的相机（比如 `cam_top` → `cam_high`）对齐，重算干净的 `meta/stats.json`。
-
-4. **为了看一眼数据，别把训练环境搞炸**（[ros1_bag_loader.py](robodata/studio/ros1_bag_loader.py) · [rlds_loader.py](robodata/studio/rlds_loader.py) · [mcap_mapping.py](robodata/studio/mcap_mapping.py)）
-   算法机上的 CUDA 和 Python 都很娇贵，如果瞄一眼 `.bag` 或 `.tfrecord` 还得硬装 ROS 1 或 2 GB TensorFlow，换我自己都懒得用。所以用纯 Python 直接把 RLDS 和 ROS 1 包读了出来，还顺手加了顺序扫描——录一半按 `Ctrl+C` 崩掉、没写完尾巴的 `.bag` 残包也能救。`v2.1.3` 又补了嵌套目录自动扫描与双臂多 Topic 的 ROS 2 `.mcap` 对齐，200 Hz 关节能直接按 15 Hz 主相机时钟对齐，不再把同一张图重复十几遍。
-
-5. **4 倍 / 5 倍速多机位回放，以前动不动冻死**（[LatestFrameImage.tsx](frontend/src/studio/components/LatestFrameImage.tsx) · [useStudioPlayback.ts](frontend/src/studio/useStudioPlayback.ts)）
-   每 16 毫秒硬改 `<img src>` 会把还在路上的请求全掐断，顺手堵死浏览器的 6 个并发连接；狂改 `<video>.currentTime` 还会把硬件解码器锁死。`v2.1.0` 给逐帧图加了单通道离屏加载（自动跳过过期中间帧直追最新帧）、同帧 HDF5 多路相机共享预热，再给 MP4 加上 `!seeking` 和冷却保护，高倍速拖拽终于顺手了。
-
-6. **想看 3D 轨迹和用 AI 帮忙，但不逼你装大包、也不逼你充 Key**（[spatial_viz.py](robodata/studio/spatial_viz.py) · [vlm_engine.py](robodata/studio/vlm_engine.py)）
-   懒得为了小视口塞进整个 Three.js，就自己用离屏缓存 Canvas 画了 3D 轨迹，配上 NumPy 深度伪彩。AI 助手走通用的 OpenAI 兼容 REST 接口（本地 Ollama / vLLM、云端 Qwen-VL / Gemini 都能接），每条轨迹挑 4 个关键帧拼成一张四宫格发过去，省大约四分之三 Token。不填任何 Key？自动退回本地规则搜索与复核，断网照常用。
-
----
-
-## 三、打开软件实际长这样
-
-下面三张图是本地打开内置 2.16 MB 真实 SO-101 样本截的（中英文可在界面里一键切换；静态图截自 `v2.0.1`，`v2.1` 进一步把顶栏收拢进「工具箱」下拉菜单、删了 `12,000+` 行旧代码，前端打包瘦身到 ~890 KB）：
-
-**1. 专业模式：左边按毛病排序，中间双摄同步，底下红线直接指着第 101 帧毛刺，右边能拖 3D 轨迹和深度伪彩（首屏打开 `113 ms`）**
+**2. 专业模式 — 多摄 4×/5× 流畅同步、`uPlot` 波形前后修复叠图、3D PCA 轨迹与 Turbo 深度伪彩**
 ![RoboData 专业模式、3D PCA 轨迹与 Turbo 伪彩](docs/assets/studio-v201-pro-3d.png)
 
-**2. 体检总览（新手默认页）：默认只勾上「裁剪发呆」和「修复飞点」，「剔除异常」故意空着，怕手滑删掉好数据**
-![RoboData 体检总览与 17 项规则实时状态](docs/assets/studio-v201-overview.png)
-
-**3. 可选 AI 助手：能接本地或云端视觉模型；不填 API Key 时直接离线按规则搜「毛刺」「发呆」**
-![RoboData VLM 助手离线运动学降级模式](docs/assets/studio-v201-vlm-triage.png)
-
 <details>
-<summary>再看一版 10 秒旧版操作录屏</summary>
+<summary>展开底层工程取舍表与 GitHub Action CI 门禁配置</summary>
 
-![RoboData Studio 操作录屏](docs/assets/studio-demo-v13.gif)
-
-</details>
-
-### 跟平时常见做法比一下
-
-| | 自己写零散脚本 | LeRobot 原生 CLI | 商业云平台 | **RoboData（MIT）** |
-|---|---|---|---|---|
-| 数据放哪 | 本地 | 本地 | 要传云端 | **本地，绝不动源文件** |
-| 支持格式 | 来一个写一个 | 仅 LeRobot | 看平台 | **LeRobot v2/v3、HF、HDF5、RLDS、MCAP、ROS 1 bag** |
-| 看片和修片 | 人工抽几条 | 基础校验 | 网页播放 | **17 项检查 + 毛刺/尾差挽救 + 3D 轨迹 + 可选 VLM** |
-| 合并和导出 | 容易写歪 | 易踩 `#5576/#3177` | 平台导出 | **硬链接分片合并 + v3.0 / v2.1 / HDF5 + 并行导出** |
-
-**坦诚说边界**：它就是个顺手的单机本地工具，没有多人协作的云端后台（团队交接可以传 `recipe.json` 配方、共享 NAS 目录或直接交导出包）。支持 **Python 3.10–3.12**，CI 跑在 Windows、macOS（Apple Silicon）和 Ubuntu 上。
-
----
-
-## 四、接下来打算做什么 & 一起交流
-
-接下来会继续把这套本地工具往顺手和省心方向补齐：`v2.2` 做 **Python SDK 和 HuggingFace 质量徽章**，`v2.3–v2.4` 做 **多源数据混配和 `robodata watch` 边采边检**，`v3.0` 往 **真机评测失败反查训练数据** 走。
-
-- **完整路线图**：[docs/ROADMAP.md](docs/ROADMAP.md)
-- **想让我免费帮你扫一份公开数据集，或者适配你们机器人的 HDF5 / MCAP 结构？** 直接丢到 [Discussions #24](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/discussions/24) 或提 [Issue](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/issues)，看到就会帮着配。
-- **v2.2 需求投票**：[Discussions #25](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/discussions/25)
-- **想顺手提个格式预设或检查规则**：看 [CONTRIBUTING.md](CONTRIBUTING.md)。
-- **小红书「具身数据交流群」**：欢迎打开小红书扫码进来聊天，吐槽真机数采、洗数据、LeRobot 合并踩过的坑（二维码有效期至 `2027-01-08`，过期了直接走上面的 Discussions 喊我更新）：
-
-<img src="docs/assets/community-xhs-group-qr.jpg" alt="小红书 具身数据交流群 二维码" width="220" />
-
----
-
-<details>
-<summary>展开看：17 项内置检查明细、9 个公开集抽查结果、GitHub Action 配置</summary>
-
-- **表格与时间（8 项）**：`required_fields`、`row_count`、`episode_identity`、`vector_shape`、`numeric_finite`、`frame_index`、`timestamp_monotonic`、`timestamp_interval`
-- **物理信号（2 项）**：`signal_non_static`、`signal_step_spike`
-- **视频画面（每路相机 3 项）**：`video_decode`、`video_frame_count`、`video_timestamp_mapping`
-- **遥操质量（4 项）**：`head_tail_idle`、`high_action_jerk`、`gripper_chatter`、`camera_blackout_or_freeze`
-- **9 个固定 SHA 公开集抽查**（`389` 条 / `84,566` 帧）：全部在 `< 500 ms` 内打开，**21.3%**（`83/389`）带着能裁掉的头尾发呆帧（官方 `lerobot/svla_so101_pickplace` 占 `13.8%`，有个社区 SO-101 集甚至占了 `47.6%`）。明细见 [docs/PUBLIC_STUDIO_AUDIT.md](docs/PUBLIC_STUDIO_AUDIT.md)。
+| 工程难题 | 常见简单做法的坑 | RoboData 的做法 | 源码 |
+| :--- | :--- | :--- | :--- |
+| **SO(3) 与夹爪毛刺修复** | 标量硬拉直线破坏四元数单位模长、误伤 `±π` 欧拉角卷绕、凭空造出半开合 `0.5` 夹爪 | 先按通道语义分型：四元数走半球对齐 **SLERP**、欧拉角解卷绕、二值夹爪严格保护 | [channel_semantics.py](robodata/studio/channel_semantics.py) · [spike_repair.py](robodata/studio/spike_repair.py) |
+| **控制滞后 vs. Delta 空间** | 直接拿位置互相关在平缓曲线上漏检，遇到 Delta 动作集又满屏误报 | 自动识别位置/Delta 空间；改用速度互相关 + 残差比 `√(1-r)`，天然容忍正常 0–1 帧伺服滞后 | [physics_qc.py](robodata/studio/physics_qc.py) |
+| **多峰任务落点分诊** | 全局单一中位数 + MAD 会把合法的多工位/多箱放置任务误判为异常 | 升级为纯 NumPy **k-NN 局部近邻距离（`k=3`）**多峰共识，只置顶不自动删 | [outcome_triage.py](robodata/studio/outcome_triage.py) |
+| **多天合并时间戳炸裂** | 粗暴拼接不同 `time_base` 的 MP4 触发 `lerobot#5576` / `#3177` 报错 | 默认 **`safe_sharded` 独立分片硬链接**、自动映射相机名（`#2326`）并重算 `meta/stats.json` | [merge.py](robodata/studio/merge.py) |
+| **4×/5× 多摄冻帧卡死** | 高倍速频繁改 `<img src>` / `<video>.currentTime` 打满连接池锁死解码器 | 单通道离屏跳帧器（`LatestFrameImage`）+ `!seeking` 冷却同步 | [LatestFrameImage.tsx](frontend/src/studio/components/LatestFrameImage.tsx) · [useStudioPlayback.ts](frontend/src/studio/useStudioPlayback.ts) |
 
 ```yaml
 - uses: MAHONGHAO1/Embodied-AI-Data-Processing-Platform@main
@@ -217,6 +167,11 @@ flowchart LR
 
 ---
 
-## 其他文档
+## 五、开源共建与交流
 
-[English README](README.md) · [路线图](docs/ROADMAP.md) · [贡献指南](CONTRIBUTING.md) · [完整云端实验报告](docs/BENCHMARKS_CLOUD.md) · [公开集抽查](docs/PUBLIC_STUDIO_AUDIT.md) · [规则说明](docs/RULES.md) · [数据契约](docs/DATA_CONTRACT.md) · [CI 门禁](docs/CI_INTEGRATION.md) · [更新日志](CHANGELOG.md) · [MIT 协议](LICENSE)
+- **免费帮你跑数据集体检 / 提你的真机 HDF5 或 MCAP 适配**：直接来 [Discussions #24](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/discussions/24) 或提 [Issue](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/issues)。
+- **参与路线图投票与共建**：[Discussions #25](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/discussions/25) · [完整路线图](docs/ROADMAP.md) · [贡献指南](CONTRIBUTING.md)
+- **更多文档**：[English README](README.md) · [v2.2 质检精度与真机审计](docs/QC_BENCHMARK.md) · [完整云端策略实验](docs/BENCHMARKS_CLOUD.md) · [23 项规则明细](docs/RULES.md) · [公开集审计](docs/PUBLIC_STUDIO_AUDIT.md) · [对外宣传文案包](docs/LAUNCH_KIT.md) · [变更记录](CHANGELOG.md) · [MIT 协议](LICENSE)
+- **国内同行交流（小红书「具身数据交流群」）**：欢迎打开 **小红书** 扫码入群交流真机数采、脏数据清洗与 `v2.2` 使用反馈（有效期至 `2027-01-08`）：
+
+<img src="docs/assets/community-xhs-group-qr.jpg" alt="小红书 具身数据交流群 二维码" width="220" />

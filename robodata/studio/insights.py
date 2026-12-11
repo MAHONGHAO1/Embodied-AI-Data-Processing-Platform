@@ -17,8 +17,14 @@ from typing import Any
 
 import numpy as np
 
-from .metrics import apply_spike_repairs_to_matrices
+from .dataset_toxicity import (
+    build_toxicity_alerts,
+    compute_action_conflicts,
+    compute_diversity_selection,
+    compute_workspace_coverage,
+)
 from .outcome_triage import compute_task_outcome_triage
+from .signal_remedies import apply_all_signal_remedies
 
 
 _MAX_SAMPLED_ROWS = 48_000
@@ -140,11 +146,18 @@ def _compute_task_and_duration_balance(
 def _effective_repaired_mats(
     cached: dict[str, Any],
     repairs: list[dict[str, Any]] | None,
+    lag_shift: int = 0,
+    smooth_config: dict[str, Any] | None = None,
+    feature_names: list[str] | None = None,
 ) -> tuple[np.ndarray | None, np.ndarray | None]:
     s_raw = cached.get("state")
     a_raw = cached.get("action")
-    if repairs and isinstance(s_raw, np.ndarray) and isinstance(a_raw, np.ndarray):
-        s_fix, a_fix, _ = apply_spike_repairs_to_matrices(s_raw, a_raw, repairs)
+    if repairs or lag_shift or smooth_config:
+        s_fix, a_fix, _ = apply_all_signal_remedies(
+            s_raw, a_raw,
+            spike_repairs=repairs, lag_shift=lag_shift,
+            smooth_config=smooth_config, feature_names=feature_names,
+        )
         return s_fix, a_fix
     return s_raw, a_raw
 
@@ -178,13 +191,7 @@ def _compute_channel_coverage(
             break
 
     if not chunks:
-        return {
-            "source_field": source_field,
-            "total_samples": 0,
-            "constant_channels": 0,
-            "squeezed_channels": 0,
-            "channels": [],
-        }
+        return {"source_field": source_field, "total_samples": 0, "constant_channels": 0, "squeezed_channels": 0, "channels": []}
 
     # Uniformly subsample per episode if total frames exceed _MAX_SAMPLED_ROWS
     total_rows = sum(c.shape[0] for c in chunks)
@@ -207,22 +214,11 @@ def _compute_channel_coverage(
         name = feature_names[c] if c < len(feature_names) else f"ch_{c}"
         if col.size == 0:
             constant_count += 1
-            channels.append(
-                {
-                    "index": c,
-                    "name": name,
-                    "min": 0.0,
-                    "q01": 0.0,
-                    "q50": 0.0,
-                    "q99": 0.0,
-                    "max": 0.0,
-                    "std": 0.0,
-                    "tail_outlier_ratio": 0.0,
-                    "is_constant": True,
-                    "outlier_squeezed": False,
-                    "bins": [0] * _HIST_BINS,
-                }
-            )
+            channels.append({
+                "index": c, "name": name, "min": 0.0, "q01": 0.0, "q50": 0.0, "q99": 0.0,
+                "max": 0.0, "std": 0.0, "tail_outlier_ratio": 0.0,
+                "is_constant": True, "outlier_squeezed": False, "bins": [0] * _HIST_BINS,
+            })
             continue
 
         c_min = float(np.min(col))
@@ -248,29 +244,16 @@ def _compute_channel_coverage(
             peak = int(hist.max()) if hist.size else 0
             bins_norm = [int(round(100.0 * int(v) / peak)) if peak > 0 else 0 for v in hist]
 
-        channels.append(
-            {
-                "index": c,
-                "name": name,
-                "min": round(c_min, 4),
-                "q01": round(q01, 4),
-                "q50": round(q50, 4),
-                "q99": round(q99, 4),
-                "max": round(c_max, 4),
-                "std": round(c_std, 4),
-                "tail_outlier_ratio": round(tail_ratio, 3),
-                "is_constant": is_constant,
-                "outlier_squeezed": outlier_squeezed,
-                "bins": bins_norm,
-            }
-        )
+        channels.append({
+            "index": c, "name": name, "min": round(c_min, 4), "q01": round(q01, 4),
+            "q50": round(q50, 4), "q99": round(q99, 4), "max": round(c_max, 4),
+            "std": round(c_std, 4), "tail_outlier_ratio": round(tail_ratio, 3),
+            "is_constant": is_constant, "outlier_squeezed": outlier_squeezed, "bins": bins_norm,
+        })
 
     return {
-        "source_field": source_field,
-        "total_samples": int(stacked.shape[0]),
-        "constant_channels": constant_count,
-        "squeezed_channels": squeezed_count,
-        "channels": channels,
+        "source_field": source_field, "total_samples": int(stacked.shape[0]),
+        "constant_channels": constant_count, "squeezed_channels": squeezed_count, "channels": channels,
     }
 
 
@@ -475,6 +458,19 @@ def compute_dataset_insights(
         active_eps, trims, task_overrides, fps
     )
     spike_repairs = recipe.get("spike_repairs") or {}
+    lag_shifts = recipe.get("lag_shifts") or {}
+    smooth_configs = recipe.get("smooth_configs") or {}
+    eff_mats = {
+        int(ep["episode_index"]): _effective_repaired_mats(
+            episodes_cache[int(ep["episode_index"])],
+            spike_repairs.get(str(ep["episode_index"])),
+            int(lag_shifts.get(str(ep["episode_index"])) or 0),
+            smooth_configs.get(str(ep["episode_index"])),
+            feature_names,
+        )
+        for ep in active_eps
+        if int(ep["episode_index"]) in episodes_cache
+    }
     channel_coverage = _compute_channel_coverage(
         active_eps, episodes_cache, trims, spike_repairs, feature_names
     )
@@ -484,80 +480,66 @@ def compute_dataset_insights(
     outcome_triage = compute_task_outcome_triage(
         active_eps, episodes_cache, trims, spike_repairs, task_overrides, feature_names, fps
     )
+    action_conflicts = compute_action_conflicts(active_eps, eff_mats, trims, task_overrides, feature_names)
+    workspace_coverage = compute_workspace_coverage(active_eps, eff_mats, trims, feature_names)
+    diversity_selection = compute_diversity_selection(active_eps, duplicate_clusters)
 
     alerts: list[dict[str, Any]] = []
     penalty = 0.0
 
     if outcome_triage["suspected_failure_count"] > 0:
         fail_cnt = outcome_triage["suspected_failure_count"]
-        ratio_f = fail_cnt / max(1, len(active_eps))
-        penalty += min(25.0, 6.0 + ratio_f * 35.0)
-        alerts.append(
-            {
-                "kind": "suspected_task_failures",
-                "severity": "warning",
-                "title": f"第 3 层成败初筛发现 {fail_cnt} 条疑似未完成/抓空轨迹",
-                "detail": "轨迹格式正常但存在早停、未闭合夹爪、尾段重抓或落点严重偏离，建议点击编号人工抽查",
-                "episodes": outcome_triage["suspected_episode_indices"][:24],
-            }
-        )
+        penalty += min(25.0, 6.0 + (fail_cnt / max(1, len(active_eps))) * 35.0)
+        alerts.append({
+            "kind": "suspected_task_failures", "severity": "warning",
+            "title": f"第 3 层成败初筛发现 {fail_cnt} 条疑似未完成/抓空轨迹",
+            "detail": "轨迹格式正常但存在早停、未闭合夹爪、尾段重抓或落点严重偏离，建议点击编号人工抽查",
+            "episodes": outcome_triage["suspected_episode_indices"][:24],
+        })
 
     if duplicate_clusters["duplicate_episode_count"] > 0:
         dup_cnt = duplicate_clusters["duplicate_episode_count"]
-        ratio = dup_cnt / max(1, len(active_eps))
-        penalty += min(35.0, 12.0 + ratio * 45.0)
-        kind_label = (
-            "完全重复轨迹"
-            if duplicate_clusters["exact_cluster_count"] > 0 and duplicate_clusters["near_cluster_count"] == 0
-            else "高度相似/重复轨迹"
-        )
-        alerts.append(
-            {
-                "kind": "duplicate_trajectories",
-                "severity": "warning",
-                "title": f"发现 {len(duplicate_clusters['clusters'])} 组{kind_label}（可去重 {dup_cnt} 条）",
-                "detail": "多条轨迹动作曲线几乎一致，建议复核是否重复采集或复制入库",
-                "episodes": duplicate_clusters["redundant_episode_indices"][:24],
-            }
-        )
+        penalty += min(35.0, 12.0 + (dup_cnt / max(1, len(active_eps))) * 45.0)
+        kind_label = "完全重复轨迹" if (duplicate_clusters["exact_cluster_count"] > 0 and duplicate_clusters["near_cluster_count"] == 0) else "高度相似/重复轨迹"
+        alerts.append({
+            "kind": "duplicate_trajectories", "severity": "warning",
+            "title": f"发现 {len(duplicate_clusters['clusters'])} 组{kind_label}（可去重 {dup_cnt} 条）",
+            "detail": "多条轨迹动作曲线几乎一致，建议复核是否重复采集或复制入库",
+            "episodes": duplicate_clusters["redundant_episode_indices"][:24],
+        })
 
     if task_balance["imbalance_flagged"]:
         penalty += min(22.0, 8.0 + math.log2(max(1.0, task_balance["imbalance_ratio"])) * 4.5)
-        alerts.append(
-            {
-                "kind": "task_imbalance",
-                "severity": "warning",
-                "title": f"多任务分布偏科（最多/最少任务条数比 {task_balance['imbalance_ratio']}×）",
-                "detail": "少数任务占比过低可能导致多任务策略欠拟合，建议补采或按任务加权采样",
-                "episodes": [],
-            }
-        )
+        alerts.append({
+            "kind": "task_imbalance", "severity": "warning",
+            "title": f"多任务分布偏科（最多/最少任务条数比 {task_balance['imbalance_ratio']}×）",
+            "detail": "少数任务占比过低可能导致多任务策略欠拟合，建议补采或按任务加权采样",
+            "episodes": [],
+        })
 
     if channel_coverage["constant_channels"] > 0:
         penalty += min(20.0, channel_coverage["constant_channels"] * 6.0)
         const_names = [c["name"] for c in channel_coverage["channels"] if c["is_constant"]]
-        alerts.append(
-            {
-                "kind": "constant_channels",
-                "severity": "warning",
-                "title": f"{channel_coverage['constant_channels']} 个通道恒定零方差（{', '.join(const_names[:3])}）",
-                "detail": "训练归一化时零方差通道易引发除零或 NaN，建议核查是否为未启用关节",
-                "episodes": [],
-            }
-        )
+        alerts.append({
+            "kind": "constant_channels", "severity": "warning",
+            "title": f"{channel_coverage['constant_channels']} 个通道恒定零方差（{', '.join(const_names[:3])}）",
+            "detail": "训练归一化时零方差通道易引发除零或 NaN，建议核查是否为未启用关节",
+            "episodes": [],
+        })
 
     if channel_coverage["squeezed_channels"] > 0:
         penalty += min(15.0, channel_coverage["squeezed_channels"] * 4.0)
         sq_names = [c["name"] for c in channel_coverage["channels"] if c["outlier_squeezed"]]
-        alerts.append(
-            {
-                "kind": "outlier_squeezed",
-                "severity": "warning",
-                "title": f"{channel_coverage['squeezed_channels']} 个通道存在长尾离群挤压（{', '.join(sq_names[:3])}）",
-                "detail": "极少数离群点拉宽了 min/max 区间，建议使用 q01/q99 归一化或复核异常帧",
-                "episodes": [],
-            }
-        )
+        alerts.append({
+            "kind": "outlier_squeezed", "severity": "warning",
+            "title": f"{channel_coverage['squeezed_channels']} 个通道存在长尾离群挤压（{', '.join(sq_names[:3])}）",
+            "detail": "极少数离群点拉宽了 min/max 区间，建议使用 q01/q99 归一化或复核异常帧",
+            "episodes": [],
+        })
+
+    tox_alerts, tox_penalty = build_toxicity_alerts(action_conflicts, workspace_coverage)
+    alerts.extend(tox_alerts)
+    penalty += tox_penalty
 
     diversity_score = int(round(max(0.0, min(100.0, 100.0 - penalty)))) if active_eps else 0
     elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
@@ -574,4 +556,7 @@ def compute_dataset_insights(
         "channel_coverage": channel_coverage,
         "duplicate_clusters": duplicate_clusters,
         "outcome_triage": outcome_triage,
+        "action_conflicts": action_conflicts,
+        "workspace_coverage": workspace_coverage,
+        "diversity_selection": diversity_selection,
     }

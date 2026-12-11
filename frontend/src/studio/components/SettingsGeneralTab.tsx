@@ -3,12 +3,13 @@ import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { cn } from '../../lib/utils';
 import { useI18n } from '../i18n';
-import type { AccelModeOption, HardwareProfile, StudioSettings } from '../types';
+import type { AccelModeOption, HardwareProfile, RobotProfileItem, StudioSettings } from '../types';
 
 interface SettingsGeneralTabProps {
   draft: StudioSettings;
   setDraft: (next: StudioSettings) => void;
   hw?: HardwareProfile;
+  robotProfiles?: RobotProfileItem[];
   minFramesInput: string;
   setMinFramesInput: (v: string) => void;
   browseEnabled: boolean;
@@ -21,6 +22,7 @@ export function SettingsGeneralTab({
   draft,
   setDraft,
   hw,
+  robotProfiles = [],
   minFramesInput,
   setMinFramesInput,
   browseEnabled,
@@ -160,6 +162,33 @@ export function SettingsGeneralTab({
             className="h-9 text-xs"
           />
         </div>
+      </div>
+
+      {/* Physical Robot Profile for Joint-Limit & Velocity Envelope QC */}
+      <div className="space-y-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3.5">
+        <label className="font-semibold text-[var(--fg-primary)]">
+          {t('机械臂物理红线预设 (robot_profile)', 'Robot Physical Limits Profile (robot_profile)')}
+        </label>
+        <select
+          value={draft.robot_profile || 'auto'}
+          onChange={(e) => setDraft({ ...draft, robot_profile: e.target.value })}
+          className="h-9 w-full rounded-md border border-[var(--border-strong)] bg-[var(--bg-panel)] px-2.5 text-xs text-[var(--fg-primary)]"
+        >
+          {(robotProfiles.length > 0
+            ? robotProfiles
+            : [{ id: 'auto', name_zh: '自动（零配置统计推断）', name_en: 'Auto (Zero-Config Empirical)', description_zh: '', description_en: '', dof: null, units: 'auto' }]
+          ).map((rp) => (
+            <option key={rp.id} value={rp.id}>
+              {lang === 'en' ? rp.name_en : rp.name_zh}
+            </option>
+          ))}
+        </select>
+        <p className="text-[11px] text-[var(--fg-muted)]">
+          {t(
+            '默认“自动”零配置通吃所有机械臂；选择具体机型（如 SO-101 / ALOHA / Piper / Franka）可额外校验精确关节软限位与超速包络。',
+            'Auto works zero-config on any robot. Selecting a specific model adds exact joint-limit & velocity envelope checks.',
+          )}
+        </p>
       </div>
 
       <div className="space-y-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3.5">

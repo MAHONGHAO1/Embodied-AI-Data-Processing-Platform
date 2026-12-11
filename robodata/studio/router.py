@@ -441,6 +441,12 @@ def patch_curation(session_id: str, request: CurationPatchRequest):
                 k: ([r.model_dump() for r in v] if v is not None else None)
                 for k, v in request.spike_repairs.items()
             }
+        smooth_dict = None
+        if request.smooth_configs is not None:
+            smooth_dict = {
+                k: (v.model_dump() if v is not None else None)
+                for k, v in request.smooth_configs.items()
+            }
         return get_studio_manager().update_curation(
             session_id,
             decisions=request.decisions,
@@ -448,6 +454,8 @@ def patch_curation(session_id: str, request: CurationPatchRequest):
             task_overrides=request.task_overrides,
             segments=segs_dict,
             spike_repairs=repairs_dict,
+            lag_shifts=request.lag_shifts,
+            smooth_configs=smooth_dict,
         )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

@@ -15,7 +15,7 @@ from ..errors import explain_error
 from .asset_catalog import delete_catalog_asset, list_catalog, scan_catalog_root, update_catalog_tags
 from .engine import get_studio_manager
 from .fs import is_remote_browse_allowed
-from .metrics import apply_spike_repairs_to_matrices
+from .signal_remedies import apply_all_signal_remedies
 from .spatial_viz import apply_depth_colormap_jpeg, extract_episode_trajectory_3d
 
 router_catalog_spatial = APIRouter(prefix="/api/studio", tags=["studio-catalog-spatial"])
@@ -63,13 +63,18 @@ def get_episode_trajectory_3d(
         state = ep_data.get("state")
         action = ep_data.get("action")
         repairs = (session.recipe.get("spike_repairs") or {}).get(str(episode_index))
+        ep_lag = int((session.recipe.get("lag_shifts") or {}).get(str(episode_index)) or 0)
+        ep_smooth = (session.recipe.get("smooth_configs") or {}).get(str(episode_index))
         trim = (session.recipe.get("trims") or {}).get(str(episode_index))
         raw_spikes = list((ep_sum.get("metrics") or {}).get("spike_frames") or [])
         feat_names = list(session.feature_names or [])
 
-    if state is not None and action is not None and repairs:
-        state, action, _ = apply_spike_repairs_to_matrices(state, action, repairs)
-        repaired_frames = {int(r["frame"]) for r in repairs if isinstance(r, dict) and r.get("frame") is not None}
+    if state is not None and action is not None and (repairs or ep_lag or ep_smooth):
+        state, action, _ = apply_all_signal_remedies(
+            state, action,
+            spike_repairs=repairs, lag_shift=ep_lag, smooth_config=ep_smooth, feature_names=feat_names,
+        )
+        repaired_frames = {int(r["frame"]) for r in (repairs or []) if isinstance(r, dict) and r.get("frame") is not None}
         raw_spikes = [f for f in raw_spikes if int(f) not in repaired_frames]
 
     t_in = 0

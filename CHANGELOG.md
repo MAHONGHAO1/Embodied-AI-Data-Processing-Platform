@@ -1,5 +1,25 @@
 # 变更记录
 
+## v2.2.0（2026-12-11）· 具身智能专业质检与数据提纯内核升级（23 项规则 + 物理/视觉/毒性四维健康引擎）
+
+- **单条物理与控制深度体检（`physics_qc.py` + `robot_profiles.py`）**：
+  - **State–Action 控制滞后（`state_action_lag`）与跟踪失步（`action_tracking_stall`）**：自动区分绝对位置空间与 Delta/速度动作空间，基于速度互相关与残差下降比精准抓出 `≥3` 帧控制延迟（零误报容忍正常 `0–1` 帧伺服滞后与 Delta 空间），同时定位发指令但机械臂持续卡停区间；
+  - **关节限位饱和与超速包络（`joint_limit_saturation`）**：默认零配置通过“边界削波贴平 + 指令显著外推”自动检测限位顶死，并支持在设置中心可选 `auto / so101 / aloha_vx300s / piper / franka_panda` 或自定义本地 `.json` 物理机型配置；
+  - **时长无关平滑度指标（SPARC & LDJ）**：纯 `np.fft.rfft` 实现 Balasubramanian 频谱弧长（SPARC）与对数无量纲加加速度（LDJ），彻底规避“轨迹越长平滑度分越低”的长度混淆偏差。
+- **视觉可用性体检与按需 2 fps 深度视觉精扫（`visual_qc.py` + `router_qc.py`）**：
+  - Stage-2 默认抽帧升级至 `12` 帧 `320×180` 灰度（纯 NumPy 零 OpenCV 依赖），在现有黑屏/冻帧基础上新增 **运动模糊/失焦（`visual_blur`）**、**严重过曝/欠曝（`visual_exposure`）** 与 **镜头遮挡/光照骤变（`visual_occlusion_or_flash`）**；
+  - 新增 `POST /api/studio/sessions/{id}/episodes/{ep}/deep-visual-scan` 与前端「深度视觉精扫 (2 fps)」按钮，按需顺序解码抓瞬间手挡镜头或闪爆。
+- **数据集级训练毒性诊断与多样性治理（`dataset_toxicity.py` + `insights.py`）**：
+  - **状态–动作多模态冲突体检（`action_conflicts`）**：在同一任务、相近任务阶段与物理状态下定位动作方向显著相反的跨轨迹冲突对，防止 BC/ACT 取平均撞墙；
+  - **8×8 工作空间 2D 覆盖热力图（`workspace_coverage`）**：支持命名末端 XY 或 SVD-PCA 自动投影，输出覆盖率、空间香农熵与前 2 热点集中度预警；
+  - **多样性引导去重（`diversity_selection`）**：在重复轨迹簇内优先保留高分代表样本。
+- **物理可逆一键修复闭环（`signal_remedies.py` + Recipe v3 + 导出一致）**：
+  - Recipe 升级至 `schema_version: 3`（无缝兼容 v2），新增 `lag_shifts`（动作滞后一键时间对齐）与 `smooth_configs`（纯 NumPy 几何保真 Savitzky-Golay 平滑：自动跳过二值夹爪、欧拉角解卷绕、四元数单位归一化）；
+  - 统一接入预览曲线、`repair_overlay` 前后叠图与全部导出器，并**在 LeRobot 导出时保留视频零拷贝硬链接通道**。
+- **四维具身健康看板、交付报告与定量基准**：
+  - 首屏 `StepInspectScoreCard` 与 HTML/MD/JSON 验收报告升级为 **四维具身健康评分（格式时序 / 物理控制 / 视觉可用性 / 多样性与一致性）**；
+  - 新增可复现基准脚本 `scripts/bench_v220_qc_accuracy.py` 与报告 `docs/QC_BENCHMARK.md`：6 类可控注入故障全部达成 **100.0% Precision / 100.0% Recall / 100.0% F1（0 误报）**，并在 8 套真实机器人数据上完成低误报审计；同步全面焕新中英文 `README`、`docs/RULES.md` 与 `docs/LAUNCH_KIT.md`。
+
 ## v2.1.4（2026-12-11）· 统一总目录递归扫描、极简批量筛选多选器与合并精准防呆报错
 
 - **毫秒级总目录递归发现（`fs_discover.py` + `GET /api/studio/fs/discover`）**：

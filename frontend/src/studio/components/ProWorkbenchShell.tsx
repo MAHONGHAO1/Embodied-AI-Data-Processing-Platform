@@ -50,6 +50,9 @@ interface ProWorkbenchShellProps {
   onSetTrimOut: () => void;
   onTrimChange: (trim: [number, number] | null) => void;
   onAdoptSuggestedTrim: () => void;
+  onToggleLagAlign?: (episodeIndex: number, suggestedShift: number) => void;
+  onToggleSmooth?: (episodeIndex: number) => void;
+  onDeepVisualScan?: (episodeIndex: number) => Promise<void>;
   onUpdateSegmentTask: (idx: number, task: string) => void;
   onDeleteSegment: (idx: number) => void;
   onClearSegments: () => void;
@@ -90,6 +93,9 @@ export function ProWorkbenchShell({
   onSetTrimOut,
   onTrimChange,
   onAdoptSuggestedTrim,
+  onToggleLagAlign,
+  onToggleSmooth,
+  onDeepVisualScan,
   onUpdateSegmentTask,
   onDeleteSegment,
   onClearSegments,
@@ -231,6 +237,9 @@ export function ProWorkbenchShell({
             recipe={session.recipe}
             onJumpToFrame={onSeekFrame}
             onAdoptSuggestedTrim={onAdoptSuggestedTrim}
+            onToggleLagAlign={onToggleLagAlign}
+            onToggleSmooth={onToggleSmooth}
+            onDeepVisualScan={onDeepVisualScan}
           />
         )}
       </div>

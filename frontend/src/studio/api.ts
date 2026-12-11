@@ -8,6 +8,7 @@ import type {
   CatalogResponse,
   DatasetInsights,
   DecisionState,
+  DeepVisualScanResponse,
   ExportFormatOption,
   ExportProgressResponse,
   ExportResponse,
@@ -19,6 +20,8 @@ import type {
   OpenDatasetResponse,
   OpenProgressResponse,
   RecentDatasetEntry,
+  RobotProfileItem,
+  SmoothConfig,
   SpikeRepairEntry,
   StudioEpisodeDetail,
   StudioEpisodeSummary,
@@ -78,6 +81,8 @@ export const studioApi = {
 
   getSettings: () => requestJson<StudioSettingsResponse>('/api/studio/settings'),
 
+  robotProfiles: () => requestJson<{ profiles: RobotProfileItem[] }>('/api/studio/robot-profiles'),
+
   patchSettings: (payload: Record<string, unknown>) =>
     requestJson<StudioSettingsResponse>('/api/studio/settings', {
       method: 'PATCH',
@@ -136,6 +141,15 @@ export const studioApi = {
       `/api/studio/sessions/${encodeURIComponent(sessionId)}/episodes/${episodeIndex}`,
     ),
 
+  deepVisualScan: (sessionId: string, episodeIndex: number, sampleFps = 2.0) =>
+    requestJson<DeepVisualScanResponse>(
+      `/api/studio/sessions/${encodeURIComponent(sessionId)}/episodes/${episodeIndex}/deep-visual-scan`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ sample_fps: sampleFps }),
+      },
+    ),
+
   patchCuration: (
     sessionId: string,
     payload: {
@@ -144,6 +158,8 @@ export const studioApi = {
       task_overrides?: Record<string, string | null>;
       segments?: Record<string, SubtaskSegment[] | null>;
       spike_repairs?: Record<string, SpikeRepairEntry[] | null>;
+      lag_shifts?: Record<string, number | null>;
+      smooth_configs?: Record<string, SmoothConfig | null>;
     },
   ) =>
     requestJson<{ recipe: StudioRecipe; summary: BeforeAfterSummary }>(
@@ -163,6 +179,9 @@ export const studioApi = {
         | 'adopt_all_trims'
         | 'align_tail_mismatches'
         | 'repair_all_spikes'
+        | 'adopt_lag_alignments'
+        | 'smooth_high_jerk'
+        | 'apply_diversity_dedup'
         | 'relabel_tasks'
         | 'reset_all';
       score_threshold?: number;

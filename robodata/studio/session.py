@@ -17,7 +17,7 @@ import pyarrow as pa
 from .curation import compute_before_after_summary
 from .insights import compute_dataset_insights
 from .logging_utils import get_studio_logger
-from .metrics import apply_spike_repairs_to_matrices
+from .signal_remedies import append_remedy_overlay_samples, apply_all_signal_remedies
 
 logger = get_studio_logger(__name__)
 
@@ -317,6 +317,8 @@ class StudioSession:
                     "trims": self.recipe.get("trims") or {},
                     "tasks": self.recipe.get("task_overrides") or {},
                     "spike_repairs": self.recipe.get("spike_repairs") or {},
+                    "lag_shifts": self.recipe.get("lag_shifts") or {},
+                    "smooth_configs": self.recipe.get("smooth_configs") or {},
                 },
                 sort_keys=True,
                 ensure_ascii=False,
@@ -342,14 +344,24 @@ class StudioSession:
             cached = self.episodes_cache[episode_index]
             key = str(episode_index)
             ep_repairs = (self.recipe.get("spike_repairs") or {}).get(key) or []
-            state_mat, action_mat, _ = apply_spike_repairs_to_matrices(
+            ep_lag = int((self.recipe.get("lag_shifts") or {}).get(key) or 0)
+            ep_smooth = (self.recipe.get("smooth_configs") or {}).get(key)
+            state_mat, action_mat, _ = apply_all_signal_remedies(
                 cached["state"],
                 cached["action"],
-                ep_repairs,
+                spike_repairs=ep_repairs,
+                lag_shift=ep_lag,
+                smooth_config=ep_smooth,
+                feature_names=self.feature_names,
             )
             repair_overlay = _build_repair_overlay(
                 cached["state"], cached["action"], state_mat, action_mat, ep_repairs,
             )
+            if ep_lag != 0 or ep_smooth:
+                sem_tag = "smooth" if ep_smooth else "lag"
+                append_remedy_overlay_samples(repair_overlay, cached["action"], action_mat, column="action", semantics=sem_tag)
+                if ep_smooth and "observation.state" in (ep_smooth.get("columns") or []):
+                    append_remedy_overlay_samples(repair_overlay, cached["state"], state_mat, column="observation.state", semantics="smooth")
             ts_arr: np.ndarray = cached["timestamps"]
             fi_arr: np.ndarray = cached["frame_indices"]
             n_frames = int(ep["row_count"])
@@ -421,6 +433,8 @@ class StudioSession:
                 "task_override": task_override,
                 "segments": segments,
                 "spike_repairs": ep_repairs,
+                "lag_shift": ep_lag,
+                "smooth_config": ep_smooth,
                 "repair_overlay": repair_overlay,
                 "channel_names": channel_names,
                 "timestamps": ts_list,

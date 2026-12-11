@@ -13,6 +13,7 @@ from .curation import (
 )
 from .metrics import effective_episode_score_and_grade, episode_min_stream_frames
 from .session import StudioSession, _sort_episodes_bad_first
+from .signal_remedies import normalize_smooth_entry
 
 
 def _apply_decisions_patch(cur_decisions: dict[str, str], decisions: dict[str, str]) -> None:
@@ -110,6 +111,40 @@ def _apply_spike_repairs_patch(
             cur_repairs.pop(str(ep_str), None)
 
 
+def _apply_lag_shifts_patch(
+    episodes: dict[int, dict[str, Any]],
+    cur_lags: dict[str, int],
+    lag_shifts: dict[str, int | None],
+) -> None:
+    for ep_str, raw_shift in lag_shifts.items():
+        ep_idx = int(ep_str)
+        if ep_idx not in episodes:
+            raise KeyError(f"未找到轨迹 #{ep_idx}")
+        if raw_shift is None or int(raw_shift) == 0:
+            cur_lags.pop(str(ep_str), None)
+        else:
+            cur_lags[str(ep_str)] = max(-8, min(8, int(raw_shift)))
+
+
+def _apply_smooth_configs_patch(
+    episodes: dict[int, dict[str, Any]],
+    cur_smooth: dict[str, dict[str, Any]],
+    smooth_configs: dict[str, dict[str, Any] | None],
+) -> None:
+    for ep_str, raw_cfg in smooth_configs.items():
+        ep_idx = int(ep_str)
+        if ep_idx not in episodes:
+            raise KeyError(f"未找到轨迹 #{ep_idx}")
+        if raw_cfg is None:
+            cur_smooth.pop(str(ep_str), None)
+            continue
+        norm = normalize_smooth_entry(raw_cfg)
+        if norm is not None:
+            cur_smooth[str(ep_str)] = norm
+        else:
+            cur_smooth.pop(str(ep_str), None)
+
+
 def apply_curation_mutation(
     session: StudioSession,
     *,
@@ -119,6 +154,8 @@ def apply_curation_mutation(
     task_overrides: dict[str, str | None] | None = None,
     segments: dict[str, list[dict[str, Any]] | None] | None = None,
     spike_repairs: dict[str, list[dict[str, Any]] | None] | None = None,
+    lag_shifts: dict[str, int | None] | None = None,
+    smooth_configs: dict[str, dict[str, Any] | None] | None = None,
 ) -> dict[str, Any]:
     with session._lock:
         cur_decisions = dict(session.recipe.get("decisions") or {})
@@ -126,6 +163,8 @@ def apply_curation_mutation(
         cur_tasks = dict(session.recipe.get("task_overrides") or {})
         cur_segments = dict(session.recipe.get("segments") or {})
         cur_repairs = dict(session.recipe.get("spike_repairs") or {})
+        cur_lags = dict(session.recipe.get("lag_shifts") or {})
+        cur_smooth = dict(session.recipe.get("smooth_configs") or {})
 
         if decisions:
             _apply_decisions_patch(cur_decisions, decisions)
@@ -137,12 +176,18 @@ def apply_curation_mutation(
             _apply_segments_patch(session.episodes, cur_tasks, cur_segments, segments)
         if spike_repairs:
             _apply_spike_repairs_patch(session.episodes, cur_repairs, spike_repairs)
+        if lag_shifts:
+            _apply_lag_shifts_patch(session.episodes, cur_lags, lag_shifts)
+        if smooth_configs:
+            _apply_smooth_configs_patch(session.episodes, cur_smooth, smooth_configs)
 
         session.recipe["decisions"] = cur_decisions
         session.recipe["trims"] = cur_trims
         session.recipe["task_overrides"] = cur_tasks
         session.recipe["segments"] = cur_segments
         session.recipe["spike_repairs"] = cur_repairs
+        session.recipe["lag_shifts"] = cur_lags
+        session.recipe["smooth_configs"] = cur_smooth
         save_recipe(session.recipe, recipe_cache_root)
         ep_list = _sort_episodes_bad_first(list(session.episodes.values()))
         summary = compute_before_after_summary(ep_list, session.recipe, repo_or_path=session.repo_or_path)
@@ -316,6 +361,54 @@ def _batch_repair_all_spikes(
     return affected
 
 
+def _batch_adopt_lag_alignments(
+    session: StudioSession,
+    decisions: dict[str, str],
+    lag_shifts: dict[str, int],
+) -> int:
+    affected = 0
+    for ep_idx, ep in session.episodes.items():
+        key = str(ep_idx)
+        if decisions.get(key) == "drop":
+            continue
+        sug = int((ep.get("metrics") or {}).get("suggested_lag_shift") or 0)
+        if sug != 0:
+            lag_shifts[key] = max(-8, min(8, sug))
+            affected += 1
+    return affected
+
+
+def _batch_smooth_high_jerk(
+    session: StudioSession,
+    decisions: dict[str, str],
+    smooth_configs: dict[str, dict[str, Any]],
+) -> int:
+    affected = 0
+    for ep_idx, ep in session.episodes.items():
+        key = str(ep_idx)
+        if decisions.get(key) == "drop":
+            continue
+        if (ep.get("metrics") or {}).get("high_action_jerk_flagged"):
+            smooth_configs[key] = {"window": 5, "polyorder": 2, "columns": ["action"]}
+            affected += 1
+    return affected
+
+
+def _batch_apply_diversity_dedup(
+    session: StudioSession,
+    decisions: dict[str, str],
+) -> int:
+    ins = session.insights()
+    drop_ids = (ins.get("diversity_selection") or {}).get("recommended_drop_indices") or []
+    affected = 0
+    for ep_idx in drop_ids:
+        key = str(int(ep_idx))
+        if decisions.get(key) != "drop":
+            decisions[key] = "drop"
+            affected += 1
+    return affected
+
+
 def apply_batch_action(
     session: StudioSession,
     *,
@@ -333,6 +426,8 @@ def apply_batch_action(
         task_overrides = dict(session.recipe.get("task_overrides") or {})
         segments = dict(session.recipe.get("segments") or {})
         spike_repairs = dict(session.recipe.get("spike_repairs") or {})
+        lag_shifts = dict(session.recipe.get("lag_shifts") or {})
+        smooth_configs = dict(session.recipe.get("smooth_configs") or {})
 
         if action == "drop_below_score":
             affected = _batch_drop_below_score(session, decisions, score_threshold)
@@ -355,9 +450,20 @@ def apply_batch_action(
             )
         elif action == "repair_all_spikes":
             affected = _batch_repair_all_spikes(session, decisions, spike_repairs)
+        elif action == "adopt_lag_alignments":
+            affected = _batch_adopt_lag_alignments(session, decisions, lag_shifts)
+        elif action == "smooth_high_jerk":
+            affected = _batch_smooth_high_jerk(session, decisions, smooth_configs)
+        elif action == "apply_diversity_dedup":
+            affected = _batch_apply_diversity_dedup(session, decisions)
         elif action == "reset_all":
-            affected = len(decisions) + len(trims) + len(task_overrides) + len(segments) + len(spike_repairs)
-            decisions, trims, task_overrides, segments, spike_repairs = {}, {}, {}, {}, {}
+            affected = (
+                len(decisions) + len(trims) + len(task_overrides) + len(segments)
+                + len(spike_repairs) + len(lag_shifts) + len(smooth_configs)
+            )
+            decisions, trims, task_overrides, segments, spike_repairs, lag_shifts, smooth_configs = (
+                {}, {}, {}, {}, {}, {}, {},
+            )
         else:
             raise ValueError(f"未知批量操作：{action}")
 
@@ -366,6 +472,8 @@ def apply_batch_action(
         session.recipe["task_overrides"] = task_overrides
         session.recipe["segments"] = segments
         session.recipe["spike_repairs"] = spike_repairs
+        session.recipe["lag_shifts"] = lag_shifts
+        session.recipe["smooth_configs"] = smooth_configs
         save_recipe(session.recipe, recipe_cache_root)
         ep_list = _sort_episodes_bad_first(list(session.episodes.values()))
         summary = compute_before_after_summary(ep_list, session.recipe, repo_or_path=session.repo_or_path)

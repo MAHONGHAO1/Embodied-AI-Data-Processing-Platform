@@ -4,6 +4,8 @@ import {
   AlertTriangle,
   CheckCircle2,
   CopyCheck,
+  GitFork,
+  Grid2x2,
   Layers,
   Loader2,
   Target,
@@ -48,6 +50,13 @@ export function DatasetInsightsPanel({
   const visibleChannels = showAllChannels ? channels : channels.slice(0, 6);
   const dup = insights?.duplicate_clusters;
   const outcome = insights?.outcome_triage;
+  const conflicts = insights?.action_conflicts;
+  const coverage = insights?.workspace_coverage;
+  const divSel = insights?.diversity_selection;
+  const dedupTargets =
+    divSel && divSel.recommended_drop_indices.length > 0
+      ? divSel.recommended_drop_indices
+      : (dup?.redundant_episode_indices ?? []);
   const tasks = insights?.task_balance.tasks ?? [];
   const dur = insights?.duration_stats;
 
@@ -109,7 +118,11 @@ export function DatasetInsightsPanel({
                       ? `${insights.channel_coverage.squeezed_channels} long-tail outlier channel(s)`
                       : alert.kind === 'suspected_task_failures'
                         ? `Layer-3 outcome triage: ${outcome?.suspected_failure_count ?? alert.episodes.length} suspected incomplete/failed episode(s)`
-                        : alert.title;
+                        : alert.kind === 'action_conflicts'
+                          ? `${conflicts?.conflict_pair_count ?? 1} state-action conflict pair(s) (${conflicts?.conflict_rate_pct ?? 0}%)`
+                          : alert.kind === 'workspace_hotspot'
+                            ? `Workspace over-concentrated (top-2 cells ${coverage?.top2_cell_concentration_pct ?? 0}%)`
+                            : alert.title;
             return (
               <span
                 key={alert.kind}
@@ -318,19 +331,126 @@ export function DatasetInsightsPanel({
               )}
             </div>
 
-            {dup && dup.redundant_episode_indices.length > 0 && (
+            {dedupTargets.length > 0 && (
               <Button
                 variant="warning"
                 size="sm"
                 disabled={busy}
-                onClick={() => void onDropDuplicates(dup.redundant_episode_indices)}
+                onClick={() => void onDropDuplicates(dedupTargets)}
                 className="w-full h-8 text-xs font-semibold"
               >
                 <Trash2 className="h-3.5 w-3.5" />
-                <span>{t(`保留每组首条，剔除 ${dup.redundant_episode_indices.length} 条重复`, `Keep first, drop ${dup.redundant_episode_indices.length} duplicates`)}</span>
+                <span>{t(`按多样性保留高分代表，剔除 ${dedupTargets.length} 条重复`, `Keep best reps, drop ${dedupTargets.length} duplicates`)}</span>
               </Button>
             )}
           </div>
+        </div>
+      )}
+
+      {/* v2.2 Training Toxicity Row: State-Action Multi-Modal Conflicts + 8x8 Workspace Coverage Heatmap */}
+      {insights && (conflicts || coverage) && (
+        <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
+          {/* State-Action Conflict Card (7 cols) */}
+          {conflicts && (
+            <div className="lg:col-span-7 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 p-3 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--fg-primary)]">
+                  <GitFork className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+                  <span>{t('状态-动作多模态冲突体检', 'State-Action Multi-Modal Conflicts')}</span>
+                </span>
+                <span
+                  className={cn(
+                    'rounded px-2 py-0.5 font-mono text-[11px] font-semibold',
+                    conflicts.flagged
+                      ? 'bg-[var(--warn-soft)] text-[var(--warn)]'
+                      : 'bg-[var(--ok-soft)] text-[var(--ok)]',
+                  )}
+                >
+                  {conflicts.flagged
+                    ? t(`${conflicts.conflict_pair_count} 组冲突 · ${conflicts.conflict_rate_pct}%`, `${conflicts.conflict_pair_count} pairs · ${conflicts.conflict_rate_pct}%`)
+                    : t(`动作一致 (${conflicts.checked_anchors} 锚点)`, `Consistent (${conflicts.checked_anchors} anchors)`)}
+                </span>
+              </div>
+
+              {conflicts.top_conflicts.length === 0 ? (
+                <div className="text-[11px] text-[var(--fg-muted)]">
+                  {t('同任务相似物理状态下未检测到相反动作冲突，适合直接训练 BC / ACT。', 'No opposing actions detected at matching physical states across episodes.')}
+                </div>
+              ) : (
+                <div className="flex flex-wrap gap-1.5">
+                  {conflicts.top_conflicts.slice(0, 8).map((item) => (
+                    <button
+                      key={`${item.episode_a}-${item.episode_b}-${item.frame_a}`}
+                      type="button"
+                      onClick={() => onJumpEpisode(item.episode_a)}
+                      title={t(
+                        `#${item.episode_a}@${item.frame_a}f 与 #${item.episode_b}@${item.frame_b}f 动作余弦 ${item.cosine_sim}（点击复核）`,
+                        `#${item.episode_a}@${item.frame_a}f vs #${item.episode_b}@${item.frame_b}f cos=${item.cosine_sim}`,
+                      )}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-amber-300/80 bg-[var(--bg-panel)] px-2 py-1 text-[11px] transition-colors hover:border-indigo-400 cursor-pointer dark:border-amber-500/35"
+                    >
+                      <span className="font-mono font-bold text-[var(--warn)]">#{item.episode_a} ↔ #{item.episode_b}</span>
+                      <span className="font-mono text-[10px] text-[var(--fg-muted)]">cos {item.cosine_sim}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 8x8 Workspace Coverage Heatmap (5 cols) */}
+          {coverage && (
+            <div className="lg:col-span-5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--fg-primary)]">
+                  <Grid2x2 className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+                  <span>{t(`工作空间 2D 覆盖 (${coverage.axis_labels.join('×')})`, `Workspace 2D Coverage (${coverage.axis_labels.join('×')})`)}</span>
+                </span>
+                <span
+                  className={cn(
+                    'rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold',
+                    coverage.hotspot_flagged
+                      ? 'bg-[var(--warn-soft)] text-[var(--warn)]'
+                      : 'bg-[var(--bg-panel)] text-[var(--fg-secondary)]',
+                  )}
+                >
+                  {t(`覆盖 ${coverage.grid_coverage_pct}% · 熵 ${coverage.spatial_entropy_score}`, `Cov ${coverage.grid_coverage_pct}% · Ent ${coverage.spatial_entropy_score}`)}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-3">
+                <div
+                  className="grid gap-[2px] shrink-0"
+                  style={{ gridTemplateColumns: `repeat(${coverage.grid_size}, 14px)` }}
+                  aria-label={t('工作空间覆盖热力图', 'Workspace coverage heatmap')}
+                >
+                  {coverage.grid.flatMap((row, rIdx) =>
+                    row.map((cnt, cIdx) => {
+                      const ratio = coverage.grid_max > 0 ? cnt / coverage.grid_max : 0;
+                      const opacity = cnt === 0 ? 0.08 : Math.min(1, 0.22 + ratio * 0.78);
+                      return (
+                        <div
+                          key={`${rIdx}-${cIdx}`}
+                          title={`${cnt}`}
+                          className="h-3.5 w-3.5 rounded-[2px] bg-indigo-600 dark:bg-indigo-400"
+                          style={{ opacity }}
+                        />
+                      );
+                    }),
+                  )}
+                </div>
+                <div className="space-y-1 text-[11px] text-[var(--fg-secondary)]">
+                  <div>{t(`占格：${coverage.occupied_cells}/${coverage.grid_size * coverage.grid_size}`, `Cells: ${coverage.occupied_cells}/${coverage.grid_size * coverage.grid_size}`)}</div>
+                  <div>{t(`前 2 热点集中度：${coverage.top2_cell_concentration_pct}%`, `Top-2 hotspot: ${coverage.top2_cell_concentration_pct}%`)}</div>
+                  <div className="text-[10px] text-[var(--fg-muted)]">
+                    {coverage.hotspot_flagged
+                      ? t('提示：样本扎堆狭窄区域，建议补充边缘位姿采集', 'Tip: Samples cluster tightly; add edge poses')
+                      : t('空间分布健康，颜色越深代表采样越密', 'Balanced coverage; darker = denser samples')}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

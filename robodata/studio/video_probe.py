@@ -11,6 +11,7 @@ import av
 import numpy as np
 
 from ..quality import RULE_LABELS
+from .visual_qc import downsample_gray_64x36, evaluate_visual_sequence
 
 _VIDEO_RULE_LABELS: dict[str, str] = {
     **RULE_LABELS,
@@ -115,8 +116,8 @@ def _sample_video_keyframes(
                     if f_ts >= target_ts - (0.6 / max(fps, 1.0)):
                         break
                 if got is not None:
-                    small = got.reformat(width=64, height=36, format="gray").to_ndarray()
-                    sampled.append((idx, target_ts - segment_start, small.astype(np.float32)))
+                    gray_hi = got.reformat(width=320, height=180, format="gray").to_ndarray()
+                    sampled.append((idx, target_ts - segment_start, gray_hi.astype(np.float32)))
     except Exception:
         return []
     return sampled
@@ -176,13 +177,18 @@ def inspect_video_deep_fast(
     segment_end: float | None = None,
     has_robot_motion: bool = True,
     state_matrix: np.ndarray | None = None,
-    sample_count: int = 8,
+    sample_count: int = 12,
+    inspect_profile: str = "balanced",
 ) -> dict[str, Any]:
-    """Stage-2 fast video verification: packet-only PTS count + 8-keyframe blackout/freeze check."""
+    """Stage-2 fast video verification: packet-only PTS count + 12-keyframe blackout/freeze/visual QC."""
     resolved = Path(path).resolve()
     issues: list[dict[str, Any]] = []
     blackout_frames: list[int] = []
     freeze_runs: list[dict[str, Any]] = []
+    blur_frames: list[int] = []
+    exposure_frames: list[int] = []
+    occlusion_frames: list[int] = []
+    sharpness_median: float | None = None
 
     if not resolved.is_file():
         issues.append(_video_decode_issue(
@@ -227,8 +233,9 @@ def inspect_video_deep_fast(
         resolved, seg_pts, segment_start=segment_start, fps=fps, sample_count=sample_count,
     )
     if sampled:
+        sampled_small = [(idx, rel_ts, downsample_gray_64x36(gray)) for idx, rel_ts, gray in sampled]
         blackout_frames = [
-            int(idx) for idx, _rel_ts, gray in sampled
+            int(idx) for idx, _rel_ts, gray in sampled_small
             if float(gray.mean()) < 6.0 and float(gray.std()) < 3.0
         ]
         if blackout_frames:
@@ -237,20 +244,36 @@ def inspect_video_deep_fast(
                 "rule": "camera_blackout_or_freeze",
                 "label": _VIDEO_RULE_LABELS["camera_blackout_or_freeze"],
                 "severity": "warning",
-                "message": f"相机 {camera_name} 检测到黑屏/遮挡画面（抽检命中 {len(blackout_frames)}/{len(sampled)} 帧，首个在第 {first_b} 帧）",
+                "message": f"相机 {camera_name} 检测到黑屏/遮挡画面（抽检命中 {len(blackout_frames)}/{len(sampled_small)} 帧，首个在第 {first_b} 帧）",
                 "frame_index": first_b,
                 "timestamp": round(float(first_b / max(fps, 1.0)), 4),
                 "evidence": {"camera": camera_name, "kind": "blackout", "frames": blackout_frames},
             })
-        elif has_robot_motion and len(sampled) >= 4:
+        elif has_robot_motion and len(sampled_small) >= 4:
             freeze_issues, freeze_runs = _detect_video_freeze_runs(
-                sampled, camera_name=camera_name, fps=fps, state_matrix=state_matrix,
+                sampled_small, camera_name=camera_name, fps=fps, state_matrix=state_matrix,
             )
             issues.extend(freeze_issues)
+
+        vis_res = evaluate_visual_sequence(
+            [(int(idx), gray) for idx, _rel_ts, gray in sampled],
+            camera_name=camera_name,
+            fps=fps,
+            profile=inspect_profile,
+        )
+        issues.extend(vis_res["issues"])
+        blur_frames = vis_res["blur_frames"]
+        exposure_frames = vis_res["exposure_frames"]
+        occlusion_frames = vis_res["occlusion_frames"]
+        sharpness_median = vis_res["sharpness_median"]
 
     return {
         "issues": issues,
         "blackout_frames": blackout_frames,
         "freeze_runs": freeze_runs,
+        "blur_frames": blur_frames,
+        "exposure_frames": exposure_frames,
+        "occlusion_frames": occlusion_frames,
+        "sharpness_median": sharpness_median,
         "frame_count": frame_count,
     }

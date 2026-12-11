@@ -29,7 +29,7 @@ export function generateHtmlQualityReport(
   const tx = (zh: string, en: string) => (isEn ? en : zh);
   const s = session.summary;
   const stats = computeDatasetOverviewStats(session);
-  const dims = computeDimensionScores(session.episodes, session.recipe, lang);
+  const dims = computeDimensionScores(session.episodes, session.recipe, lang, insights);
   const nowStr = new Date().toLocaleString(isEn ? 'en-US' : 'zh-CN', { hour12: false });
   const scoreColor =
     s.avg_score_after >= 85 ? '#16a34a' : s.avg_score_after >= 70 ? '#d97706' : '#dc2626';
@@ -149,7 +149,7 @@ export function generateHtmlQualityReport(
       </div>
     </div>
 
-    <div class="section-title">${tx('三大质检维度得分（基于 17 项自动化规则实测，对齐行业质检核心指标）', 'Core Quality Dimensions (17 Automated Teleoperation Checks)')}</div>
+    <div class="section-title">${tx('四维具身数据健康评分（结构 · 物理控制 · 视觉可用性 · 多样性与一致性）', '4D Embodied Data Health Scores (Schema · Physics/Control · Vision · Diversity/Consistency)')}</div>
     ${dimRows}
 
     <div class="section-title">${tx('原数据检出问题分布', 'Detected Source Anomalies')}</div>
@@ -174,6 +174,24 @@ export function generateHtmlQualityReport(
       <div class="card">
         <div class="card-k">${tx('疑似重复轨迹', 'Near-Duplicates')}</div>
         <div class="card-v">${insights.duplicate_clusters.duplicate_episode_count}${tx(' 条', '')}</div>
+      </div>
+    </div>
+    <div class="grid-4" style="margin-top:12px;">
+      <div class="card">
+        <div class="card-k">${tx('状态-动作多模态冲突', 'Action Conflicts')}</div>
+        <div class="card-v">${insights.action_conflicts ? `${insights.action_conflicts.conflict_pair_count}${tx(' 组', ' pairs')} (${insights.action_conflicts.conflict_rate_pct}%)` : '0'}</div>
+      </div>
+      <div class="card">
+        <div class="card-k">${tx('工作空间覆盖率', 'Workspace Coverage')}</div>
+        <div class="card-v">${insights.workspace_coverage ? `${insights.workspace_coverage.grid_coverage_pct}%` : 'N/A'}</div>
+      </div>
+      <div class="card">
+        <div class="card-k">${tx('控制滞后对齐', 'Lag Aligned')}</div>
+        <div class="card-v">${s.lag_aligned_episodes ?? 0}${tx(' 条', '')}</div>
+      </div>
+      <div class="card">
+        <div class="card-k">${tx('几何保真平滑', 'Geometry Smoothed')}</div>
+        <div class="card-v">${s.smoothed_episodes ?? 0}${tx(' 条', '')}</div>
       </div>
     </div>`
         : ''

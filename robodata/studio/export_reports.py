@@ -111,7 +111,7 @@ def write_export_quality_reports(
         "",
         f"- **导出模式**：`{effective_mode}` / 子任务模式 `{subtask_mode}` / 加速引擎 `{accel_summary['label_zh']}`（耗时 `{elapsed_ms} ms`）",
         f"- **轨迹数量**：`{summary['episodes_before']}` → **`{exported_episodes}`**（剔除 `{summary['dropped_count']}` 条坏片，跳过过短 `{len(skipped_short)}` 条）",
-        f"- **总帧数**：`{summary['frames_before']}` → **`{global_frame}`**（裁剪 `{summary['trimmed_episodes']}` 条轨迹，净省 `{summary['removed_frames']}` 帧 / `{summary['frame_savings_pct']}%`；线性插值修复 `{summary['repaired_spike_count']}` 处孤立单帧飞点）",
+        f"- **总帧数**：`{summary['frames_before']}` → **`{global_frame}`**（裁剪 `{summary['trimmed_episodes']}` 条轨迹，净省 `{summary['removed_frames']}` 帧 / `{summary['frame_savings_pct']}%`；几何修复 `{summary['repaired_spike_count']}` 处飞点，控制滞后对齐 `{summary.get('lag_aligned_episodes', 0)}` 条，几何保真平滑 `{summary.get('smoothed_episodes', 0)}` 条）",
         f"- **任务指令**：重标 `{summary['relabeled_episodes']}` 条 · 切分子任务 `{summary['segmented_episodes']}` 条（输出 `{tasks_count}` 个任务指令）",
         f"- **数据集切分**：`{json.dumps(splits, ensure_ascii=False)}`",
         f"- **meta/stats.json 重算**：已生成（含 `q01/q99`；零方差预警 `{len(stats_warnings)}` 项）",

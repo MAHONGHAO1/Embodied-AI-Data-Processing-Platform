@@ -9,6 +9,7 @@ import {
 } from './quality';
 import type {
   DecisionState,
+  SmoothConfig,
   SpikeRepairEntry,
   StudioRecipe,
   StudioSessionSnapshot,
@@ -98,18 +99,36 @@ export function useCurationBatchActions({
   }, [session, applyCurationPatch, showToast, tr]);
 
   const handleAutoClean = useCallback(
-    async ({ dropBad, trimIdle, repairSpikes = false }: { dropBad: boolean; trimIdle: boolean; repairSpikes?: boolean }) => {
+    async ({
+      dropBad,
+      trimIdle,
+      repairSpikes = false,
+      alignLag = false,
+      smoothJerk = false,
+    }: {
+      dropBad: boolean;
+      trimIdle: boolean;
+      repairSpikes?: boolean;
+      alignLag?: boolean;
+      smoothJerk?: boolean;
+    }) => {
       if (!session) return;
       const decisionsPatch: Record<string, DecisionState> = {};
       const trimsPatch: Record<string, [number, number] | null> = {};
       const repairsPatch: Record<string, SpikeRepairEntry[] | null> = {};
+      const lagPatch: Record<string, number | null> = {};
+      const smoothPatch: Record<string, SmoothConfig | null> = {};
       const existingDecisions = session.recipe.decisions || {};
       const existingTrims = session.recipe.trims || {};
       const existingRepairs = session.recipe.spike_repairs || {};
+      const existingLags = session.recipe.lag_shifts || {};
+      const existingSmooth = session.recipe.smooth_configs || {};
 
       let droppedAdded = 0;
       let trimmedAdded = 0;
       let repairedAdded = 0;
+      let lagAdded = 0;
+      let smoothAdded = 0;
 
       for (const ep of session.episodes) {
         const key = String(ep.episode_index);
@@ -150,6 +169,19 @@ export function useCurationBatchActions({
           repairedAdded += 1;
         }
         if (
+          alignLag &&
+          !existingLags[key] &&
+          ep.metrics.lag_flagged &&
+          ep.metrics.suggested_lag_shift
+        ) {
+          lagPatch[key] = ep.metrics.suggested_lag_shift;
+          lagAdded += 1;
+        }
+        if (smoothJerk && !existingSmooth[key] && ep.metrics.high_action_jerk_flagged) {
+          smoothPatch[key] = { window: 5, polyorder: 2, columns: ['action'] };
+          smoothAdded += 1;
+        }
+        if (
           trimIdle &&
           !existingTrims[key] &&
           isEpisodeTrimCandidate(ep) &&
@@ -165,7 +197,7 @@ export function useCurationBatchActions({
         }
       }
 
-      if (droppedAdded === 0 && trimmedAdded === 0 && repairedAdded === 0) {
+      if (droppedAdded === 0 && trimmedAdded === 0 && repairedAdded === 0 && lagAdded === 0 && smoothAdded === 0) {
         showToast(tr('已经全部修好，无需重复清理', 'Already clean — nothing left to fix'));
         return;
       }
@@ -176,17 +208,29 @@ export function useCurationBatchActions({
           decisions?: Record<string, DecisionState>;
           trims?: Record<string, [number, number] | null>;
           spike_repairs?: Record<string, SpikeRepairEntry[] | null>;
+          lag_shifts?: Record<string, number | null>;
+          smooth_configs?: Record<string, SmoothConfig | null>;
         } = {};
         if (droppedAdded > 0) patch.decisions = decisionsPatch;
         if (trimmedAdded > 0) patch.trims = trimsPatch;
         if (repairedAdded > 0) patch.spike_repairs = repairsPatch;
+        if (lagAdded > 0) patch.lag_shifts = lagPatch;
+        if (smoothAdded > 0) patch.smooth_configs = smoothPatch;
         const ok = await applyCurationPatch(patch, true);
         if (!ok) return;
         const partsZh: string[] = [];
         const partsEn: string[] = [];
         if (repairedAdded > 0) {
-          partsZh.push(`插值修复 ${repairedAdded} 条轨迹的单帧飞点`);
+          partsZh.push(`几何修复 ${repairedAdded} 条飞点`);
           partsEn.push(`repaired spikes in ${repairedAdded} eps`);
+        }
+        if (lagAdded > 0) {
+          partsZh.push(`对齐 ${lagAdded} 条控制滞后`);
+          partsEn.push(`aligned lag in ${lagAdded} eps`);
+        }
+        if (smoothAdded > 0) {
+          partsZh.push(`几何平滑 ${smoothAdded} 条抖动`);
+          partsEn.push(`smoothed ${smoothAdded} eps`);
         }
         if (trimmedAdded > 0) {
           partsZh.push(`剪掉 ${trimmedAdded} 条头尾发呆`);

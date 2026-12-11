@@ -51,6 +51,7 @@ from .mcap_loader import (
     probe_mcap,
 )
 from .metrics import STUDIO_RULE_LABELS
+from .visual_qc import downsample_gray_64x36, evaluate_visual_sequence
 from .rlds_loader import (
     RldsFrameProvider,
     is_tfrecord_filename,
@@ -147,12 +148,17 @@ def inspect_frame_provider_deep(
     fps: float,
     has_robot_motion: bool = True,
     state_matrix: np.ndarray | None = None,
-    sample_count: int = 8,
+    sample_count: int = 12,
+    inspect_profile: str = "balanced",
 ) -> dict[str, Any]:
-    """Stage-2 sparse 8-frame blackout & motion-correlated freeze check for HDF5 / MCAP streams."""
+    """Stage-2 sparse 12-frame blackout, freeze & visual usability check for HDF5 / MCAP streams."""
     issues: list[dict[str, Any]] = []
     blackout_frames: list[int] = []
     freeze_runs: list[dict[str, Any]] = []
+    blur_frames: list[int] = []
+    exposure_frames: list[int] = []
+    occlusion_frames: list[int] = []
+    sharpness_median: float | None = None
     frame_count = int(provider.frame_count)
 
     if frame_count <= 0:
@@ -190,11 +196,11 @@ def inspect_frame_provider_deep(
     for idx in indices:
         try:
             rgb = provider.get_rgb(idx)
-            small = np.asarray(
-                Image.fromarray(rgb, mode="RGB").resize((64, 36)).convert("L"),
+            gray_hi = np.asarray(
+                Image.fromarray(rgb, mode="RGB").resize((320, 180)).convert("L"),
                 dtype=np.float32,
             )
-            sampled.append((int(idx), small))
+            sampled.append((int(idx), gray_hi))
         except Exception as exc:
             decode_errors += 1
             if first_err_idx is None:
@@ -216,7 +222,8 @@ def inspect_frame_provider_deep(
         if len(sampled) == 0:
             return {"issues": issues, "blackout_frames": [], "freeze_runs": [], "frame_count": frame_count}
 
-    for idx, gray in sampled:
+    sampled_small = [(idx, downsample_gray_64x36(gray)) for idx, gray in sampled]
+    for idx, gray in sampled_small:
         if float(gray.mean()) < 6.0 and float(gray.std()) < 3.0:
             blackout_frames.append(idx)
 
@@ -248,7 +255,7 @@ def inspect_frame_provider_deep(
             if not interval_moved:
                 continue
             moving_intervals += 1
-            mad = float(np.mean(np.abs(sampled[i][1] - sampled[i - 1][1])))
+            mad = float(np.mean(np.abs(sampled_small[i][1] - sampled_small[i - 1][1])))
             if mad < 0.8:
                 static_while_moving.append((f_prev, f_curr))
 
@@ -265,9 +272,20 @@ def inspect_frame_provider_deep(
                 "evidence": {"camera": camera_name, "kind": "freeze", "start_frame": start_f, "end_frame": end_f},
             })
 
+    vis_res = evaluate_visual_sequence(sampled, camera_name=camera_name, fps=fps, profile=inspect_profile)
+    issues.extend(vis_res["issues"])
+    blur_frames = vis_res["blur_frames"]
+    exposure_frames = vis_res["exposure_frames"]
+    occlusion_frames = vis_res["occlusion_frames"]
+    sharpness_median = vis_res["sharpness_median"]
+
     return {
         "issues": issues,
         "blackout_frames": blackout_frames,
         "freeze_runs": freeze_runs,
+        "blur_frames": blur_frames,
+        "exposure_frames": exposure_frames,
+        "occlusion_frames": occlusion_frames,
+        "sharpness_median": sharpness_median,
         "frame_count": frame_count,
     }

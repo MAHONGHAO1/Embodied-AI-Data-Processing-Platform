@@ -27,6 +27,7 @@ from .lerobot_stats import (
     write_lerobot_v3_tasks_parquet,
 )
 from .metrics import are_episode_spikes_resolved, episode_min_stream_frames, is_episode_tail_mismatch_resolved
+from .signal_remedies import normalize_lag_shifts, normalize_smooth_configs
 
 __all__ = [
     "_compute_scalar_stats",
@@ -160,7 +161,7 @@ def load_recipe(session_id: str, source_root: Path, cache_root: Path | None = No
                             if clean_reps:
                                 spike_repairs[str(k)] = clean_reps
                 return {
-                    "schema_version": 2,
+                    "schema_version": 3,
                     "session_id": session_id,
                     "source_root": str(source_root),
                     "updated_at": data.get("updated_at"),
@@ -177,11 +178,13 @@ def load_recipe(session_id: str, source_root: Path, cache_root: Path | None = No
                     "task_overrides": task_overrides,
                     "segments": segments,
                     "spike_repairs": spike_repairs,
+                    "lag_shifts": normalize_lag_shifts(data.get("lag_shifts")),
+                    "smooth_configs": normalize_smooth_configs(data.get("smooth_configs")),
                 }
         except (OSError, ValueError, TypeError):
             pass
     return {
-        "schema_version": 2,
+        "schema_version": 3,
         "session_id": session_id,
         "source_root": str(source_root),
         "updated_at": None,
@@ -190,6 +193,8 @@ def load_recipe(session_id: str, source_root: Path, cache_root: Path | None = No
         "task_overrides": {},
         "segments": {},
         "spike_repairs": {},
+        "lag_shifts": {},
+        "smooth_configs": {},
     }
 
 
@@ -197,7 +202,7 @@ def save_recipe(recipe: dict[str, Any], cache_root: Path | None = None) -> Path:
     path = recipe_path_for(recipe["session_id"], cache_root)
     payload = {
         **recipe,
-        "schema_version": 2,
+        "schema_version": 3,
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }
     tmp = path.with_name(f"{path.stem}.{uuid.uuid4().hex[:8]}.tmp")
@@ -278,6 +283,8 @@ def _summarize_kept_episode(
     task_overrides: dict[str, Any],
     segments_map: dict[str, Any],
     spike_repairs_map: dict[str, Any],
+    lag_shifts_map: dict[str, Any],
+    smooth_configs_map: dict[str, Any],
     min_frames_warn: int,
 ) -> dict[str, Any]:
     n_frames = int(ep.get("row_count", 0))
@@ -320,6 +327,12 @@ def _summarize_kept_episode(
     min_sf = episode_min_stream_frames(ep)
     ep_repairs = spike_repairs_map.get(key) or []
     active_repairs = _resolve_active_repairs(ep_repairs, segs, trim, n_frames)
+    lag_aligned = bool(int(lag_shifts_map.get(key) or 0) != 0)
+    smoothed = bool(smooth_configs_map.get(key))
+    if lag_aligned and ep.get("metrics", {}).get("lag_flagged"):
+        ep_score = min(100, ep_score + 12)
+    if smoothed and ep.get("metrics", {}).get("high_action_jerk_flagged"):
+        ep_score = min(100, ep_score + 12)
     ep_score, has_hard_error = _apply_hard_error_resolution(
         ep,
         ep_score,
@@ -338,6 +351,8 @@ def _summarize_kept_episode(
         "tail_unaligned": int(min_sf is not None and eff_out >= min_sf),
         "repaired_ep": int(bool(active_repairs)),
         "repaired_count": len(active_repairs),
+        "lag_aligned": int(lag_aligned),
+        "smoothed": int(smoothed),
         "ep_score": ep_score,
         "has_hard_error": int(has_hard_error),
     }
@@ -356,6 +371,8 @@ def compute_before_after_summary(
     task_overrides = recipe.get("task_overrides") or {}
     segments_map = recipe.get("segments") or {}
     spike_repairs_map = recipe.get("spike_repairs") or {}
+    lag_shifts_map = recipe.get("lag_shifts") or {}
+    smooth_configs_map = recipe.get("smooth_configs") or {}
 
     total_eps = len(episodes)
     total_frames_before = sum(int(ep.get("row_count", 0)) for ep in episodes)
@@ -365,6 +382,7 @@ def compute_before_after_summary(
 
     kept_eps = exported_episodes_split = trimmed_episodes = trimmed_frames = 0
     repaired_spike_episodes = repaired_spike_count = tail_mismatch_unaligned = 0
+    lag_aligned_episodes = smoothed_episodes = 0
     relabeled_episodes = segmented_episodes = subtask_segments_total = 0
     short_episodes_count = total_frames_after = hard_errors_after = 0
     dropped_indices: list[int] = []
@@ -385,6 +403,8 @@ def compute_before_after_summary(
             task_overrides=task_overrides,
             segments_map=segments_map,
             spike_repairs_map=spike_repairs_map,
+            lag_shifts_map=lag_shifts_map,
+            smooth_configs_map=smooth_configs_map,
             min_frames_warn=min_frames_warn,
         )
         relabeled_episodes += st["relabeled"]
@@ -400,6 +420,8 @@ def compute_before_after_summary(
         tail_mismatch_unaligned += st["tail_unaligned"]
         repaired_spike_episodes += st["repaired_ep"]
         repaired_spike_count += st["repaired_count"]
+        lag_aligned_episodes += st["lag_aligned"]
+        smoothed_episodes += st["smoothed"]
         scores_after.append(st["ep_score"])
         hard_errors_after += st["has_hard_error"]
 
@@ -428,6 +450,8 @@ def compute_before_after_summary(
         "trimmed_frames": trimmed_frames,
         "repaired_spike_episodes": repaired_spike_episodes,
         "repaired_spike_count": repaired_spike_count,
+        "lag_aligned_episodes": lag_aligned_episodes,
+        "smoothed_episodes": smoothed_episodes,
         "tail_mismatch_unaligned": tail_mismatch_unaligned,
         "relabeled_episodes": relabeled_episodes,
         "segmented_episodes": segmented_episodes,

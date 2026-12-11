@@ -458,6 +458,8 @@ class StudioManager:
         task_overrides: dict[str, str | None] | None = None,
         segments: dict[str, list[dict[str, Any]] | None] | None = None,
         spike_repairs: dict[str, list[dict[str, Any]] | None] | None = None,
+        lag_shifts: dict[str, int | None] | None = None,
+        smooth_configs: dict[str, dict[str, Any] | None] | None = None,
     ) -> dict[str, Any]:
         return apply_curation_mutation(
             self.get_session(session_id),
@@ -467,6 +469,8 @@ class StudioManager:
             task_overrides=task_overrides,
             segments=segments,
             spike_repairs=spike_repairs,
+            lag_shifts=lag_shifts,
+            smooth_configs=smooth_configs,
         )
 
     def batch_action(

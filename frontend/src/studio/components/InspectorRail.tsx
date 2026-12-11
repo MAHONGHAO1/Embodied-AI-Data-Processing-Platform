@@ -1,5 +1,5 @@
 import { Suspense, lazy, useState } from 'react';
-import { AlertTriangle, Box, CheckCircle2, Crosshair, Keyboard, Scissors, ShieldAlert } from 'lucide-react';
+import { Activity, AlertTriangle, Box, CheckCircle2, Crosshair, Eye, Keyboard, Loader2, Scissors, ShieldAlert, Waves } from 'lucide-react';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { cn } from '../../lib/utils';
@@ -19,6 +19,9 @@ interface InspectorRailProps {
   recipe?: StudioRecipe;
   onJumpToFrame: (frame: number) => void;
   onAdoptSuggestedTrim: () => void;
+  onToggleLagAlign?: (episodeIndex: number, suggestedShift: number) => void;
+  onToggleSmooth?: (episodeIndex: number) => void;
+  onDeepVisualScan?: (episodeIndex: number) => Promise<void>;
 }
 
 const IS_MAC =
@@ -36,10 +39,28 @@ const SHORTCUTS: Array<[string, string, string, string]> = [
   [IS_MAC ? '⌘ + Z' : 'Ctrl + Z', IS_MAC ? '⌘ + Z' : 'Ctrl + Z', '撤销上一步操作', 'Undo last action'],
 ];
 
-export function InspectorRail({ sessionId, currentFrame = 0, cameras = [], episode, recipe, onJumpToFrame, onAdoptSuggestedTrim }: InspectorRailProps) {
+export function InspectorRail({
+  sessionId,
+  currentFrame = 0,
+  cameras = [],
+  episode,
+  recipe,
+  onJumpToFrame,
+  onAdoptSuggestedTrim,
+  onToggleLagAlign,
+  onToggleSmooth,
+  onDeepVisualScan,
+}: InspectorRailProps) {
   const { t } = useI18n();
   const [show3D, setShow3D] = useState(false);
+  const [scanningVisual, setScanningVisual] = useState(false);
   const m = episode.metrics;
+  const epKey = String(episode.episode_index);
+  const activeLagShift = recipe?.lag_shifts?.[epKey] ?? episode.lag_shift ?? 0;
+  const activeSmooth = Boolean(recipe?.smooth_configs?.[epKey] ?? episode.smooth_config);
+  const sparcScore = m?.sparc_score;
+  const lagFrames = m?.lag_frames ?? 0;
+  const sharpMed = m?.visual_sharpness_median;
   const eff = getEffectiveEpisodeStatus(episode, recipe);
   const idleRatio = m?.idle_ratio ?? 0;
   const idleHead = m?.idle_head_frames ?? 0;
@@ -140,14 +161,77 @@ export function InspectorRail({ sessionId, currentFrame = 0, cameras = [], episo
                     : t('正常', 'Normal')}
             </div>
           </div>
+          <div className="rounded bg-[var(--bg-panel)] p-2 border border-[var(--border-subtle)]">
+            <div className="text-[10px] text-[var(--fg-muted)]">{t('控制滞后 / SPARC', 'Lag / SPARC')}</div>
+            <div className={cn('mt-0.5 font-mono font-semibold', m?.lag_flagged ? 'text-[var(--warn)]' : 'text-[var(--fg-primary)]')}>
+              {m?.lag_flagged ? `${lagFrames}f` : '0f'} · {sparcScore != null ? sparcScore.toFixed(2) : '—'}
+            </div>
+          </div>
+          <div className="rounded bg-[var(--bg-panel)] p-2 border border-[var(--border-subtle)]">
+            <div className="text-[10px] text-[var(--fg-muted)]">{t('视觉锐度中位数', 'Sharpness Med')}</div>
+            <div className={cn(
+              'mt-0.5 font-mono font-semibold',
+              (m?.visual_blur_frames?.length ?? 0) > 0 ? 'text-[var(--warn)]' : 'text-[var(--fg-primary)]',
+            )}>
+              {sharpMed != null ? sharpMed.toFixed(1) : '—'}
+            </div>
+          </div>
         </div>
 
-        {hasSuggestedTrim && (
-          <Button variant="warning" size="sm" className="mt-2.5 w-full" onClick={onAdoptSuggestedTrim}>
-            <Scissors className="h-3.5 w-3.5" />
-            <span>{t(`一键采纳裁剪 [${m.suggested_trim_in}–${m.suggested_trim_out}]`, `Adopt Trim [${m.suggested_trim_in}–${m.suggested_trim_out}]`)}</span>
-          </Button>
-        )}
+        {/* v2.2 Single-Episode Non-Destructive Remedies & Deep Visual Scan */}
+        <div className="mt-2.5 space-y-1.5">
+          {hasSuggestedTrim && (
+            <Button variant="warning" size="sm" className="w-full" onClick={onAdoptSuggestedTrim}>
+              <Scissors className="h-3.5 w-3.5" />
+              <span>{t(`一键采纳裁剪 [${m.suggested_trim_in}–${m.suggested_trim_out}]`, `Adopt Trim [${m.suggested_trim_in}–${m.suggested_trim_out}]`)}</span>
+            </Button>
+          )}
+          <div className="grid grid-cols-2 gap-1.5">
+            {onToggleLagAlign && (m?.lag_flagged || activeLagShift !== 0) && (
+              <Button
+                variant={activeLagShift !== 0 ? 'default' : 'outline'}
+                size="xs"
+                onClick={() => onToggleLagAlign(episode.episode_index, m?.suggested_lag_shift || activeLagShift || 2)}
+                className="justify-center"
+              >
+                <Activity className="h-3 w-3" />
+                <span>{activeLagShift !== 0 ? t(`已对齐 ${activeLagShift}f`, `Aligned ${activeLagShift}f`) : t(`对齐滞后 ${lagFrames}f`, `Align ${lagFrames}f`)}</span>
+              </Button>
+            )}
+            {onToggleSmooth && (
+              <Button
+                variant={activeSmooth ? 'default' : 'outline'}
+                size="xs"
+                onClick={() => onToggleSmooth(episode.episode_index)}
+                className="justify-center"
+              >
+                <Waves className="h-3 w-3" />
+                <span>{activeSmooth ? t('已几何平滑 ✓', 'Smoothed ✓') : t('几何平滑', 'Geo Smooth')}</span>
+              </Button>
+            )}
+            {onDeepVisualScan && (
+              <Button
+                variant="outline"
+                size="xs"
+                disabled={scanningVisual}
+                onClick={() => {
+                  setScanningVisual(true);
+                  void onDeepVisualScan(episode.episode_index).finally(() => setScanningVisual(false));
+                }}
+                className="col-span-2 justify-center"
+              >
+                {scanningVisual ? <Loader2 className="h-3 w-3 animate-spin" /> : <Eye className="h-3 w-3" />}
+                <span>
+                  {scanningVisual
+                    ? t('深度视觉精扫中…', 'Deep Visual Scanning…')
+                    : m?.deep_visual_scanned
+                      ? t('重跑深度视觉精扫 (2 fps)', 'Re-run Deep Visual Scan (2 fps)')
+                      : t('深度视觉精扫 (2 fps · 抓瞬间遮挡)', 'Deep Visual Scan (2 fps)')}
+                </span>
+              </Button>
+            )}
+          </div>
+        </div>
       </div>
 
       {/* Diagnostic Issues List with Click-to-Jump */}
@@ -159,7 +243,7 @@ export function InspectorRail({ sessionId, currentFrame = 0, cameras = [], episo
         {episode.issues.length === 0 ? (
           <div className="flex items-center gap-2 rounded-lg border border-[var(--ok)]/25 bg-[var(--ok-soft)] p-2.5 text-xs text-[var(--ok)]">
             <CheckCircle2 className="h-4 w-4 shrink-0" />
-            <span>{t('全部 17 项体检规则通过，未发现异常。', 'All 17 quality checks passed with no issues.')}</span>
+            <span>{t('全部 23 项体检规则通过，未发现异常。', 'All 23 quality checks passed with no issues.')}</span>
           </div>
         ) : (
           <div className="space-y-1.5">

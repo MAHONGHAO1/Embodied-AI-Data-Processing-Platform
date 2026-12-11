@@ -1,9 +1,11 @@
 import { useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
+  Activity,
   ArrowLeft,
   ArrowRight,
   Check,
+  Eye,
   Loader2,
   Pause,
   Play,
@@ -11,6 +13,7 @@ import {
   Scissors,
   Trash2,
   Undo2,
+  Waves,
 } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { cn } from '../../lib/utils';
@@ -45,6 +48,9 @@ interface StepVideoReviewProps {
   onPlaybackRateChange: (rate: number) => void;
   onSetDecision: (decision: DecisionState, autoAdvance: boolean) => void;
   onAdoptSuggestedTrim: () => void;
+  onToggleLagAlign?: (episodeIndex: number, suggestedShift: number) => void;
+  onToggleSmooth?: (episodeIndex: number) => void;
+  onDeepVisualScan?: (episodeIndex: number) => Promise<void>;
   onClearTrim: () => void;
   onSetTrimIn: () => void;
   onSetTrimOut: () => void;
@@ -71,6 +77,9 @@ export function StepVideoReview({
   onPlaybackRateChange,
   onSetDecision,
   onAdoptSuggestedTrim,
+  onToggleLagAlign,
+  onToggleSmooth,
+  onDeepVisualScan,
   onClearTrim,
   onSetTrimIn,
   onSetTrimOut,
@@ -80,6 +89,7 @@ export function StepVideoReview({
   filteredEpisodesRef,
 }: StepVideoReviewProps) {
   const { lang, t } = useI18n();
+  const [scanningVisual, setScanningVisual] = useState(false);
   const [filterMode, setFilterMode] = useState<'issues' | 'all'>(
     initialFilter === 'all' || initialFilter === 'good' ? 'all' : 'issues',
   );
@@ -329,8 +339,8 @@ export function StepVideoReview({
         <main className="flex min-w-0 flex-1 flex-col overflow-y-auto p-3 sm:p-5 gap-3">
           {episodeDetail ? (
             <>
-              {/* Ultra-Concise Single Status Strip */}
-              <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-3.5 py-2 text-xs">
+              {/* Ultra-Concise Single Status Strip + v2.2 Remedies */}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-3.5 py-2 text-xs">
                 <div className="flex items-center gap-2 min-w-0">
                   <span className="font-mono font-bold text-[var(--fg-primary)] shrink-0">
                     #{episodeDetail.episode_index}
@@ -338,14 +348,59 @@ export function StepVideoReview({
                   <span className="h-3 w-px bg-[var(--border-subtle)] shrink-0" />
                   <span className="truncate font-medium text-[var(--fg-secondary)]">{primaryTag}</span>
                 </div>
-                <span className="shrink-0 font-mono font-bold text-[var(--fg-primary)]">
-                  {(() => {
-                    const effScore = getEffectiveEpisodeStatus(episodeDetail, session.recipe).score;
-                    return effScore > episodeDetail.score
-                      ? `${episodeDetail.score} → ${effScore} ${t('分', 'pts')}`
-                      : `${effScore} ${t('分', 'pts')}`;
-                  })()}
-                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {onToggleLagAlign && (episodeDetail.metrics?.lag_flagged || (session.recipe.lag_shifts?.[String(episodeDetail.episode_index)] ?? 0) !== 0) && (
+                    <Button
+                      variant={(session.recipe.lag_shifts?.[String(episodeDetail.episode_index)] ?? 0) !== 0 ? 'default' : 'outline'}
+                      size="xs"
+                      onClick={() =>
+                        onToggleLagAlign(
+                          episodeDetail.episode_index,
+                          episodeDetail.metrics?.suggested_lag_shift || session.recipe.lag_shifts?.[String(episodeDetail.episode_index)] || 2,
+                        )
+                      }
+                    >
+                      <Activity className="h-3 w-3" />
+                      <span>
+                        {(session.recipe.lag_shifts?.[String(episodeDetail.episode_index)] ?? 0) !== 0
+                          ? t('已对齐滞后', 'Lag Aligned')
+                          : t(`对齐滞后 ${episodeDetail.metrics?.lag_frames ?? 0}f`, `Align ${episodeDetail.metrics?.lag_frames ?? 0}f`)}
+                      </span>
+                    </Button>
+                  )}
+                  {onToggleSmooth && (
+                    <Button
+                      variant={session.recipe.smooth_configs?.[String(episodeDetail.episode_index)] ? 'default' : 'outline'}
+                      size="xs"
+                      onClick={() => onToggleSmooth(episodeDetail.episode_index)}
+                    >
+                      <Waves className="h-3 w-3" />
+                      <span>{session.recipe.smooth_configs?.[String(episodeDetail.episode_index)] ? t('已平滑 ✓', 'Smoothed ✓') : t('几何平滑', 'Geo Smooth')}</span>
+                    </Button>
+                  )}
+                  {onDeepVisualScan && (
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      disabled={scanningVisual}
+                      onClick={() => {
+                        setScanningVisual(true);
+                        void onDeepVisualScan(episodeDetail.episode_index).finally(() => setScanningVisual(false));
+                      }}
+                    >
+                      {scanningVisual ? <Loader2 className="h-3 w-3 animate-spin" /> : <Eye className="h-3 w-3" />}
+                      <span>{scanningVisual ? t('精扫中…', 'Scanning…') : t('视觉精扫', 'Visual Scan')}</span>
+                    </Button>
+                  )}
+                  <span className="shrink-0 font-mono font-bold text-[var(--fg-primary)] pl-1">
+                    {(() => {
+                      const effScore = getEffectiveEpisodeStatus(episodeDetail, session.recipe).score;
+                      return effScore > episodeDetail.score
+                        ? `${episodeDetail.score} → ${effScore} ${t('分', 'pts')}`
+                        : `${effScore} ${t('分', 'pts')}`;
+                    })()}
+                  </span>
+                </div>
               </div>
 
               {/* Video Viewport */}

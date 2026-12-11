@@ -92,6 +92,10 @@ def start_stage2_scan(session: StudioSession, indices: list[int]) -> None:
         new_video_issues: list[dict[str, Any]] = []
         all_blackout: list[int] = []
         all_freeze: list[dict[str, Any]] = []
+        all_blur: list[int] = []
+        all_exposure: list[int] = []
+        all_occlusion: list[int] = []
+        sharpness_vals: list[float] = []
         cam_frame_counts: list[int] = []
 
         for cam in session.cameras:
@@ -108,7 +112,7 @@ def start_stage2_scan(session: StudioSession, indices: list[int]) -> None:
                     fps=session.fps,
                     has_robot_motion=has_motion,
                     state_matrix=state_mat,
-                    sample_count=8,
+                    sample_count=12,
                 )
             else:
                 seg = cam_segments.get(cam) or {}
@@ -121,7 +125,7 @@ def start_stage2_scan(session: StudioSession, indices: list[int]) -> None:
                     segment_end=float(seg["to_timestamp"]) if seg.get("to_timestamp") is not None else None,
                     has_robot_motion=has_motion,
                     state_matrix=state_mat,
-                    sample_count=8,
+                    sample_count=12,
                 )
             fc = int(res.get("frame_count") or 0)
             if fc > 0:
@@ -129,11 +133,20 @@ def start_stage2_scan(session: StudioSession, indices: list[int]) -> None:
             new_video_issues.extend(res["issues"])
             all_blackout.extend(res["blackout_frames"])
             all_freeze.extend(res["freeze_runs"])
+            all_blur.extend(res.get("blur_frames") or [])
+            all_exposure.extend(res.get("exposure_frames") or [])
+            all_occlusion.extend(res.get("occlusion_frames") or [])
+            if res.get("sharpness_median") is not None:
+                sharpness_vals.append(float(res["sharpness_median"]))
 
         return ep_idx, {
             "video_issues": new_video_issues,
             "blackout_frames": sorted(set(all_blackout)),
             "freeze_runs": all_freeze,
+            "blur_frames": sorted(set(all_blur)),
+            "exposure_frames": sorted(set(all_exposure)),
+            "occlusion_frames": sorted(set(all_occlusion)),
+            "sharpness_median": round(float(np.median(sharpness_vals)), 2) if sharpness_vals else None,
             "min_cam_frames": min(cam_frame_counts) if cam_frame_counts else None,
         }
 
@@ -155,7 +168,7 @@ def start_stage2_scan(session: StudioSession, indices: list[int]) -> None:
                 base_issues = [
                     item
                     for item in ep["issues"]
-                    if not item["rule"].startswith("video_") and item["rule"] != "camera_blackout_or_freeze"
+                    if not item["rule"].startswith(("video_", "visual_")) and item["rule"] != "camera_blackout_or_freeze"
                 ]
                 merged_issues = base_issues + result["video_issues"]
                 min_cam_f = result.get("min_cam_frames")
@@ -172,6 +185,10 @@ def start_stage2_scan(session: StudioSession, indices: list[int]) -> None:
                     **ep["metrics"],
                     "camera_blackout_frames": result["blackout_frames"],
                     "camera_freeze_runs": result["freeze_runs"],
+                    "visual_blur_frames": result.get("blur_frames") or [],
+                    "visual_exposure_frames": result.get("exposure_frames") or [],
+                    "visual_occlusion_frames": result.get("occlusion_frames") or [],
+                    "visual_sharpness_median": result.get("sharpness_median"),
                     **extra_min,
                 }
                 score, grade = compute_quality_score(merged_issues, metrics)

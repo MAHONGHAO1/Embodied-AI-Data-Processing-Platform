@@ -5,7 +5,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../componen
 import { cn } from '../../lib/utils';
 import { studioApi } from '../api';
 import { useI18n } from '../i18n';
-import type { StudioSettings, StudioSettingsResponse } from '../types';
+import type { RobotProfileItem, StudioSettings, StudioSettingsResponse } from '../types';
 import { DirectoryBrowserModal } from './DirectoryBrowserModal';
 import { SettingsAdvancedTab } from './SettingsAdvancedTab';
 import { SettingsGeneralTab } from './SettingsGeneralTab';
@@ -35,6 +35,7 @@ export function SettingsModal({
   const [saving, setSaving] = useState(false);
   const [clearing, setClearing] = useState(false);
   const [data, setData] = useState<StudioSettingsResponse | null>(null);
+  const [robotProfiles, setRobotProfiles] = useState<RobotProfileItem[]>([]);
   const [draft, setDraft] = useState<StudioSettings | null>(null);
   const [hfTokenInput, setHfTokenInput] = useState('');
   const [vlmKeyInput, setVlmKeyInput] = useState('');
@@ -52,11 +53,11 @@ export function SettingsModal({
     setNotice('');
     setHfTokenInput('');
     setVlmKeyInput('');
-    studioApi
-      .getSettings()
-      .then((res) => {
+    Promise.all([studioApi.getSettings(), studioApi.robotProfiles().catch(() => ({ profiles: [] }))])
+      .then(([res, rp]) => {
         if (!alive) return;
         setData(res);
+        setRobotProfiles(rp.profiles || []);
         setDraft(res.settings);
         setMinFramesInput(String(res.settings.default_min_frames ?? 16));
       })
@@ -138,6 +139,7 @@ export function SettingsModal({
         video_crf: draft.video_crf,
         default_export_dir: draft.default_export_dir,
         inspect_profile: draft.inspect_profile,
+        robot_profile: draft.robot_profile || 'auto',
         default_min_frames: parsedMinFrames,
         idle_trim_sensitivity: draft.idle_trim_sensitivity,
         hf_endpoint: draft.hf_endpoint.trim(),
@@ -298,6 +300,7 @@ export function SettingsModal({
                     draft={draft}
                     setDraft={setDraft}
                     hw={data?.hardware}
+                    robotProfiles={robotProfiles}
                     minFramesInput={minFramesInput}
                     setMinFramesInput={setMinFramesInput}
                     browseEnabled={browseEnabled}

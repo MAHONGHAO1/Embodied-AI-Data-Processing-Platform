@@ -34,7 +34,7 @@ export function StepInspectScoreCard({
   return (
     <section className="lg:col-span-5 flex flex-col justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-5 shadow-2xs">
       <div className="flex items-center justify-between gap-2">
-        <h2 className="text-sm font-bold text-[var(--fg-primary)]">{t('三项核心质检评分', 'Core Quality Dimensions')}</h2>
+        <h2 className="text-sm font-bold text-[var(--fg-primary)]">{t('四维具身数据健康评分', '4D Embodied Quality Score')}</h2>
         <span className="rounded-md bg-[var(--bg-muted)] px-2 py-0.5 font-mono text-[11px] text-[var(--fg-secondary)]">
           {formatVersion}
         </span>
