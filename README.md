@@ -1,6 +1,6 @@
 # RoboData
 
-A local, zero-copy dataset inspector, trimmer, and LeRobot v3.0 exporter for robotics and VLA teams.
+Inspect, repair, trim, and merge robot teleoperation datasets locally before burning GPU time on training.
 
 **English** | [中文](README.zh-CN.md)
 
@@ -8,200 +8,155 @@ A local, zero-copy dataset inspector, trimmer, and LeRobot v3.0 exporter for rob
 [![PyPI](https://img.shields.io/pypi/v/robodata-workbench.svg)](https://pypi.org/project/robodata-workbench/)
 [![Python 3.10–3.12](https://img.shields.io/badge/python-3.10--3.12-blue.svg)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Demo](https://img.shields.io/badge/demo-mahonghao1.github.io%2Frobodata-1677ff.svg)](https://mahonghao1.github.io/robodata/)
+[![Live Page](https://img.shields.io/badge/page-mahonghao1.github.io%2Frobodata-1677ff.svg)](https://mahonghao1.github.io/robodata/)
 
-![RoboData Studio real SO-101 10-second workflow](docs/assets/studio-demo-en.gif)
+![RoboData Studio opening a real SO-101 dual-camera sample](docs/assets/studio-demo-en.gif)
 
-RoboData sits between raw robot teleoperation capture and policy training. It opens **LeRobot v2/v3**, **HuggingFace Hub**, **HDF5**, **RLDS (Open X-Embodiment `.tfrecord`)**, **ROS 2 `.mcap`**, and **ROS 1 `.bag`** datasets strictly read-only, runs **17 quality checks + Layer-3 task outcome triage**, provides synced multi-camera review up to `5x` speed, and exports clean **LeRobot v3.0** datasets with recomputed statistics.
+If you train ACT, Diffusion Policy, or VLAs on real teleop data, you probably waste a lot of hours finding out *after* training that a few recordings had frozen cameras, single-frame encoder glitches, long idle pauses at the start/end, or mismatched MP4 timestamps (`FrameTimestampError`).
+
+RoboData opens **LeRobot v2/v3**, **HuggingFace repos**, **HDF5**, **RLDS (`.tfrecord`)**, **ROS 2 `.mcap`**, and **ROS 1 `.bag`** strictly read-only on your machine, flags bad episodes automatically, helps you rescue fixable ones instead of blindly tossing half your dataset, and exports clean **LeRobot v3.0 / v2.1 / ALOHA HDF5** with recomputed stats.
 
 ```text
-  Capture (LeRobot / HDF5 / RLDS / MCAP / ROS1 .bag) ──▶ RoboData (Inspect · Rescue · Trim · Split · Merge) ──▶ Train (LeRobot / OpenPI / ACT / Diffusion)
+Raw logs (LeRobot / HDF5 / RLDS / MCAP / ROS 1 .bag)  ──▶  RoboData (read-only)  ──▶  Clean export (v3.0 / v2.1 / HDF5)
 ```
 
 ---
 
-## Highlights
-
-- **Zero-copy, read-only 6-format open**: Inspect local LeRobot v2/v3 folders, HuggingFace repos, episode or per-frame `.hdf5` directories, pure-Python **RLDS (`.tfrecord` / `.tfrecord.gz`, no TensorFlow required)**, pure-Python **ROS 2 `.mcap`**, and pure-Python **ROS 1 `.bag` (no ROS 1 required; recovers unindexed crashed bags)** without modifying source files.
-- **Non-destructive triage, spike repair, tail alignment & Layer-3 outcome triage**: Scores every episode `0–100` across 17 deterministic/teleop rules, **Layer-3 task outcome triage** (`aborted_short`, `missed_grasp`, `tail_frantic_retry`, `terminal_pose_outlier`), and Layer-4 distribution insights. Safely interpolates isolated 1-frame encoder spikes, aligns camera/tabular tail-frame shortfalls in 1 click, and guards mass-drops (`dropBad` off by default, confirmation required at `≥ 20%`).
-- **Bilingual (`EN / 中文`) guided 4-step UI + 1-click Pro Mode**: Auto-detects browser locale (`?lang=en|zh` override) and ships pre-compiled inside the Python wheel (no Node.js). Review native-aspect multi-camera video (`4:3 / 16:9 / 3:4`, `0.5x–5x` speed, 1-click solo zoom) or switch to Pro Mode for 60fps `uPlot` joint/action waveforms and keyboard NLE shortcuts (`↑/↓`, `Space`, `←/→`, `1/2/4/5`, `[`/`]`, `A`, `C`, `K`, `X`, `Ctrl+Z`).
-- **Task relabeling & subtask splitting**: Edit instructions inline or in batch, and press `C` at the playhead to split long episodes into subtasks (exportable as independent episodes or continuous trajectories with dense per-frame `task_index`).
-- **Safe multi-batch merge (`robodata merge`)**: Remaps mismatched camera keys, blocks FPS/DoF mismatches before writing, and defaults to `safe_sharded` hardlinked MP4 shards to prevent `FrameTimestampError` (`lerobot#5576`, `#3177`).
-- **Training-ready multi-format export, Transform Toolbox & Adaptive GPU/Multiprocess Acceleration (`v1.6.2–v1.8.0`)**: Recomputes full `meta/stats.json` (`min/max/mean/std/q01/q99` + online RGB), enforces `min_frames`, verifies PTS tolerances, supports **LeRobot v3.0 / LeRobot v2.1 / ALOHA HDF5** exports with non-destructive FPS resampling, resize/center-crop, `deg↔rad` unit conversion, `abs↔delta` actions, 4-mode GPU/multiprocess/compat acceleration, Global Settings Center, and sequential multi-folder **Batch Queue Pipeline** with shareable JSON templates.
-- **3D Spatial Trajectory, Depth Colormap, Asset Catalog & Pluggable VLM AI Assistant (`v1.9.0–v2.0.0`)**: Interactive zero-Three.js 3D EEF/PCA trajectory canvas synced to playback + pure-NumPy Turbo/Inferno depth colormaps; persistent local/NAS **Asset Library** with automatic `QUALITY_REPORT.json` parent→child data lineage; and an OpenAI-compatible **Pluggable VLM Assistant** (Ollama / vLLM / Qwen-VL / Gemini) using 2×2 keyframe montages for outcome verification, undoable auto-segmentation, and bilingual semantic search with graceful offline fallback.
-
----
-
-## Quickstart
+## Try it in 30 seconds
 
 ```bash
-# Install CLI + Studio web workbench + HDF5 & ROS 2 MCAP support
 pip install "robodata-workbench[all]"
+robodata open demo             # opens a bundled 2.16 MB real SO-101 sample offline
+robodata open /path/to/data    # opens your local folder read-only (never edits source files)
+```
 
-# Launch immediately offline with the bundled real SO-101 dual-camera sample (2.16 MB, Apache-2.0)
-robodata open demo
+Merge multi-day LeRobot captures without hitting timestamp errors (`lerobot#5576`, `#3177`):
 
-# Open any local LeRobot v2/v3 directory, .hdf5, or ROS 2 .mcap (read-only)
-robodata open /path/to/dataset_or_mcap
-
-# Merge multi-day datasets safely without FrameTimestampError (#5576 / #3177)
+```bash
 robodata merge ./day1_am ./day2_pm -o ./merged_v3 \
   --camera-remap 1:observation.images.cam_top=observation.images.cam_high \
   --min-frames 16 --val-ratio 0.1
-
-# Open or gate a HuggingFace dataset directly
-robodata open --hf-repo lerobot/aloha_static_coffee
-robodata check --hf-repo lerobot/svla_so101_pickplace --max-episodes 5
 ```
 
 <details>
-<summary>Optional install tiers & clean upgrade</summary>
+<summary>Smaller installs &amp; clean upgrade</summary>
 
-- `pip install robodata-workbench` — CLI quality gate only (`numpy`, `pandas`, `pyarrow`, `av`, `requests`, `pillow`)
-- `pip install "robodata-workbench[web]"` — CLI + Studio web workbench
+- `pip install robodata-workbench` — CLI checks only
+- `pip install "robodata-workbench[web]"` — CLI + browser Studio UI (pre-built, no Node.js needed)
 - `pip install "robodata-workbench[formats]"` — adds pure-Python `h5py`, `mcap`, and `mcap-ros2-support`
-- `pip install "robodata-workbench[all]"` — everything included
+- `pip install "robodata-workbench[all]"` — everything
 
-**Clean upgrade (recommended, zero leftover old files, no Node.js required):**
+Clean upgrade (keeps your `exports/` untouched and drops stale UI caches automatically):
 
 ```bash
 pip install --upgrade --force-reinstall --no-cache-dir "robodata-workbench[all]"
-# Or run the cross-platform helper script:
-# Windows PowerShell: .\scripts\upgrade.ps1
-# macOS / Linux:      bash scripts/upgrade.sh
 ```
-
-`pip` removes the entire previous package before installing the new wheel, and RoboData automatically clears stale runtime caches (`studio_mappings/`, `studio_recipes/`, `hdf5_index/`, `studio_recent.json`) on version change while **never touching your exported datasets in `exports/`**.
-
-If you previously ran from a `git clone` source checkout, either move your `work/exports/` out and switch to PyPI, or rebuild the frontend after pulling (`git pull && uv sync --locked --all-extras && (cd frontend && npm ci && npm run build)`).
 
 </details>
 
 ---
 
-## Benchmarks
+## Does cleaning actually beat just dropping bad episodes?
 
-### 1. 3D MuJoCo Bimanual ALOHA & Real Physical SO-101 Ablation ([docs/ABLATION_3D_ALOHA_SO101.md](docs/ABLATION_3D_ALOHA_SO101.md))
+That's the fair question. Instead of only comparing against raw corrupted data, we also tested a **Fair Drop-Only baseline (Arm D)** that trims the exact same idle regions and simply deletes every episode with an encoder spike, camera tail mismatch, or hard fault.
 
-Evaluating RoboData's non-destructive pipeline (`repair_all_spikes` → `align_tail_mismatches` → `adopt_all_trims` → `drop_below_score < 76`, **zero ground-truth labels → 100.0% F1 on unrecoverable faults and 100% rescue of all 25 spike/tail-shortfall episodes**) with identical `SpatialSoftmax ConvResNet + Transformer ACT-Chunking` policies (seed `42`, RTX 3060):
+All policies below are **unmodified official HuggingFace LeRobot** implementations (`ACTPolicy` / `DiffusionPolicy`). RoboData ran with **zero ground-truth fault labels** (benchmarked with `v1.6.1`, using the same 17 deterministic rules and rescue actions shipped in `v2.0.1`).
 
-- **3D Closed-Loop MuJoCo 14-DoF Bimanual ALOHA (`gym_aloha/AlohaTransferCube-v0`, 50 fixed 3D cube-pose seeds)**:
+### 1. 3D Bimanual ALOHA — 3 Seeds (`ACTPolicy`, `480×640`, NVIDIA L4)
 
-| Training Arm | Train Ep / Frames | 3D Cube Lift | Bimanual Handover | Full Transfer | Joint Accel RMS |
-| :--- | ---: | ---: | ---: | ---: | ---: |
-| **Arm A — Raw Dirty 3D Teleop** | 56 / 24,000 | 16.0% | 10.0% | 0.0% | 31.52 rad/s² |
-| **Arm B — RoboData v1.6 Auto-Cleaned** | **40 / 16,024** | **42.0% (+26.0 pp, 2.6×)** | **36.0% (+26.0 pp, 3.6×)** | **2.0% (+2.0 pp)** | **7.81 rad/s² (-75%)** |
-| **Arm C — Untrimmed Clean Reference** | 40 / 16,000 | 30.0% | 28.0% | 10.0% | 8.12 rad/s² |
+3 training seeds (`42, 102, 202`) × 4 arms × 20,000 steps, evaluated every 5k steps on **50 fixed 3D cube poses** (`N = 150` rollouts per arm per checkpoint; `N = 600` across 5k–20k). Zero-label fault detection hit **100% F1** (`16/16`, `0` false positives) and rescued `8/8` spikes + `6/6` tail shortfalls in `36.8 s`.
 
-- **Real Physical 6-DoF SO-101 Dual-Camera Hardware (`lerobot/svla_so101_pickplace`, 10 untouched real-robot test episodes)**: Held-out chunk L1 error dropped **`4.301° → 3.709° (-13.8%)`**, `p99` worst-case joint spike error dropped **`31.424° → 27.097° (-4.33°)`**, and predicted trajectory acceleration RMS fell **`-51.9%`** (`2,814.1 → 1,354.9 deg/s²`).
+![Same-seed 3D ALOHA 2x2 closed-loop comparison on held-out pose #1042](docs/assets/aloha-3d-2x2-eval1042.gif)
 
-![3D Bimanual ALOHA & Real SO-101 Ablation Chart](docs/assets/ablation-3d-aloha-chart.png)
+| Arm | Train Eps | Peak Full Transfer (5k–20k) | By Seed (`42 / 102 / 202`) | Avg 5k–20k (`N=600`) | Matched 10k | Action Accel RMS ↓ |
+| :--- | ---: | ---: | :---: | ---: | ---: | ---: |
+| **A · Raw dirty** | 56 | 20.0% ± 3.5% | `22% / 22% / 16%` | 11.8% | 12.0% | 45.1 rad/s² |
+| **D · Drop-only** | 26 | 42.0% ± 10.0% | `42% / 32% / 52%` | 30.8% | 28.7% | 37.3 rad/s² |
+| **B · RoboData (auto-rescue)** | **40** | **48.0% ± 10.0%** | **`48% / 38% / 58%`** | **39.2%** | **42.0%** | **37.9 rad/s²** |
+| **C · Clean ceiling** | 40 | 56.0% ± 12.0% | `56% / 44% / 68%` | 48.7% | 51.3% | 35.5 rad/s² |
 
-<details>
-<summary>Same-seed 3D MuJoCo closed-loop rollout comparison (Seed #1003: Arm A Dirty vs Arm B Cleaned)</summary>
+- **vs. Raw dirty**: `2.40×` peak transfer (`+28.0 pp`, Wilcoxon `p = 9.61e-8`) and `3.31×` across all checkpoints (`p = 3.54e-28`).
+- **vs. Drop-only**: beat dropping on **all 3 seeds by +6.0 pp** at peak (`p = 0.208` at `N=150`), by **`+8.3 pp` across all checkpoints** (`N=600`, `p = 4.64e-4`), and by **`+13.3 pp` at 10k steps** (`p = 0.0039`). Rescuing those 14 fixable episodes saves both data and convergence speed.
+- **vs. Clean ceiling**: recovered **85.7%** of clean-data peak performance (`p = 0.077`, no statistically significant gap at peak).
 
-![Arm A Dirty vs Arm B Cleaned 3D ALOHA Rollout](docs/assets/ablation-3d-aloha-rollout.gif)
+![3-seed 3D Bimanual ALOHA learning curve, peak success, and smoothness](docs/assets/aloha-3d-3seed-benchmark.png)
 
-</details>
+### 2. 2D PushT (`DiffusionPolicy`, 50 fixed seeds, T4)
 
-### 2. Closed-Loop 2D PushT Diffusion Policy Ablation ([docs/ABLATION_PUSHT.md](docs/ABLATION_PUSHT.md))
+Same 4-arm setup, 20k steps (`seed 42`, `0` false positives, `45` spikes + `24` tail mismatches rescued). RoboData reached **69.3%** mean max IoU at 15k (`67.8%` at 20k, `88.4%` of the clean ceiling) with smoother control (`599.5` vs `616.3` raw and `660.5` drop-only).
 
-Starting from `lerobot/pusht` with injected teleoperation faults (27.2% frozen/spike/high-jerk/blackout episodes + 70 head/tail idle zones), two clicks in RoboData (`drop_below_score < 80` + `adopt_all_trims`, **6.81 s**, zero ground-truth labels → **98.1% precision / 92.9% recall / 95.4% F1**) trained identical **Visual DDIM Diffusion Policies** (seed `42`, 5,000 steps, RTX 3060) evaluated across **50 fixed `gym-pusht/PushT-v0` seeds**:
+![2D PushT 4-arm DiffusionPolicy benchmark](docs/assets/pusht-2d-benchmark.png)
 
-| Training Arm | Train Ep / Frames | Success Rate (50 seeds) | Mean Max Coverage | Eval Action Jerk |
-| :--- | ---: | ---: | ---: | ---: |
-| **Arm A — Raw Dirty Teleop** | 206 / 28,730 | 0.0% | 12.5% | 15.27 px/s² |
-| **Arm B — RoboData Auto-Cleaned** | 153 / 19,484 | **14.0% (+14.0 pp)** | **58.8% (+46.3 pp, 4.7×)** | **6.72 px/s² (-56%)** |
-| **Arm C — Clean `lerobot/pusht` Reference** | 206 / 25,650 | 10.0% | 57.1% | 7.07 px/s² |
+### 3. Real 6-DoF SO-101 (`ACTPolicy`, `480×640` dual-cam, 10 held-out episodes)
 
-![PushT Closed-Loop Ablation Chart](docs/assets/ablation-pusht-chart.png)
+Zero-label curation got **93.3% F1** (`TP=14, FP=0, FN=2`) and rescued `11` spikes + `6` tail shortfalls. At 8k steps on 10 untouched real episodes, RoboData beat **Drop-Only on all 4 metrics** (`L1 4.59° vs 4.80°`, `RMSE 7.67° vs 8.09°`, `p99 29.17° vs 31.27°`, `accel 492.6 vs 504.2 deg/s²`) and lowered tail errors vs. **Raw Dirty** (`RMSE 7.67° vs 7.81°`, `p99 29.17° vs 30.58°`).
 
-<details>
-<summary>Same-seed closed-loop rollout comparison (Seed #1039: Arm A Dirty vs Arm B Cleaned)</summary>
+> **Honest note:** Raw dirty data scored `4.40°` on open-loop mean L1 (close to clean's `4.32°`), because L1 behaves like a median and shrugs off rare spikes. Those same spikes still show up in `RMSE` / `p99` and blow up in closed-loop rollouts like ALOHA above.
 
-![Arm A Dirty vs Arm B Cleaned Rollout](docs/assets/ablation-pusht-rollout.gif)
+![Real SO-101 4-arm ACTPolicy benchmark](docs/assets/so101-real-benchmark.png)
 
-</details>
+### 4. Format conversion speed (`640×480` → LeRobot v3.0, Colab L4)
 
-### Scale & Public Dataset Audits
+| Input format | Throughput | Wall time | Max PTS drift | `LeRobotDataset` check |
+| :--- | ---: | ---: | ---: | :---: |
+| ALOHA HDF5 (dual-cam) | 58.6 img/s | 13.66 s | 0.000 s | Pass (`len=400`) |
+| RLDS (`.tfrecord.gz`) | 50.3 img/s | 7.95 s | 0.000 s | Pass (`len=400`) |
+| ROS 2 `.mcap` | 48.6 img/s | 8.22 s | 0.000 s | Pass (`len=400`) |
+| ROS 1 `.bag` (`bz2`) | 62.1 img/s | 6.44 s | 0.000 s | Pass (`len=400`) |
 
-- **9 pinned HuggingFace LeRobot v3.0 datasets ([docs/PUBLIC_STUDIO_AUDIT.md](docs/PUBLIC_STUDIO_AUDIT.md))**: `389 episodes / 84,566 frames` all opened zero-copy in **`< 500 ms`** (max `478 ms`); **21.3% (83/389)** had trimmable idle frames (including `13.8%` in `lerobot/svla_so101_pickplace` and `47.6%` in a community SO-101 set), alongside real camera blackouts and tactile spikes.
-- **1,000-episode stress test ([docs/UX_QA_REPORT_V120.md](docs/UX_QA_REPORT_V120.md))**: `1,000 episodes / 100k frames` loaded in **`1.43 s`**, **`+38.3 MB` RSS**, **`0.12 ms`** episode switch. Verified in CI on **Windows, macOS Apple Silicon (ARM64), and Ubuntu**.
+**Reproduce it yourself:** [Full stats & CIs](docs/BENCHMARKS_CLOUD.md) · [![Open ALOHA Notebook](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/blob/main/notebooks/colab_01_aloha_and_export_bench.ipynb) · [PushT notebook](https://colab.research.google.com/github/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/blob/main/notebooks/colab_02_pusht_diffusion.ipynb) · [SO-101 notebook](https://colab.research.google.com/github/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/blob/main/notebooks/colab_03_so101_real_vla.ipynb)
 
 ---
 
-## Architecture & Quality Checks
+## What it does
 
-```mermaid
-flowchart LR
-    subgraph Sources["Read-Only Inputs"]
-        S1["LeRobot v2/v3 & HF Hub"]
-        S2["HDF5 · RLDS (.tfrecord)"]
-        S3["ROS 2 .mcap · ROS 1 .bag"]
-    end
+- **Opens 6 formats read-only, without heavy runtimes.** LeRobot v2/v3, HuggingFace Hub repos, HDF5 (episode or per-frame), pure-Python RLDS (no TensorFlow), pure-Python ROS 2 `.mcap`, and pure-Python ROS 1 `.bag` (no ROS 1 install, and recovers unindexed crashed bags).
+- **Fixes what's worth saving.** Runs 17 deterministic/teleop checks plus basic outcome triage (aborted runs, missed grasps, terminal-pose outliers). Linearly patches isolated 1-frame spikes, trims tail-frame mismatches between cameras and joint logs, cuts leading/trailing idle dead-zones, and asks before dropping `≥ 20%` of a set.
+- **Fast browser review (`EN / 中文`).** Guided 4-step view for quick cleanup, or switch to Pro Mode for `0.5x–5x` native-ratio multi-cam playback, 60 fps `uPlot` joint curves, interactive 3D EEF/PCA trajectories, Turbo/Inferno depth colormaps, keyboard trimming, and `C`-key subtask splitting.
+- **Clean export, transforms & safe merging.** Export to **LeRobot v3.0**, **LeRobot v2.1**, or **ALOHA HDF5** with recomputed `meta/stats.json` (including `q01/q99` and online RGB stats), FPS resampling, resize/crop, `deg ↔ rad`, `abs ↔ delta`, batch queue templates, and `safe_sharded` merging to avoid `FrameTimestampError`.
+- **Optional catalog & VLM helper.** Index datasets across local drives or a NAS with parent → child lineage from `QUALITY_REPORT.json`. Hook up any OpenAI-compatible vision model (local Ollama/vLLM or Qwen-VL/Gemini) for 2×2 keyframe triage, subtask hints, and text search — or leave it unconfigured and stay 100% offline.
 
-    subgraph Backend["Local Engine (Python · FastAPI)"]
-        B1["Format Sniffer & Schema Mapper"]
-        B2["Stage-1 Columnar Scan (PyArrow + NumPy)"]
-        B3["Stage-2 Async Video Scan (ThreadPool + PyAV + SSE)"]
-        B4["Curation, Merge & Stats Engine"]
-        B1 --> B2 --> B4
-        B1 --> B3 --> B4
-    end
+---
 
-    subgraph Frontend["Bundled UI (React 19 · Vite · Tailwind v4)"]
-        F1["4-Step Guided Flow & 17-Rule Board"]
-        F2["Pro Mode (uPlot · TanStack Virtual · Shortcuts)"]
-        F3["Native-Ratio Multi-Cam Player (+ PyAV Fallback)"]
-    end
+## How it fits next to other tools
 
-    subgraph Outputs["Deliverables"]
-        O1["LeRobot v3.0 (Hardlink Logical / Physical)"]
-        O2["Recomputed meta/stats.json + PTS Check"]
-        O3["HTML Report · JUnit / SARIF CI"]
-    end
+| | Ad-hoc scripts | LeRobot CLI | Cloud platforms | **RoboData (MIT)** |
+| :--- | :--- | :--- | :--- | :--- |
+| Where data lives | Local | Local | Uploaded to cloud | **Local, read-only on source** |
+| Formats | Whatever you wrote | LeRobot only | Vendor-dependent | **LeRobot v2/v3, HF, HDF5, RLDS, MCAP, ROS 1 bag** |
+| Triage & repair | Manual spot checks | Basic schema | Web player | **17 rules + spike/tail rescue + `0.5x–5x` UI** |
+| Multi-day merge | Fragile | Can hit `#5576/#3177` | Platform export | **`safe_sharded` merge + fresh `stats.json`** |
 
-    Sources --> Backend
-    Backend <-->|"REST · SSE · HTTP Range"| Frontend
-    Backend --> Outputs
-```
+**Current limits:** RoboData is a single-machine desktop/localhost tool (no hosted multi-user server — share JSON recipes or exported folders via Git/NAS). Tested on **Python 3.10–3.12** across Windows, macOS (Apple Silicon), and Ubuntu/SSH.
 
-- **Backend (`Python 3.10–3.12`, `FastAPI`, `PyArrow`, `NumPy`, `PyAV`, `h5py`, `mcap`)**: Stage 1 scans Parquet/metadata column-wise for `<500 ms` open; Stage 2 runs video demux/PTS and blackout/freeze checks asynchronously over SSE. Serves MP4s via HTTP Range with automatic PyAV JPEG fallback for unsupported codecs or headless SSH. Logical export uses hardlinks (`~0.2s`, with cross-device copy fallback).
-- **Frontend (`React 19`, `TypeScript`, `Vite 6`, `Tailwind v4`, `Radix UI`, `TanStack Virtual`, `uPlot`)**: Pre-built into `robodata/_frontend_dist/` inside the wheel. Virtualized lists and Canvas waveforms keep 1,000+ episodes responsive; multi-cam playback preserves native camera aspect ratios with a `0.5x–5x` rAF clock.
+---
 
-### 17 Quality Checks (`RULE_VERSION = 1.0.0`)
+<details>
+<summary>17 built-in quality checks (<code>RULE_VERSION = 1.0.0</code>)</summary>
 
-| Category | Rules | Catches |
-| :--- | :--- | :--- |
-| **Tabular & Timing (8)** | `required_fields`, `row_count`, `episode_identity`, `vector_shape`, `numeric_finite`, `frame_index`, `timestamp_monotonic`, `timestamp_interval` | Missing columns, row mismatch, bad dims, `NaN`/`Inf`, frame gaps, backward/duplicate timestamps, `1/fps` drift |
-| **Physical Signals (2)** | `signal_non_static`, `signal_step_spike` | Frozen encoders / empty recordings, single-frame joint or tactile impulse glitches |
-| **Video Integrity (3 / cam)** | `video_decode`, `video_frame_count`, `video_timestamp_mapping` | Corrupt/missing MP4s, frame-count mismatch vs Parquet, PTS drift exceeding `max(1e-5, 0.5 / fps)` s |
-| **Teleop Quality (4)** | `head_tail_idle`, `high_action_jerk`, `gripper_chatter`, `camera_blackout_or_freeze` | Leading/trailing idle dead-zones (auto `[trim_in, trim_out]`), high-frequency jerk, gripper hesitation, motion-correlated blackout or USB freeze |
+- **Tabular & timing (8):** `required_fields`, `row_count`, `episode_identity`, `vector_shape`, `numeric_finite`, `frame_index`, `timestamp_monotonic`, `timestamp_interval`
+- **Physical signals (2):** `signal_non_static`, `signal_step_spike`
+- **Video integrity (3 per camera):** `video_decode`, `video_frame_count`, `video_timestamp_mapping`
+- **Teleop quality (4):** `head_tail_idle`, `high_action_jerk`, `gripper_chatter`, `camera_blackout_or_freeze`
 
-**Adaptive calibration & overrides**: `head_tail_idle` normalizes each active channel by its own `p95–p05` span and `signal_step_spike` estimates a clean per-channel median step baseline, so checks adapt across units (radians/degrees/meters), DoF counts (2–14+ DoF), and frame rates. Strict per-robot caps can be enforced explicitly:
+Thresholds adapt per channel via robust `p95–p05` span and median step size, so they work across radians, degrees, and meters without tuning. Override explicitly when you need hard robot caps:
 
 ```bash
 robodata check --data-root ./my_robot_v3 --max-step-delta 0.5 --fail-on-incomplete --format sarif
-robodata merge ./day1 ./day2 -o ./merged_v3 --min-frames 32 --val-ratio 0.1 --video-mode safe_sharded
 ```
 
----
+</details>
 
-## Comparison & Compatibility
+<details>
+<summary>Speed &amp; public HuggingFace dataset audit</summary>
 
-| Dimension | Custom Scripts | LeRobot CLI | Cloud Data Platforms | **RoboData (MIT)** |
-| :--- | :--- | :--- | :--- | :--- |
-| **Setup & privacy** | Local, high maintenance | Local, free | Cloud upload / contract | **Local, zero-copy read-only, `pip install`** |
-| **Input formats** | One-off per format | LeRobot only | Platform-specific | **LeRobot v2/v3, HF, HDF5, ROS 2 MCAP** |
-| **Triage & review** | Manual spot checks | Schema checks | Web player | **17 rules + `0.5x–5x` synced video + `uPlot`** |
-| **Merge & export** | Fragile concat | Vulnerable to `#5576/#3177` | Platform export | **`safe_sharded` merge + `stats.json` + PTS check** |
+- **9 pinned HuggingFace LeRobot v3.0 sets** (`389` episodes / `84,566` frames): every set opened zero-copy in **`< 500 ms`** (max `478 ms`). **21.3%** (`83/389`) had trimmable idle ends (`13.8%` in `lerobot/svla_so101_pickplace`, `47.6%` in a community SO-101 set), plus real camera freezes and tactile spikes. See [docs/PUBLIC_STUDIO_AUDIT.md](docs/PUBLIC_STUDIO_AUDIT.md).
+- **1,000-episode load test** (`100k` frames): **`1.43 s`** load, **`+38.3 MB`** RSS, **`0.12 ms`** episode switch. See [docs/UX_QA_REPORT_V120.md](docs/UX_QA_REPORT_V120.md).
 
-- **Verified formats & embodiments**: LeRobot v2.0/v2.1/v3.0, HDF5/h5 (ALOHA, Robomimic, or custom schema via 3s mapper), ROS 2 `.mcap` (pure Python). Tested across SO-100/SO-101, ALOHA, Franka/Panda, xHand, PushT, and mixed `4:3 / 16:9 / 3:4` multi-cam rigs.
-- **Current boundaries**: ROS 1 `.bag` and RLDS/TFRecord are not yet natively read (convert to HDF5/LeRobot first). RoboData is a single-machine local tool (share `recipe.json` or exported v3.0 packs across teammates). The Studio web UI is currently Chinese-first (CLI, reports, and docs are bilingual; Studio UI English toggle planned for `v1.4`).
+</details>
 
----
-
-## CI Gate & Documentation
+<details>
+<summary>Use as a GitHub Action CI gate</summary>
 
 ```yaml
 - uses: MAHONGHAO1/Embodied-AI-Data-Processing-Platform@main
@@ -212,12 +167,12 @@ robodata merge ./day1 ./day2 -o ./merged_v3 --min-frames 32 --val-ratio 0.1 --vi
     fail-on-incomplete: "true"
 ```
 
-`robodata check` exit codes: `0` pass · `2` load failure · `3` data anomaly · `4` incomplete (`--fail-on-incomplete`) · `1` runner error (`--format junit|sarif`).
+Exit codes: `0` pass · `2` load error · `3` data issue · `4` incomplete (`--fail-on-incomplete`) · `1` runner error (`--format junit|sarif`).
 
-- **Specs & Contracts**: [docs/RULES.md](docs/RULES.md) · [docs/DATA_CONTRACT.md](docs/DATA_CONTRACT.md) · [docs/ADAPTER_CONTRACT.md](docs/ADAPTER_CONTRACT.md) · [docs/TRAIN_HANDOFF.md](docs/TRAIN_HANDOFF.md)
-- **Automation**: [docs/CI_INTEGRATION.md](docs/CI_INTEGRATION.md) · [docs/PROCESS_PLAN.md](docs/PROCESS_PLAN.md)
-- **Reports & History**: [docs/ABLATION_PUSHT.md](docs/ABLATION_PUSHT.md) · [docs/PUBLIC_STUDIO_AUDIT.md](docs/PUBLIC_STUDIO_AUDIT.md) · [docs/UX_QA_REPORT_V120.md](docs/UX_QA_REPORT_V120.md) · [CHANGELOG.md](CHANGELOG.md)
+</details>
 
-## License
+---
 
-MIT — see [LICENSE](LICENSE).
+## Docs
+
+[Cloud Benchmarks](docs/BENCHMARKS_CLOUD.md) · [Rules](docs/RULES.md) · [Data Contract](docs/DATA_CONTRACT.md) · [Adapters](docs/ADAPTER_CONTRACT.md) · [CI Gate](docs/CI_INTEGRATION.md) · [Docker](docs/DOCKER.md) · [Changelog](CHANGELOG.md) · [MIT License](LICENSE)
