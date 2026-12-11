@@ -32,6 +32,7 @@ from .fs import (
     normalize_user_path,
     reject_unc_path,
 )
+from .fs_discover import discover_datasets
 from .merge import merge_lerobot_datasets, probe_merge_sources
 from .router_schemas import (
     BatchActionRequest,
@@ -154,6 +155,23 @@ def browse_fs(path: str | None = None, include_files: bool = True, show_hidden: 
         )
     try:
         return browse_directory(path, include_files=include_files, show_hidden=show_hidden)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=explain_error(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=explain_error(exc)) from exc
+    except (ValueError, OSError) as exc:
+        raise HTTPException(status_code=422, detail=explain_error(exc)) from exc
+
+
+@router.get("/fs/discover")
+async def discover_fs_datasets(path: str, max_depth: int = 4, max_results: int = 300):
+    if not is_remote_browse_allowed():
+        raise HTTPException(
+            status_code=403,
+            detail="远程监听模式（--host 0.0.0.0）默认关闭服务端目录扫描以保护隐私。",
+        )
+    try:
+        return await asyncio.to_thread(discover_datasets, path, max_depth=max_depth, max_results=max_results)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=explain_error(exc)) from exc
     except PermissionError as exc:

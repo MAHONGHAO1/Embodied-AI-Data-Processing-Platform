@@ -46,7 +46,9 @@ export function MergeModal({
   const [merging, setMerging] = useState(false);
   const [mergeError, setMergeError] = useState('');
   const [result, setResult] = useState<MergeRunResponse | null>(null);
-  const [browseTarget, setBrowseTarget] = useState<null | { kind: 'source'; idx: number } | { kind: 'output' }>(null);
+  const [browseTarget, setBrowseTarget] = useState<
+    null | { kind: 'source'; idx: number } | { kind: 'batch_scan' } | { kind: 'output' }
+  >(null);
 
   useEffect(() => {
     if (!open) return;
@@ -171,14 +173,27 @@ export function MergeModal({
 
         {/* Step 1: Source directories */}
         <div className="mb-4 space-y-2">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-semibold text-[var(--fg-primary)]">
               {t('1. 添加要合并的本地 LeRobot v2/v3 目录（原目录 100% 只读）', '1. Add local LeRobot v2/v3 directories to merge (sources 100% read-only)')}
             </span>
-            <Button variant="ghost" size="xs" onClick={() => { setSources((prev) => [...prev, '']); invalidateProbe(); }}>
-              <Plus className="h-3 w-3" />
-              <span>{t('增加源集', 'Add Source')}</span>
-            </Button>
+            <div className="flex items-center gap-1.5">
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                disabled={!browseEnabled}
+                onClick={() => setBrowseTarget({ kind: 'batch_scan' })}
+                title={t('选择总目录（如 OSS 下载目录）递归扫出全部 LeRobot 子集并批量勾选', 'Scan a root folder recursively and multi-select LeRobot datasets')}
+              >
+                <FolderSearch className="h-3 w-3 text-sky-400" />
+                <span>{t('扫描总目录批量添加', 'Scan Folder & Multi-Select')}</span>
+              </Button>
+              <Button variant="ghost" size="xs" onClick={() => { setSources((prev) => [...prev, '']); invalidateProbe(); }}>
+                <Plus className="h-3 w-3" />
+                <span>{t('增加源集', 'Add Source')}</span>
+              </Button>
+            </div>
           </div>
           {sources.map((src, idx) => (
             <div key={idx} className="flex items-center gap-2">
@@ -221,7 +236,7 @@ export function MergeModal({
         </div>
 
         {probeError && (
-          <div className="mb-3 rounded-md border border-[var(--danger)]/35 bg-[var(--danger-soft)] px-3 py-2 text-xs text-[var(--danger)]">
+          <div className="mb-3 whitespace-pre-line rounded-md border border-[var(--danger)]/35 bg-[var(--danger-soft)] px-3 py-2 text-xs leading-relaxed text-[var(--danger)]">
             {probeError}
           </div>
         )}
@@ -472,18 +487,41 @@ export function MergeModal({
         if (!isOpen) setBrowseTarget(null);
       }}
       mode={browseTarget?.kind === 'output' ? 'output_dir' : 'open'}
+      multiSelect={browseTarget?.kind === 'batch_scan'}
+      defaultScanMode={browseTarget?.kind === 'batch_scan'}
+      allowedFormats={browseTarget?.kind === 'output' ? undefined : ['lerobot']}
       initialPath={
         browseTarget?.kind === 'source'
           ? sources[browseTarget.idx] || initialSourcePath
-          : outputDir || defaultExportRoot
+          : browseTarget?.kind === 'batch_scan'
+            ? sources.find((s) => s.trim()) || initialSourcePath
+            : outputDir || defaultExportRoot
       }
-      title={browseTarget?.kind === 'output' ? t('选择合并输出目录', 'Select Merge Output Directory') : t('选择待合并的 LeRobot 源目录', 'Select LeRobot Source Directory')}
+      title={
+        browseTarget?.kind === 'output'
+          ? t('选择合并输出目录', 'Select Merge Output Directory')
+          : browseTarget?.kind === 'batch_scan'
+            ? t('扫描总目录并批量勾选 LeRobot 子数据集', 'Scan Root Folder & Multi-Select LeRobot Datasets')
+            : t('选择待合并的 LeRobot 源目录', 'Select LeRobot Source Directory')
+      }
       onSelect={(selected) => {
         if (browseTarget?.kind === 'source') {
           updateSource(browseTarget.idx, selected);
         } else if (browseTarget?.kind === 'output') {
           setOutputDir(selected);
         }
+      }}
+      onSelectMany={(selectedList) => {
+        if (selectedList.length === 0) return;
+        setSources((prev) => {
+          const existing = prev.map((s) => s.trim()).filter(Boolean);
+          const merged = [...existing];
+          for (const p of selectedList) {
+            if (!merged.includes(p)) merged.push(p);
+          }
+          return merged.length >= 2 ? merged : [...merged, ''];
+        });
+        invalidateProbe();
       }}
     />
     </>

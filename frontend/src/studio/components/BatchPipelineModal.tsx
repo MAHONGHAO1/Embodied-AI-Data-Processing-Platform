@@ -4,6 +4,7 @@ import {
   Download,
   FolderOpen,
   FolderPlus,
+  FolderSearch,
   Layers,
   Loader2,
   Play,
@@ -39,7 +40,7 @@ export function BatchPipelineModal({
   const [newPath, setNewPath] = useState('');
   const [outputRoot, setOutputRoot] = useState('');
   const [template, setTemplate] = useState<BatchTemplate | null>(null);
-  const [browseKind, setBrowseKind] = useState<'source' | 'output' | null>(null);
+  const [browseKind, setBrowseKind] = useState<'source' | 'batch_scan' | 'output' | null>(null);
   const [activeJob, setActiveJob] = useState<BatchQueueJob | null>(null);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState('');
@@ -97,6 +98,17 @@ export function BatchPipelineModal({
     if (!clean) return;
     setSources((prev) => (prev.includes(clean) ? prev : [...prev, clean]));
     setNewPath('');
+  };
+
+  const addManySources = (paths: string[]) => {
+    setSources((prev) => {
+      const next = [...prev];
+      for (const raw of paths) {
+        const clean = raw.trim();
+        if (clean && !next.includes(clean)) next.push(clean);
+      }
+      return next;
+    });
   };
 
   const handleExportTemplate = () => {
@@ -175,14 +187,20 @@ export function BatchPipelineModal({
           <div className="space-y-4 text-xs">
             {/* Step 1: Source Dataset List */}
             <div className="space-y-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-semibold text-[var(--fg-primary)]">
                   {t(`1. 待处理数据集队列（已选 ${sources.length} 个）`, `1. Dataset Queue (${sources.length} selected)`)}
                 </span>
-                <Button type="button" variant="outline" size="xs" disabled={!browseEnabled} onClick={() => setBrowseKind('source')}>
-                  <FolderPlus className="h-3.5 w-3.5" />
-                  <span>{t('浏览添加目录', 'Browse & Add')}</span>
-                </Button>
+                <div className="flex items-center gap-1.5">
+                  <Button type="button" variant="outline" size="xs" disabled={!browseEnabled} onClick={() => setBrowseKind('batch_scan')}>
+                    <FolderSearch className="h-3.5 w-3.5 text-sky-400" />
+                    <span>{t('扫描总目录批量添加', 'Scan Folder & Multi-Select')}</span>
+                  </Button>
+                  <Button type="button" variant="outline" size="xs" disabled={!browseEnabled} onClick={() => setBrowseKind('source')}>
+                    <FolderPlus className="h-3.5 w-3.5" />
+                    <span>{t('浏览添加目录', 'Browse & Add')}</span>
+                  </Button>
+                </div>
               </div>
               <div className="flex gap-1.5">
                 <Input
@@ -434,12 +452,21 @@ export function BatchPipelineModal({
         open={browseKind !== null}
         onOpenChange={(o) => !o && setBrowseKind(null)}
         mode={browseKind === 'output' ? 'output_dir' : 'open'}
+        multiSelect={browseKind === 'batch_scan'}
+        defaultScanMode={browseKind === 'batch_scan'}
         initialPath={browseKind === 'output' ? outputRoot || defaultExportRoot : undefined}
-        title={browseKind === 'output' ? t('选择批量输出目录', 'Select Batch Output Root') : t('选择数据集目录加入队列', 'Add Dataset to Batch Queue')}
+        title={
+          browseKind === 'output'
+            ? t('选择批量输出目录', 'Select Batch Output Root')
+            : browseKind === 'batch_scan'
+              ? t('扫描总目录并批量勾选入队数据集（支持全部格式）', 'Scan Root Folder & Multi-Select Datasets')
+              : t('选择数据集目录加入队列', 'Add Dataset to Batch Queue')
+        }
         onSelect={(p) => {
           if (browseKind === 'output') setOutputRoot(p);
           else addSource(p);
         }}
+        onSelectMany={(paths) => addManySources(paths)}
       />
     </>
   );

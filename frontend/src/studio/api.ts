@@ -13,6 +13,7 @@ import type {
   ExportResponse,
   FieldMapping,
   FsBrowseResponse,
+  FsDiscoverResponse,
   MergeProbeResponse,
   MergeRunResponse,
   OpenDatasetResponse,
@@ -101,6 +102,11 @@ export const studioApi = {
     if (path && path.trim()) params.set('path', path.trim());
     params.set('include_files', includeFiles ? 'true' : 'false');
     return requestJson<FsBrowseResponse>(`/api/studio/fs/browse?${params.toString()}`);
+  },
+
+  discoverFs: (path: string, maxDepth = 4) => {
+    const params = new URLSearchParams({ path: path.trim(), max_depth: String(maxDepth) });
+    return requestJson<FsDiscoverResponse>(`/api/studio/fs/discover?${params.toString()}`);
   },
 
   recentDatasets: () => requestJson<{ items: RecentDatasetEntry[] }>('/api/studio/recent'),

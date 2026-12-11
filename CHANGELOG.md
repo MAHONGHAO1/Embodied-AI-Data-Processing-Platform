@@ -1,5 +1,15 @@
 # 变更记录
 
+## v2.1.4（2026-12-11）· 统一总目录递归扫描、极简批量筛选多选器与合并精准防呆报错
+
+- **毫秒级总目录递归发现（`fs_discover.py` + `GET /api/studio/fs/discover`）**：
+  - 专为 OSS/云盘嵌套下载目录设计，支持 4 层深度递归扫描（自动跳过 `.git`、`data`、`videos`、`meta` 等内部目录），纯元信息扫描（不读 Parquet、不解视频），一次性自动归组识别 **LeRobot v2/v3、嵌套 ROS 2 MCAP、逐帧/单文件 HDF5、ROS 1 `.bag` 与 RLDS TFRecord** 全部 5 种格式。
+- **统一「扫描全部子集 + 极简筛选多选」接入全部 3 个入口（`DatasetDiscoverView.tsx` + `DirectoryBrowserModal.tsx`）**：
+  - 提供关键词搜索 + 格式胶囊过滤（`全部 / LeRobot / MCAP / HDF5 / ROS1 / RLDS`）+ 全选/清空勾选；
+  - 全面打通 **首页导入（`StepImportPage` 新增「扫描总目录」直达按钮）**、**多批次合并（`MergeModal` 新增「扫描总目录批量添加」，自动预选 LeRobot 并灰显不可直接合并的异构格式提示去批处理转换）**与 **批处理队列（`BatchPipelineModal` 支持全格式一次多选入队）**。
+- **合并预检精准防呆报错（`merge_probe.py`）**：
+  - 彻底取代原先笼统的“所需文件不存在”，逐行精确指出具体 `源 #i (<目录名>)` 是非 LeRobot 格式（提示去批处理转换）还是包含多个子集的父目录（提示点「扫描总目录批量添加」一键勾选）。
+
 ## v2.1.3（2026-12-11）· 双臂多 Topic 嵌套 MCAP 对齐、修复前后波形叠图、CI `numpy 1.26` 矩阵与实操演示
 
 - **真机双臂多 Topic 原生 `.mcap` 全链路打通（`mcap_mapping.py` + `mcap_loader.py` + `MappingModal.tsx`）**：

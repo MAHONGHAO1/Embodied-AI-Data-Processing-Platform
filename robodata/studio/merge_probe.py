@@ -11,6 +11,7 @@ import pyarrow.parquet as pq
 
 from ..dataset import episode_camera_paths, episode_paths, load_metadata
 from .fs import normalize_user_path
+from .fs_discover import discover_datasets
 from .logging_utils import get_studio_logger
 
 logger = get_studio_logger(__name__)
@@ -157,10 +158,47 @@ def _check_duplicate_paths(sources: list[dict[str, Any]]) -> list[str]:
     ]
 
 
+_FMT_DISPLAY = {"mcap": "MCAP", "hdf5": "HDF5", "rosbag": "ROS 1 (.bag)", "rlds": "RLDS"}
+
+
+def _diagnose_invalid_merge_source(idx: int, raw_path: str | Path) -> str | None:
+    """Return a specific actionable Chinese error if `raw_path` is not a direct LeRobot v2/v3 dir."""
+    try:
+        resolved = normalize_user_path(raw_path)
+    except ValueError as exc:
+        return f"源 #{idx} 路径无效：{exc}"
+    name = resolved.name or str(raw_path)
+    if not resolved.exists():
+        return f"源 #{idx} ({name}) 路径不存在，请检查路径是否正确"
+    if not resolved.is_dir():
+        return f"源 #{idx} ({name}) 不是文件夹，多批次合并仅支持 LeRobot 数据集目录"
+    if (resolved / "meta" / "info.json").is_file():
+        return None
+    try:
+        found = discover_datasets(resolved, max_depth=3, max_results=60)
+    except Exception:
+        return f"源 #{idx} ({name}) 缺少 meta/info.json，不是有效的 LeRobot v2/v3 目录"
+    items = found.get("items") or []
+    if len(items) == 1 and items[0].get("rel_path") == ".":
+        fmt = str(items[0].get("format") or "")
+        label = _FMT_DISPLAY.get(fmt, fmt.upper())
+        return f"源 #{idx} ({name}) 是 {label} 格式，不能直接合并，请先在「批处理队列」中转为 LeRobot 格式"
+    lr_cnt = int((found.get("counts_by_format") or {}).get("lerobot") or 0)
+    if lr_cnt > 0:
+        return f"源 #{idx} ({name}) 是父目录（内含 {lr_cnt} 个 LeRobot 子数据集），请点「扫描总目录批量添加」直接勾选子集"
+    if items:
+        return f"源 #{idx} ({name}) 是父目录（内含 {len(items)} 个非 LeRobot 数据集），请先在「批处理队列」转为 LeRobot 后再合并"
+    return f"源 #{idx} ({name}) 缺少 meta/info.json，未识别到 LeRobot v2/v3 数据集"
+
+
 def probe_merge_sources(source_paths: list[str | Path]) -> dict[str, Any]:
     """Preflight 2..N LeRobot datasets for merge compatibility, camera mismatches & time_base drift risks."""
     if len(source_paths) < 2:
         raise ValueError("多批次合并至少需要指定 2 个数据集目录")
+
+    bad_msgs = [msg for idx, p in enumerate(source_paths) if (msg := _diagnose_invalid_merge_source(idx, p)) is not None]
+    if bad_msgs:
+        raise ValueError("\n".join(bad_msgs))
 
     sources = [read_source_summary(Path(p)) for p in source_paths]
     ref = sources[0]

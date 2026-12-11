@@ -1,6 +1,6 @@
 [project]
 name = "robodata-workbench"
-version = "2.1.3"
+version = "2.1.4"
 description = "Zero-copy embodied AI dataset doctor, visual trimmer, and LeRobot v3.0 refinery (LeRobot, HDF5, RLDS, ROS 2 MCAP, ROS 1 bag)"
 readme = "README.md"
 license = "MIT"

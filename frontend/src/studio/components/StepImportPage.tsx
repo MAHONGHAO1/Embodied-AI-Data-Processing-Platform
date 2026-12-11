@@ -52,6 +52,7 @@ export function StepImportPage({
   const { t } = useI18n();
   const [localPath, setLocalPath] = useState('');
   const [browseOpen, setBrowseOpen] = useState(false);
+  const [browseScanDefault, setBrowseScanDefault] = useState(false);
   const [showHf, setShowHf] = useState(false);
   const [hfRepo, setHfRepo] = useState('lerobot/aloha_static_coffee');
   const [maxEpisodes, setMaxEpisodes] = useState('12');
@@ -213,12 +214,30 @@ export function StepImportPage({
                     variant="outline"
                     size="md"
                     disabled={loading}
-                    onClick={() => setBrowseOpen(true)}
-                    className="h-10 shrink-0 px-3.5 text-sm"
-                    title={browseEnabled ? '打开目录选择窗口' : '远程监听默认关闭目录浏览'}
+                    onClick={() => {
+                      setBrowseScanDefault(false);
+                      setBrowseOpen(true);
+                    }}
+                    className="h-10 shrink-0 px-3 text-sm"
+                    title={browseEnabled ? t('打开目录选择窗口', 'Open directory picker') : t('远程监听默认关闭目录浏览', 'Directory browsing disabled in remote mode')}
                   >
-                    <FolderSearch className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+                    <FolderOpen className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
                     <span>{t('浏览…', 'Browse…')}</span>
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="md"
+                    disabled={loading || !browseEnabled}
+                    onClick={() => {
+                      setBrowseScanDefault(true);
+                      setBrowseOpen(true);
+                    }}
+                    className="h-10 shrink-0 px-3 text-sm"
+                    title={t('递归扫描总目录（如 OSS 下载目录）下全部嵌套数据集并按格式筛选', 'Recursively scan a root folder for all nested datasets')}
+                  >
+                    <FolderSearch className="h-4 w-4 text-sky-500" />
+                    <span>{t('扫描总目录', 'Scan Folder')}</span>
                   </Button>
                 </div>
 
@@ -403,8 +422,13 @@ export function StepImportPage({
         open={browseOpen}
         onOpenChange={setBrowseOpen}
         mode="open"
+        defaultScanMode={browseScanDefault}
         initialPath={localPath}
-        title={t('选择机器人数据文件夹或文件', 'Select Robotics Dataset Folder or File')}
+        title={
+          browseScanDefault
+            ? t('递归扫描总目录下全部数据集', 'Recursively Scan Datasets Under Folder')
+            : t('选择机器人数据文件夹或文件', 'Select Robotics Dataset Folder or File')
+        }
         onSelect={(selected) => {
           setLocalPath(selected);
           onClearError();

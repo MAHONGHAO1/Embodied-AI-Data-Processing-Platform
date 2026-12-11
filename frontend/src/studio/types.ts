@@ -263,6 +263,25 @@ export interface FsBrowseResponse {
   truncated: boolean;
 }
 
+export type DatasetFormatKey = 'lerobot' | 'mcap' | 'hdf5' | 'rosbag' | 'rlds';
+
+export interface FsDiscoverItem {
+  path: string;
+  rel_path: string;
+  name: string;
+  format: DatasetFormatKey;
+  version: string;
+  episode_count: number | null;
+}
+
+export interface FsDiscoverResponse {
+  root_path: string;
+  total: number;
+  truncated: boolean;
+  counts_by_format: Record<string, number>;
+  items: FsDiscoverItem[];
+}
+
 export interface RecentDatasetEntry {
   kind: 'local' | 'hf_repo';
   target: string;
