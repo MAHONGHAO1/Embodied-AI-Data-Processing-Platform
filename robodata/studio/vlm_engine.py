@@ -214,7 +214,7 @@ def _offline_triage(ep_summary: dict[str, Any], task: str) -> dict[str, Any]:
     grade = str(ep_summary.get("grade") or "good")
     score = int(ep_summary.get("score") or 0)
     issues = ep_summary.get("issues") or []
-    rules = [str(i.get("rule") or "") for i in issues if i.get("rule")]
+    rules = [str(i.get("rule") or "") for i in issues if i.get("rule") and i.get("severity") != "info"]
     rules_str = ", ".join(rules[:3])
     if grade == "error" or score < 55:
         verdict = "failure"

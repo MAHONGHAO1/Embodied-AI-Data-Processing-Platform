@@ -267,8 +267,8 @@ export function StepInspectOverview({
               <Info className="h-4 w-4 shrink-0 text-sky-600 dark:text-sky-400" />
               <span>
                 {t(
-                  `机型特性提示：检测到全批稳定存在约 ${stats.hardwareLagFrames} 帧（约 0.1 秒）马达轻微跟随延迟，属于该硬件正常体质，未扣健康分。`,
-                  `Hardware Characteristic: Uniform ~${stats.hardwareLagFrames}-frame (~0.1s) follower servo delay detected across batch (normal hardware behavior, no score penalty).`,
+                  `机型特性提示：检测到全批稳定存在约 ${stats.hardwareLagFrames} 帧（约 ${stats.hardwareLagSeconds} 秒）马达轻微跟随延迟，属于该硬件正常体质，未扣健康分。`,
+                  `Hardware Characteristic: Uniform ~${stats.hardwareLagFrames}-frame (~${stats.hardwareLagSeconds}s) follower servo delay detected across batch (normal hardware behavior, no score penalty).`,
                 )}
               </span>
             </div>
@@ -463,7 +463,7 @@ export function StepInspectOverview({
           </div>
         </div>
 
-        {/* BOTTOM FULL-WIDTH ROW (Fills 16:9 Widescreen Cleanly): Score Histogram + 17-Rule Live Board */}
+        {/* BOTTOM FULL-WIDTH ROW (Fills 16:9 Widescreen Cleanly): Score Histogram + 23-Rule Live Board */}
         <StepInspectBottomPanels
           histogram={histogram}
           histMax={histMax}

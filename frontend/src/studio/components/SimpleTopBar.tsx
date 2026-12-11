@@ -68,7 +68,9 @@ export function SimpleTopBar({
     summary &&
       (summary.dropped_count > 0 ||
         summary.trimmed_episodes > 0 ||
-        (summary.repaired_spike_episodes ?? 0) > 0),
+        (summary.repaired_spike_episodes ?? 0) > 0 ||
+        (summary.lag_aligned_episodes ?? 0) > 0 ||
+        (summary.smoothed_episodes ?? 0) > 0),
   );
   const annotatedAny = Boolean(
     summary && ((summary.relabeled_episodes ?? 0) > 0 || (summary.segmented_episodes ?? 0) > 0),

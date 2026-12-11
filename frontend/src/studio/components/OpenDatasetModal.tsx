@@ -74,8 +74,8 @@ export function OpenDatasetModal({
             <DialogTitle>{t('零拷贝秒开具身数据集', 'Zero-Copy Open Robotics Dataset')}</DialogTitle>
             <DialogDescription>
               {t(
-                '原目录 100% 只读不复制文件，首屏毫秒级出 17 项体检评分与首尾死区裁剪建议。',
-                'Source directory is 100% read-only with zero file copying; 17-point quality scores and dead-zone trim suggestions appear in milliseconds.',
+                '原目录 100% 只读不复制文件，首屏毫秒级出 23 项体检评分与首尾死区裁剪建议。',
+                'Source directory is 100% read-only with zero file copying; 23-point quality scores and dead-zone trim suggestions appear in milliseconds.',
               )}
             </DialogDescription>
           </DialogHeader>

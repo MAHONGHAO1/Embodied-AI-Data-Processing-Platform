@@ -8,12 +8,19 @@ import shutil
 import time
 
 from fastapi.testclient import TestClient
+import numpy as np
 import pytest
 
 from robodata.cli import main as cli_main
-from robodata.studio.custom_rules import calibrate_cohort_servo_lag
+from robodata.studio.curation import compute_before_after_summary
+from robodata.studio.custom_rules import (
+    _resolve_channel_index,
+    calibrate_cohort_servo_lag,
+    evaluate_episode_custom_rules,
+)
 from robodata.studio.demo_data import ensure_studio_demo
-from robodata.studio.metrics import compute_quality_score
+from robodata.studio.engine import get_studio_manager
+from robodata.studio.metrics import compute_quality_score, effective_episode_score_and_grade
 from robodata.web import create_app
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -83,7 +90,7 @@ def test_criterion2_severe_or_isolated_lag_still_warns_and_deducts():
         i: {
             "episode_index": i,
             "issues": [{"rule": "state_action_lag", "label": "控制滞后", "severity": "warning", "message": "7f"}],
-            "metrics": {"lag_frames": 7, "lag_ms": 233.3, "lag_flagged": True, "suggested_lag_shift": -7},
+            "metrics": {"lag_frames": 7, "lag_ms": 233.3, "lag_flagged": True, "suggested_lag_shift": 7},
             "score": 88,
             "grade": "warn",
         }
@@ -110,7 +117,7 @@ def test_criterion2_severe_or_isolated_lag_still_warns_and_deducts():
     isolated_batch[4] = {
         "episode_index": 4,
         "issues": [{"rule": "state_action_lag", "label": "控制滞后", "severity": "warning", "message": "4f"}],
-        "metrics": {"lag_frames": 4, "lag_ms": 133.3, "lag_flagged": True, "suggested_lag_shift": -4},
+        "metrics": {"lag_frames": 4, "lag_ms": 133.3, "lag_flagged": True, "suggested_lag_shift": 4},
         "score": 88,
         "grade": "warn",
     }
@@ -276,8 +283,12 @@ def test_criterion6_double_click_launchers_and_desktop_shortcut_api_and_cli(
     mac_cmd = ROOT / "launchers" / "Start-RoboData.command"
     assert win_bat.is_file()
     assert mac_cmd.is_file()
-    assert "robodata" in win_bat.read_text(encoding="utf-8")
-    assert "robodata" in mac_cmd.read_text(encoding="utf-8")
+    bat_bytes = win_bat.read_bytes()
+    cmd_bytes = mac_cmd.read_bytes()
+    assert b"\r\n" in bat_bytes and b"\n" not in bat_bytes.replace(b"\r\n", b"")
+    assert b"\r\n" not in cmd_bytes
+    assert "robodata" in bat_bytes.decode("utf-8")
+    assert "robodata" in cmd_bytes.decode("utf-8")
 
     fake_desktop = tmp_path / "FakeDesktop"
     monkeypatch.setenv("ROBODATA_HOME", str(tmp_path / "home_shortcut"))
@@ -298,3 +309,132 @@ def test_criterion6_double_click_launchers_and_desktop_shortcut_api_and_cli(
     created_files = list(cli_desktop.iterdir())
     assert len(created_files) >= 1
     assert any("8799" in f.read_text(encoding="utf-8") for f in created_files if f.suffix != ".lnk")
+
+
+def test_redteam_regressions_sse_sync_score_parity_partial_open_and_exact_channel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Red-team regressions: SSE sync during running scan, 1-for-1 score parity, partial open, Reset All guard, exact channel."""
+    # 1. Exact channel match takes precedence over prefix/substring match, and offending frame_index is accurate
+    idx, lbl = _resolve_channel_index("wrist_flex", 2, ["wrist_flex_left", "wrist_flex"])
+    assert idx == 1 and lbl == "wrist_flex"
+
+    state_mat = np.zeros((60, 2), dtype=np.float32)
+    state_mat[42, 1] = 135.0
+    ts = np.arange(60, dtype=np.float64) / 30.0
+    dur_only = evaluate_episode_custom_rules(
+        row_count=60,
+        duration_s=2.0,
+        present_cameras=["top"],
+        state_mat=state_mat,
+        action_mat=state_mat,
+        timestamps=ts,
+        feature_names=["wrist_flex_left", "wrist_flex"],
+        custom_rules={"enabled": True, "min_duration_s": 5.0},
+    )
+    assert dur_only[0]["frame_index"] is None
+
+    chan_hit = evaluate_episode_custom_rules(
+        row_count=60,
+        duration_s=2.0,
+        present_cameras=["top"],
+        state_mat=state_mat,
+        action_mat=state_mat,
+        timestamps=ts,
+        feature_names=["wrist_flex_left", "wrist_flex"],
+        custom_rules={
+            "enabled": True,
+            "channel_bounds": [{"channel": "wrist_flex", "min": -90.0, "max": 90.0, "target": "state"}],
+        },
+    )
+    assert chan_hit[0]["frame_index"] == 42
+
+    # 2. Mixed 2f/3f servo lag batch calibrates cleanly; tiny 3-ep 2/3 batch does NOT silence real lag
+    mixed_batch = {
+        i: {
+            "episode_index": i,
+            "issues": ([{"rule": "state_action_lag", "label": "控制滞后", "severity": "warning", "message": "3f"}] if i % 2 else []),
+            "metrics": {"lag_frames": 3 if i % 2 else 0, "raw_best_lag": 3 if i % 2 else 2, "lag_flagged": bool(i % 2)},
+            "score": 86 if i % 2 else 100,
+            "grade": "warn" if i % 2 else "good",
+        }
+        for i in range(6)
+    }
+    calibrate_cohort_servo_lag(mixed_batch, fps=30.0, score_fn=compute_quality_score)
+    assert all(ep["metrics"]["lag_is_hardware_characteristic"] is True and ep["score"] == 100 for ep in mixed_batch.values())
+
+    tiny_3_batch = {
+        0: {"episode_index": 0, "issues": [], "metrics": {"lag_frames": 0, "raw_best_lag": 0, "lag_flagged": False}, "score": 100, "grade": "good"},
+        1: {"episode_index": 1, "issues": [{"rule": "state_action_lag", "label": "滞后", "severity": "warning", "message": "3f"}], "metrics": {"lag_frames": 3, "raw_best_lag": 3, "lag_flagged": True}, "score": 86, "grade": "warn"},
+        2: {"episode_index": 2, "issues": [{"rule": "state_action_lag", "label": "滞后", "severity": "warning", "message": "3f"}], "metrics": {"lag_frames": 3, "raw_best_lag": 3, "lag_flagged": True}, "score": 86, "grade": "warn"},
+    }
+    calibrate_cohort_servo_lag(tiny_3_batch, fps=30.0, score_fn=compute_quality_score)
+    assert tiny_3_batch[1]["metrics"]["lag_flagged"] is True and tiny_3_batch[1]["score"] < 100
+
+    # 3. Single-source-of-truth parity between effective_episode_score_and_grade and compute_before_after_summary
+    ep_lag_jerk = {
+        "episode_index": 0,
+        "row_count": 100,
+        "duration_s": 3.33,
+        "score": 66,
+        "grade": "warn",
+        "issues": [
+            {"rule": "state_action_lag", "label": "滞后", "severity": "warning", "message": "4f"},
+            {"rule": "high_action_jerk", "label": "抖动", "severity": "warning", "message": "jerk"},
+        ],
+        "metrics": {
+            "lag_flagged": True,
+            "lag_frames": 4,
+            "high_action_jerk_flagged": True,
+            "jerk_index": 3.0,
+            "head_tail_idle_flagged": False,
+        },
+    }
+    rec = {
+        "decisions": {},
+        "trims": {},
+        "lag_shifts": {"0": 4},
+        "smooth_configs": {"0": {"window": 5, "polyorder": 2, "columns": ["action"]}},
+    }
+    eff_s, eff_g = effective_episode_score_and_grade(ep_lag_jerk, rec)
+    assert eff_s == 100 and eff_g == "good"
+    summ = compute_before_after_summary([ep_lag_jerk], rec, repo_or_path="/tmp/x")
+    assert summ["avg_score_after"] == 100.0
+
+    # 4. Partial max_episodes open preserves out-of-slice sidecar edits & Reset All is not overwritten by old sidecar
+    raw_demo = ensure_studio_demo(tmp_path / "seed_partial")
+    ds_dir = tmp_path / "partial_ds"
+    shutil.copytree(raw_demo, ds_dir)
+    monkeypatch.setenv("ROBODATA_HOME", str(tmp_path / "home_p1"))
+    with TestClient(create_app()) as c1:
+        sid1 = c1.post("/api/studio/open", json={"kind": "local", "path": str(ds_dir)}).json()["session_id"]
+        c1.patch(f"/api/studio/sessions/{sid1}/curation", json={"decisions": {"0": "drop", "6": "drop"}})
+        c1.post(f"/api/studio/sessions/{sid1}/recipe/save-sidecar")
+
+    monkeypatch.setenv("ROBODATA_HOME", str(tmp_path / "home_p2"))
+    with TestClient(create_app()) as c2:
+        # Partial open (max_episodes=2) must NOT strip episode "6" from local cache!
+        c2.post("/api/studio/open", json={"kind": "local", "path": str(ds_dir), "max_episodes": 2})
+        full_snap = c2.post("/api/studio/open", json={"kind": "local", "path": str(ds_dir)}).json()
+        assert full_snap["recipe"]["decisions"].get("6") == "drop"
+        assert full_snap["recipe_handoff"]["conflict"] is None
+
+        # Intentional Reset All must NOT be silently overwritten on next open
+        sid_full = full_snap["session_id"]
+        c2.post(f"/api/studio/sessions/{sid_full}/batch-action", json={"action": "reset_all"})
+        reopened = c2.post("/api/studio/open", json={"kind": "local", "path": str(ds_dir)}).json()
+        assert reopened["recipe"]["decisions"] == {}
+        assert reopened["recipe_handoff"]["source"] == "conflict_pending"
+
+        # SSE running deep scan broadcasts "sync" instead of premature "scan_complete"
+        sess = get_studio_manager().get_session(reopened["session_id"])
+        events_seen: list[str] = []
+        orig_bcast = sess.broadcast
+        sess.deep_scan_status = "running"
+        sess.broadcast = lambda ev, pl: events_seen.append(ev)  # type: ignore[method-assign]
+        try:
+            get_studio_manager().reapply_custom_rules({"enabled": True, "min_frames": 10})
+        finally:
+            sess.broadcast = orig_bcast  # type: ignore[method-assign]
+        assert events_seen == ["sync"]
+

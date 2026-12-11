@@ -22,6 +22,7 @@ import {
 } from './studio/quality';
 import type { FormatProbe, StudioSettings } from './studio/types';
 import { useCurationSession } from './studio/useCurationSession';
+import { useStudioBootstrap } from './studio/useRecipeHandoff';
 import { useStudioShortcuts } from './studio/useStudioShortcuts';
 
 const queryClient = new QueryClient({
@@ -75,8 +76,6 @@ function StudioWorkbench() {
   const [browseEnabled, setBrowseEnabled] = useState<boolean>(true);
   const [osFamily, setOsFamily] = useState<'windows' | 'macos' | 'linux'>('linux');
   const [toast, setToast] = useState<string>('');
-  const bootedRef = useRef(false);
-  const settingsLoadedRef = useRef(false);
 
   const openMergeModal = useCallback(() => {
     setMergeMounted(true);
@@ -130,45 +129,16 @@ function StudioWorkbench() {
 
   const { session, episodeDetail } = cur;
 
-  useEffect(() => {
-    if (bootedRef.current) return;
-    bootedRef.current = true;
-    studioApi
-      .health()
-      .then((h) => {
-        if (h.default_export_root && !settingsLoadedRef.current) setDefaultExportRoot(h.default_export_root);
-        if (h.version) setAppVersion(h.version);
-        if (typeof h.browse_enabled === 'boolean') setBrowseEnabled(h.browse_enabled);
-        if (h.os_family) setOsFamily(h.os_family);
-        if (h.initial_open) {
-          if (h.initial_open.kind === 'demo') {
-            void cur.handleOpenDataset({ kind: 'demo' });
-          } else if (h.initial_open.kind === 'hf_repo') {
-            void cur.handleOpenDataset({ kind: 'hf_repo', hf_repo: h.initial_open.target });
-          } else {
-            void cur.handleOpenDataset({ kind: 'local', path: h.initial_open.target });
-          }
-        }
-      })
-      .catch((err) => {
-        console.warn('[Studio] Health check failed:', err);
-      });
-    studioApi
-      .getSettings()
-      .then((res) => {
-        if (res?.settings) {
-          settingsLoadedRef.current = true;
-          setGlobalSettings(res.settings);
-          if (res.settings.effective_export_root) setDefaultExportRoot(res.settings.effective_export_root);
-          if (!hadSavedUiModeRef.current && (res.settings.default_ui_mode === 'pro' || res.settings.default_ui_mode === 'simple')) {
-            setUiMode(res.settings.default_ui_mode);
-          }
-        }
-      })
-      .catch((err) => {
-        console.warn('[Studio] Initial settings load failed:', err);
-      });
-  }, [cur.handleOpenDataset]);
+  useStudioBootstrap({
+    handleOpenDataset: cur.handleOpenDataset,
+    hadSavedUiModeRef,
+    setDefaultExportRoot,
+    setAppVersion,
+    setBrowseEnabled,
+    setOsFamily,
+    setGlobalSettings,
+    setUiMode,
+  });
 
   useStudioShortcuts({
     enabled: Boolean(session && !openModal && !exportModal && !mappingModal && !mergeModal && !batchModal && !catalogModal && !vlmModal && !relabelModal && !settingsModal),
@@ -198,9 +168,9 @@ function StudioWorkbench() {
   const activeCustomRulesCount =
     globalSettings?.active_custom_rules_count ??
     (globalSettings?.custom_rules?.enabled
-      ? (globalSettings.custom_rules.min_duration_s != null || globalSettings.custom_rules.max_duration_s != null ? 1 : 0) +
-        (globalSettings.custom_rules.min_frames != null || globalSettings.custom_rules.max_frames != null ? 1 : 0) +
-        ((globalSettings.custom_rules.required_cameras?.length ?? 0) > 0 ? 1 : 0) +
+      ? Number(globalSettings.custom_rules.min_duration_s != null || globalSettings.custom_rules.max_duration_s != null) +
+        Number(globalSettings.custom_rules.min_frames != null || globalSettings.custom_rules.max_frames != null) +
+        Number((globalSettings.custom_rules.required_cameras?.length ?? 0) > 0) +
         (globalSettings.custom_rules.channel_bounds?.length ?? 0)
       : 0);
 
@@ -243,48 +213,85 @@ function StudioWorkbench() {
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--fg-primary)]">
       {uiMode === 'simple' ? (
-        <>
-          <SimpleTopBar
-            session={session}
-            appVersion={appVersion}
-            step={wizardStep}
-            hasExported={Boolean(cur.lastExportResult)}
-            theme={theme}
-            onStepChange={(next) => {
-              cur.setPlaying(false);
-              setWizardStep(next);
-              if (next === 2) setReviewSubView('overview');
-            }}
-            onToggleTheme={() => setTheme((th) => (th === 'dark' ? 'light' : 'dark'))}
-            onSwitchToPro={() => {
-              cur.setPlaying(false);
-              switchUiMode('pro');
-            }}
-            onOpenMergeClick={openMergeModal}
-            onOpenBatchClick={openBatchModal}
-            onOpenCatalogClick={() => setCatalogModal(true)}
-            onOpenVlmClick={() => setVlmModal(true)}
-            onOpenSettingsClick={() => openSettingsModal('general')}
-            onSaveSidecar={cur.handleSaveRecipeSidecar}
-            onImportRecipe={cur.handleImportRecipe}
-            onDownloadRecipe={cur.handleDownloadRecipe}
-          />
+        <SimpleTopBar
+          session={session}
+          appVersion={appVersion}
+          step={wizardStep}
+          hasExported={Boolean(cur.lastExportResult)}
+          theme={theme}
+          onStepChange={(next) => {
+            cur.setPlaying(false);
+            setWizardStep(next);
+            if (next === 2) setReviewSubView('overview');
+          }}
+          onToggleTheme={() => setTheme((th) => (th === 'dark' ? 'light' : 'dark'))}
+          onSwitchToPro={() => {
+            cur.setPlaying(false);
+            switchUiMode('pro');
+          }}
+          onOpenMergeClick={openMergeModal}
+          onOpenBatchClick={openBatchModal}
+          onOpenCatalogClick={() => setCatalogModal(true)}
+          onOpenVlmClick={() => setVlmModal(true)}
+          onOpenSettingsClick={() => openSettingsModal('general')}
+          onSaveSidecar={cur.handleSaveRecipeSidecar}
+          onImportRecipe={cur.handleImportRecipe}
+          onDownloadRecipe={cur.handleDownloadRecipe}
+        />
+      ) : (
+        <TopBar
+          session={session}
+          appVersion={appVersion}
+          theme={theme}
+          onToggleTheme={() => setTheme((th) => (th === 'dark' ? 'light' : 'dark'))}
+          onSwitchToSimple={() => {
+            cur.setPlaying(false);
+            switchUiMode('simple');
+            if (session && wizardStep === 1) {
+              setWizardStep(2);
+              setReviewSubView('overview');
+            }
+          }}
+          onOpenDatasetClick={() => setOpenModal(true)}
+          onOpenMergeClick={openMergeModal}
+          onOpenBatchClick={openBatchModal}
+          onOpenCatalogClick={() => setCatalogModal(true)}
+          onOpenVlmClick={() => setVlmModal(true)}
+          onEditMappingClick={
+            session?.media_kind === 'frames'
+              ? () => void cur.handleOpenDataset({ kind: 'local', path: session.root_path, force_probe: true })
+              : undefined
+          }
+          onOpenExportClick={() => setExportModal(true)}
+          onOpenSettingsClick={() => openSettingsModal('general')}
+          inspectorOpen={inspectorOpen}
+          onToggleInspector={() => setInspectorOpen((v) => !v)}
+          canUndo={cur.canUndo}
+          onUndo={cur.handleUndo}
+          onSaveSidecar={cur.handleSaveRecipeSidecar}
+          onImportRecipe={cur.handleImportRecipe}
+          onDownloadRecipe={cur.handleDownloadRecipe}
+        />
+      )}
 
-          <StudioGlobalNoticeBar
-            session={session}
-            conflictDismissedFor={conflictDismissedFor}
-            activeCustomRulesCount={activeCustomRulesCount}
-            onAcceptSidecarConflict={async (recipe) => {
-              await cur.handleImportRecipe(recipe);
-              if (session) setConflictDismissedFor(session.session_id);
-            }}
-            onKeepLocalConflict={() => {
-              if (session) setConflictDismissedFor(session.session_id);
-              showToast(tr('已保留本机之前的筛选进度', 'Kept your local curation progress'));
-            }}
-            onOpenCustomRulesSettings={() => openSettingsModal('custom_rules')}
-            onDisableCustomRules={handleDisableCustomRules}
-          />
+      <StudioGlobalNoticeBar
+        session={session}
+        conflictDismissedFor={conflictDismissedFor}
+        activeCustomRulesCount={activeCustomRulesCount}
+        onAcceptSidecarConflict={async (recipe) => {
+          await cur.handleImportRecipe(recipe);
+          if (session) setConflictDismissedFor(session.session_id);
+        }}
+        onKeepLocalConflict={() => {
+          if (session) setConflictDismissedFor(session.session_id);
+          showToast(tr('已保留本机之前的筛选进度', 'Kept your local curation progress'));
+        }}
+        onOpenCustomRulesSettings={() => openSettingsModal('custom_rules')}
+        onDisableCustomRules={handleDisableCustomRules}
+      />
+
+      {uiMode === 'simple' ? (
+        <>
 
           {wizardStep === 1 || !session ? (
             <StepImportPage
@@ -431,58 +438,7 @@ function StudioWorkbench() {
           )}
         </>
       ) : (
-        <>
-          <TopBar
-            session={session}
-            appVersion={appVersion}
-            theme={theme}
-            onToggleTheme={() => setTheme((th) => (th === 'dark' ? 'light' : 'dark'))}
-            onSwitchToSimple={() => {
-              cur.setPlaying(false);
-              switchUiMode('simple');
-              if (session && wizardStep === 1) {
-                setWizardStep(2);
-                setReviewSubView('overview');
-              }
-            }}
-            onOpenDatasetClick={() => setOpenModal(true)}
-            onOpenMergeClick={openMergeModal}
-            onOpenBatchClick={openBatchModal}
-            onOpenCatalogClick={() => setCatalogModal(true)}
-            onOpenVlmClick={() => setVlmModal(true)}
-            onEditMappingClick={
-              session?.media_kind === 'frames'
-                ? () => void cur.handleOpenDataset({ kind: 'local', path: session.root_path, force_probe: true })
-                : undefined
-            }
-            onOpenExportClick={() => setExportModal(true)}
-            onOpenSettingsClick={() => openSettingsModal('general')}
-            inspectorOpen={inspectorOpen}
-            onToggleInspector={() => setInspectorOpen((v) => !v)}
-            canUndo={cur.canUndo}
-            onUndo={cur.handleUndo}
-            onSaveSidecar={cur.handleSaveRecipeSidecar}
-            onImportRecipe={cur.handleImportRecipe}
-            onDownloadRecipe={cur.handleDownloadRecipe}
-          />
-
-          <StudioGlobalNoticeBar
-            session={session}
-            conflictDismissedFor={conflictDismissedFor}
-            activeCustomRulesCount={activeCustomRulesCount}
-            onAcceptSidecarConflict={async (recipe) => {
-              await cur.handleImportRecipe(recipe);
-              if (session) setConflictDismissedFor(session.session_id);
-            }}
-            onKeepLocalConflict={() => {
-              if (session) setConflictDismissedFor(session.session_id);
-              showToast(tr('已保留本机之前的筛选进度', 'Kept your local curation progress'));
-            }}
-            onOpenCustomRulesSettings={() => openSettingsModal('custom_rules')}
-            onDisableCustomRules={handleDisableCustomRules}
-          />
-
-          <ProWorkbenchShell
+        <ProWorkbenchShell
             session={session}
             episodeDetail={episodeDetail}
             theme={theme}
@@ -527,7 +483,6 @@ function StudioWorkbench() {
             onDeleteSegment={cur.handleDeleteSegment}
             onClearSegments={cur.handleClearSegments}
           />
-        </>
       )}
 
       {toast && (

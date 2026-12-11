@@ -1,4 +1,4 @@
-"""Vectorized 17-rule embodied AI quality scoring and fast video header/deep inspection.
+"""Vectorized 23-rule embodied AI quality scoring and fast video header/deep inspection.
 
 Stage 1 (sub-millisecond per episode):
   Pure-NumPy / PyArrow table integrity (10 rules) + 3 teleoperation soft metrics:
@@ -108,6 +108,7 @@ def _empty_metrics() -> dict[str, Any]:
         "camera_freeze_runs": [],
         "action_space": "unknown",
         "lag_frames": 0,
+        "raw_best_lag": 0,
         "lag_ms": 0.0,
         "lag_flagged": False,
         "suggested_lag_shift": 0,
@@ -396,6 +397,15 @@ def analyze_episode_table(
         "camera_freeze_runs": [],
         "action_space": lag_res["action_space"],
         "lag_frames": lag_res["lag_frames"],
+        "raw_best_lag": (
+            int(lag_res["raw_best_lag"])
+            if (
+                lag_res["action_space"] == "position"
+                and float(lag_res.get("lag_corr_best") or 0.0) >= 0.78
+                and (float(lag_res.get("lag_corr_best") or 0.0) - float(lag_res.get("lag_corr_zero") or 0.0)) >= 0.015
+            )
+            else 0
+        ),
         "lag_ms": lag_res["lag_ms"],
         "lag_flagged": lag_res["lag_flagged"],
         "suggested_lag_shift": lag_res["suggested_lag_shift"],

@@ -189,6 +189,12 @@ def apply_curation_mutation(
         session.recipe["lag_shifts"] = cur_lags
         session.recipe["smooth_configs"] = cur_smooth
         save_recipe(session.recipe, recipe_cache_root)
+        session.recipe_handoff = {
+            **session.recipe_handoff,
+            "source": "local",
+            "local_updated_at": session.recipe.get("updated_at"),
+            "conflict": None,
+        }
         ep_list = _sort_episodes_bad_first(list(session.episodes.values()))
         summary = compute_before_after_summary(ep_list, session.recipe, repo_or_path=session.repo_or_path)
         return {"recipe": session.recipe, "summary": summary}
@@ -475,6 +481,12 @@ def apply_batch_action(
         session.recipe["lag_shifts"] = lag_shifts
         session.recipe["smooth_configs"] = smooth_configs
         save_recipe(session.recipe, recipe_cache_root)
+        session.recipe_handoff = {
+            **session.recipe_handoff,
+            "source": "local",
+            "local_updated_at": session.recipe.get("updated_at"),
+            "conflict": None,
+        }
         ep_list = _sort_episodes_bad_first(list(session.episodes.values()))
         summary = compute_before_after_summary(ep_list, session.recipe, repo_or_path=session.repo_or_path)
         return {"affected": affected, "recipe": session.recipe, "summary": summary}

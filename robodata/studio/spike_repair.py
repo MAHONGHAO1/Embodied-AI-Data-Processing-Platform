@@ -243,27 +243,81 @@ def idle_trim_score_recovery(metrics: dict[str, Any], cut: int, n_frames: int) -
     return int(round(penalty * frac))
 
 
+def _effective_kept_cut_and_trim(
+    n_frames: int,
+    trim: Any,
+    raw_segs: Any,
+) -> tuple[int, list[int] | None]:
+    if n_frames <= 0:
+        return 0, None
+    t_bounds: tuple[int, int] | None = None
+    if isinstance(trim, (list, tuple)) and len(trim) == 2:
+        t_in = max(0, min(n_frames - 1, int(trim[0])))
+        t_out = max(t_in, min(n_frames - 1, int(trim[1])))
+        t_bounds = (t_in, t_out)
+    if isinstance(raw_segs, list) and raw_segs:
+        spans: list[tuple[int, int]] = []
+        for seg in raw_segs:
+            if not isinstance(seg, dict):
+                continue
+            try:
+                s = max(0, min(n_frames - 1, int(seg.get("start", 0))))
+                e = max(s, min(n_frames - 1, int(seg.get("end", n_frames - 1))))
+            except (TypeError, ValueError):
+                continue
+            if t_bounds is not None:
+                s, e = max(s, t_bounds[0]), min(e, t_bounds[1])
+            if s <= e:
+                spans.append((s, e))
+        if spans:
+            spans.sort()
+            dedup: list[tuple[int, int]] = []
+            for s, e in spans:
+                if dedup and s <= dedup[-1][1]:
+                    s = dedup[-1][1] + 1
+                    if s > e:
+                        continue
+                dedup.append((s, e))
+            if dedup:
+                kept_len = sum(e - s + 1 for s, e in dedup)
+                return max(0, n_frames - kept_len), [dedup[0][0], dedup[-1][1]]
+    if t_bounds is not None:
+        kept_len = t_bounds[1] - t_bounds[0] + 1
+        return max(0, n_frames - kept_len), [t_bounds[0], t_bounds[1]]
+    return 0, None
+
+
 def effective_episode_score_and_grade(
     ep: dict[str, Any],
     recipe: dict[str, Any],
 ) -> tuple[int, str]:
-    """Compute effective (score, grade) for an episode after applying active trims & spike_repairs."""
+    """Single source of truth for post-remedy (score, grade) across trims, segments, lag, smooth & spikes."""
     key = str(ep.get("episode_index"))
     ep_score = int(ep.get("score", 100))
     n_frames = int(ep.get("row_count", 0))
+    metrics = ep.get("metrics") or {}
     trims = recipe.get("trims") or {}
+    segments_map = recipe.get("segments") or {}
     spike_repairs_map = recipe.get("spike_repairs") or {}
+    lag_shifts_map = recipe.get("lag_shifts") or {}
+    smooth_configs_map = recipe.get("smooth_configs") or {}
 
-    trim = trims.get(key)
-    if trim and len(trim) == 2 and n_frames > 0:
-        t_in = max(0, min(n_frames - 1, int(trim[0])))
-        t_out = max(t_in, min(n_frames - 1, int(trim[1])))
-        cut = max(0, n_frames - (t_out - t_in + 1))
-        if cut > 0 and (ep.get("metrics") or {}).get("head_tail_idle_flagged"):
-            ep_score = min(100, ep_score + idle_trim_score_recovery(ep.get("metrics") or {}, cut, n_frames))
+    cut, eff_trim = _effective_kept_cut_and_trim(n_frames, trims.get(key), segments_map.get(key))
+    if cut > 0 and metrics.get("head_tail_idle_flagged"):
+        ep_score = min(100, ep_score + idle_trim_score_recovery(metrics, cut, n_frames))
+
+    lag_aligned = int(lag_shifts_map.get(key) or 0) != 0
+    if lag_aligned and metrics.get("lag_flagged"):
+        lag_pen = int(round(min(16.0, 8.0 + abs(int(metrics.get("lag_frames") or 0)) * 2.0)))
+        ep_score = min(100, ep_score + lag_pen)
+
+    smoothed = bool(smooth_configs_map.get(key))
+    if smoothed and metrics.get("high_action_jerk_flagged"):
+        jerk_pen = int(round(min(25.0, max(10.0, float(metrics.get("jerk_index", 0.0)) * 6.0))))
+        ep_score = min(100, ep_score + jerk_pen)
 
     spikes_resolved = are_episode_spikes_resolved(ep, spike_repairs_map.get(key))
-    tail_resolved = is_episode_tail_mismatch_resolved(ep, trim)
+    tail_resolved = is_episode_tail_mismatch_resolved(ep, eff_trim)
     hard_rules = {
         str(it.get("rule"))
         for it in (ep.get("issues") or [])
@@ -284,7 +338,9 @@ def effective_episode_score_and_grade(
     else:
         remaining_warn = any(
             it.get("severity") == "warning"
-            and not (it.get("rule") == "head_tail_idle" and bool(trim))
+            and not (it.get("rule") == "head_tail_idle" and cut > 0)
+            and not (it.get("rule") == "state_action_lag" and lag_aligned)
+            and not (it.get("rule") == "high_action_jerk" and smoothed)
             for it in (ep.get("issues") or [])
         )
         grade = "warn" if (remaining_warn or ep_score < 80) else "good"

@@ -84,9 +84,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${GITHUB_REF_NAME}"
+          python -c "from pathlib import Path; raw = Path('launchers/启动RoboData工作台.bat').read_bytes().replace(b'\r\n', b'\n').replace(b'\n', b'\r\n'); Path('Start-RoboData-Windows.bat').write_bytes(raw)"
+          chmod +x launchers/Start-RoboData.command
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release edit "$TAG" --latest
-            gh release upload "$TAG" launchers/* --clobber
+            gh release upload "$TAG" Start-RoboData-Windows.bat launchers/Start-RoboData.command --clobber
           else
-            gh release create "$TAG" launchers/* --latest --title "RoboData Studio ${TAG}" --generate-notes
+            gh release create "$TAG" Start-RoboData-Windows.bat launchers/Start-RoboData.command --latest --title "RoboData Studio ${TAG}" --generate-notes
           fi

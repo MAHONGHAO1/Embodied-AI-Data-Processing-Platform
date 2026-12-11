@@ -183,7 +183,18 @@ def test_studio_module_size_error_handling_and_legacy_isolation():
                 if mod in src:
                     legacy_leaks.append(f"{rel} -> {mod}")
 
-    assert not oversized, f"Studio modules >= 600 LOC: {oversized}"
+    oversized_frontend: list[tuple[str, int]] = []
+    for ts_file in sorted(FRONTEND_SRC.rglob("*")):
+        if not ts_file.is_file() or ts_file.suffix not in {".ts", ".tsx"}:
+            continue
+        if ts_file.name.endswith((".test.ts", ".test.tsx")):
+            continue
+        ts_lines = ts_file.read_text(encoding="utf-8", errors="ignore").splitlines()
+        if len(ts_lines) >= 600:
+            oversized_frontend.append((ts_file.relative_to(ROOT).as_posix(), len(ts_lines)))
+
+    assert not oversized, f"Studio Python modules >= 600 LOC: {oversized}"
+    assert not oversized_frontend, f"Studio Frontend modules >= 600 LOC: {oversized_frontend}"
     assert not bare_broad_excepts, f"Bare `except Exception: pass/continue` found: {bare_broad_excepts}"
     assert not legacy_leaks, f"Removed legacy modules referenced: {legacy_leaks}"
 

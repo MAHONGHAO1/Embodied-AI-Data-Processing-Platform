@@ -250,9 +250,11 @@ class StudioManager:
             raw_cams = source.get("cameras")
             cameras = list(raw_cams) if raw_cams is not None else ([source["camera"]] if source.get("camera") else [])
             feature_names = _extract_feature_names(info)
+            full_ep_count = len(metadata["episode_indices"])
             all_indices = list(metadata["episode_indices"])
             if max_episodes is not None and max_episodes > 0:
                 all_indices = all_indices[:max_episodes]
+            is_partial = len(all_indices) < full_ep_count
 
             recipe_id = hashlib.sha256(f"{kind}:{root}".encode("utf-8")).hexdigest()[:16]
             session_id = f"{recipe_id}-{uuid.uuid4().hex[:6]}"
@@ -279,7 +281,7 @@ class StudioManager:
             )
 
             stage1_ms = round((time.perf_counter() - t0) * 1000.0, 1)
-            ep_rows = {ep_i: int(ep_d["row_count"]) for ep_i, ep_d in episodes_summary.items()}
+            ep_rows = None if is_partial else {ep_i: int(ep_d["row_count"]) for ep_i, ep_d in episodes_summary.items()}
             recipe, handoff = resolve_recipe_on_open(
                 recipe_id=recipe_id,
                 source_root=root,
@@ -367,6 +369,7 @@ class StudioManager:
         cameras = list(loaded["cameras"])
         feature_names = list(loaded["feature_names"])
         ep_items = loaded["episodes"][:max_episodes] if (max_episodes and max_episodes > 0) else loaded["episodes"]
+        is_partial_frames = len(ep_items) < len(loaded["episodes"])
         cfg = load_settings(sync_env=False)
         all_indices, episodes_summary, episodes_cache = analyze_frame_episodes(
             ep_items,
@@ -386,7 +389,7 @@ class StudioManager:
         recipe_seed = f"{fmt}:{layout_tag}:{root}" if layout_tag.startswith("hdf5_per_frame") else f"{fmt}:{root}"
         recipe_id = hashlib.sha256(recipe_seed.encode("utf-8")).hexdigest()[:16]
         session_id = f"{recipe_id}-{uuid.uuid4().hex[:6]}"
-        ep_rows = {ep_i: int(ep_d["row_count"]) for ep_i, ep_d in episodes_summary.items()}
+        ep_rows = None if is_partial_frames else {ep_i: int(ep_d["row_count"]) for ep_i, ep_d in episodes_summary.items()}
         recipe, handoff = resolve_recipe_on_open(
             recipe_id=recipe_id,
             source_root=root,
@@ -556,13 +559,25 @@ class StudioManager:
                 s._insights_cache = None
                 ep_list = _sort_episodes_bad_first(list(s.episodes.values()))
                 summary = compute_before_after_summary(ep_list, s.recipe, repo_or_path=s.repo_or_path)
-            s.broadcast("scan_complete", {
-                "elapsed_ms": s.deep_scan_ms or 0.0,
-                "completed": s.deep_scan_completed,
-                "total": s.deep_scan_total,
-                "episodes": ep_list,
-                "summary": summary,
-            })
+                is_running = s.deep_scan_status == "running"
+                completed = s.deep_scan_completed
+                total = s.deep_scan_total
+                elapsed_ms = s.deep_scan_ms or 0.0
+            if is_running:
+                s.broadcast("sync", {
+                    "completed": completed,
+                    "total": total,
+                    "episodes": ep_list,
+                    "summary": summary,
+                })
+            else:
+                s.broadcast("scan_complete", {
+                    "elapsed_ms": elapsed_ms,
+                    "completed": completed,
+                    "total": total,
+                    "episodes": ep_list,
+                    "summary": summary,
+                })
 
     def save_session_sidecar(self, session_id: str) -> dict[str, Any]:
         return save_session_sidecar_for(self.get_session(session_id), cache_root=self._recipe_cache_root)

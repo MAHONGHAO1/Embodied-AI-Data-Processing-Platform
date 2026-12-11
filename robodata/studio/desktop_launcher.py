@@ -41,6 +41,12 @@ def _resolve_robodata_command(port: int) -> tuple[str, str]:
     return str(Path(sys.executable).resolve()), f"-m robodata open --port {port}"
 
 
+def _escape_desktop_exec_arg(raw: str) -> str:
+    """Escape a double-quoted argument per freedesktop Desktop Entry specification."""
+    out = raw.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$").replace("`", "\\`")
+    return out.replace("%", "%%")
+
+
 def create_desktop_shortcut(
     *,
     target_dir: str | Path | None = None,
@@ -60,6 +66,7 @@ def create_desktop_shortcut(
 
     if sys.platform == "win32":
         bat_path = desktop / "启动RoboData工作台.bat"
+        safe_bat_exe = exe_path.replace("%", "%%")
         bat_content = (
             "@echo off\r\n"
             "chcp 65001 >nul\r\n"
@@ -68,7 +75,7 @@ def create_desktop_shortcut(
             "echo   正在启动 RoboData Studio 网页工作台（请勿关闭本窗口）\r\n"
             "echo   浏览器将自动打开；用完后直接关闭本窗口即可退出。\r\n"
             "echo ======================================================\r\n"
-            f"\"{exe_path}\" {args_str}\r\n"
+            f"\"{safe_bat_exe}\" {args_str}\r\n"
             "if errorlevel 1 (\r\n"
             "  echo.\r\n"
             "  echo 启动遇到问题，请截图发给技术负责人。\r\n"
@@ -77,24 +84,31 @@ def create_desktop_shortcut(
         )
         bat_path.write_bytes(bat_content.encode("utf-8"))
 
-        # Also attempt native .lnk shortcut pointing to the launcher when not in dry-run test mode
+        # Pass paths via environment variables (zero PowerShell string interpolation / Unicode quote injection)
         lnk_path = desktop / "RoboData 工作台.lnk"
         created_path = bat_path
         if not os.getenv("ROBODATA_NO_WSH_LNK"):
             ps_script = (
                 "$ws = New-Object -ComObject WScript.Shell; "
-                f"$s = $ws.CreateShortcut('{str(lnk_path).replace(chr(39), chr(39)*2)}'); "
-                f"$s.TargetPath = '{str(bat_path).replace(chr(39), chr(39)*2)}'; "
-                f"$s.WorkingDirectory = '{str(desktop).replace(chr(39), chr(39)*2)}'; "
+                "$s = $ws.CreateShortcut($env:ROBODATA_LNK_PATH); "
+                "$s.TargetPath = $env:ROBODATA_BAT_PATH; "
+                "$s.WorkingDirectory = $env:ROBODATA_WORK_DIR; "
                 "$s.Description = 'RoboData Studio Embodied AI Data Workbench'; "
                 "$s.Save()"
             )
+            ps_env = {
+                **os.environ,
+                "ROBODATA_LNK_PATH": str(lnk_path),
+                "ROBODATA_BAT_PATH": str(bat_path),
+                "ROBODATA_WORK_DIR": str(desktop),
+            }
             try:
                 res = subprocess.run(
                     ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps_script],
                     capture_output=True,
                     timeout=6,
                     check=False,
+                    env=ps_env,
                 )
                 if res.returncode == 0 and lnk_path.is_file():
                     created_path = lnk_path
@@ -111,15 +125,17 @@ def create_desktop_shortcut(
 
     if sys.platform == "darwin":
         cmd_path = desktop / "Start-RoboData.command"
+        safe_sh_exe = exe_path.replace("'", "'\"'\"'")
         content = (
             "#!/usr/bin/env bash\n"
             "set -e\n"
+            "export PATH=\"$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH\"\n"
             "echo '======================================================'\n"
             "echo '  Starting RoboData Studio Workbench...'\n"
             "echo '======================================================'\n"
-            f"\"{exe_path}\" {args_str}\n"
+            f"'{safe_sh_exe}' {args_str}\n"
         )
-        cmd_path.write_text(content, encoding="utf-8")
+        cmd_path.write_bytes(content.encode("utf-8"))
         cmd_path.chmod(0o755)
         return {
             "ok": True,
@@ -130,16 +146,17 @@ def create_desktop_shortcut(
         }
 
     desk_path = desktop / "RoboData-Studio.desktop"
+    escaped_exe = _escape_desktop_exec_arg(exe_path)
     content = (
         "[Desktop Entry]\n"
         "Type=Application\n"
         "Name=RoboData Studio\n"
         "Comment=Local Embodied AI Data QC & Refinery Workbench\n"
-        f"Exec=\"{exe_path}\" {args_str}\n"
+        f"Exec=\"{escaped_exe}\" {args_str}\n"
         "Terminal=true\n"
         "Categories=Development;Science;\n"
     )
-    desk_path.write_text(content, encoding="utf-8")
+    desk_path.write_bytes(content.encode("utf-8"))
     desk_path.chmod(0o755)
     return {
         "ok": True,

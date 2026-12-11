@@ -26,9 +26,8 @@ from .lerobot_stats import (
     verify_exported_timestamps,
     write_lerobot_v3_tasks_parquet,
 )
-from .metrics import are_episode_spikes_resolved, episode_min_stream_frames, is_episode_tail_mismatch_resolved
+from .metrics import effective_episode_score_and_grade, episode_min_stream_frames
 from .signal_remedies import normalize_lag_shifts, normalize_smooth_configs
-from .spike_repair import idle_trim_score_recovery
 
 __all__ = [
     "_compute_scalar_stats",
@@ -47,6 +46,7 @@ __all__ = [
     "normalize_segments",
     "normalize_spike_repairs",
     "recipe_path_for",
+    "sanitize_recipe_dict",
     "save_recipe",
     "verify_exported_timestamps",
     "write_lerobot_v3_tasks_parquet",
@@ -127,85 +127,110 @@ def normalize_spike_repairs(raw_repairs: Any, n_frames: int) -> list[dict[str, A
     ]
 
 
+def sanitize_recipe_dict(
+    raw_data: dict[str, Any],
+    *,
+    session_id: str,
+    source_root: Path,
+    episode_rows: dict[int, int] | None = None,
+) -> dict[str, Any]:
+    """Single source-of-truth validator and bounds clamper for stored, sidecar, or imported recipes."""
+    data = raw_data["recipe"] if isinstance(raw_data.get("recipe"), dict) else raw_data
+    valid_eps = set(episode_rows.keys()) if episode_rows is not None else None
+
+    def _ep_allowed(k_str: str) -> tuple[bool, int]:
+        if not k_str.lstrip("-").isdigit():
+            return False, 0
+        ep_i = int(k_str)
+        if valid_eps is not None and ep_i not in valid_eps:
+            return False, ep_i
+        n_rows = int(episode_rows[ep_i]) if (episode_rows is not None and ep_i in episode_rows) else 10**9
+        return True, max(1, n_rows)
+
+    decisions: dict[str, str] = {}
+    for k, v in (data.get("decisions") or {}).items():
+        ks = str(k)
+        ok, _ = _ep_allowed(ks)
+        if ok and v in {"keep", "drop"}:
+            decisions[ks] = str(v)
+
+    trims: dict[str, list[int]] = {}
+    for k, v in (data.get("trims") or {}).items():
+        ks = str(k)
+        ok, n_rows = _ep_allowed(ks)
+        if ok and isinstance(v, list) and len(v) == 2:
+            try:
+                s = max(0, min(n_rows - 1, int(v[0])))
+                e = max(s, min(n_rows - 1, int(v[1])))
+                trims[ks] = [s, e]
+            except (TypeError, ValueError):
+                continue
+
+    task_overrides: dict[str, str] = {}
+    for k, v in (data.get("task_overrides") or {}).items():
+        ks = str(k)
+        ok, _ = _ep_allowed(ks)
+        if ok and isinstance(v, str) and v.strip():
+            task_overrides[ks] = v.strip()[:240]
+
+    segments: dict[str, list[dict[str, Any]]] = {}
+    for k, segs in (data.get("segments") or {}).items():
+        ks = str(k)
+        ok, n_rows = _ep_allowed(ks)
+        if ok and isinstance(segs, list) and segs:
+            norm_s = normalize_segments(segs, n_rows)
+            if norm_s:
+                segments[ks] = norm_s
+
+    spike_repairs: dict[str, list[dict[str, Any]]] = {}
+    raw_repairs = data.get("spike_repairs")
+    if isinstance(raw_repairs, dict):
+        for k, reps in raw_repairs.items():
+            ks = str(k)
+            ok, n_rows = _ep_allowed(ks)
+            if ok and isinstance(reps, list) and reps:
+                clean_r = normalize_spike_repairs(reps, n_rows)
+                if clean_r:
+                    spike_repairs[ks] = clean_r
+
+    raw_lags = normalize_lag_shifts(data.get("lag_shifts"))
+    lag_shifts = {k: v for k, v in raw_lags.items() if _ep_allowed(k)[0]}
+    raw_smooth = normalize_smooth_configs(data.get("smooth_configs"))
+    smooth_configs = {k: v for k, v in raw_smooth.items() if _ep_allowed(k)[0]}
+
+    return {
+        "schema_version": 3,
+        "session_id": session_id,
+        "source_root": str(source_root),
+        "updated_at": str(data.get("updated_at")) if data.get("updated_at") else None,
+        "decisions": decisions,
+        "trims": trims,
+        "task_overrides": task_overrides,
+        "segments": segments,
+        "spike_repairs": spike_repairs,
+        "lag_shifts": lag_shifts,
+        "smooth_configs": smooth_configs,
+    }
+
+
 def load_recipe(session_id: str, source_root: Path, cache_root: Path | None = None) -> dict[str, Any]:
     path = recipe_path_for(session_id, cache_root)
     if path.is_file():
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
             if isinstance(data, dict):
-                raw_overrides = data.get("task_overrides") or {}
-                task_overrides = {
-                    str(k): str(v).strip()
-                    for k, v in raw_overrides.items()
-                    if isinstance(v, str) and v.strip()
-                }
-                raw_segments = data.get("segments") or {}
-                segments: dict[str, list[dict[str, Any]]] = {}
-                for k, segs in raw_segments.items():
-                    if isinstance(segs, list) and segs:
-                        valid = []
-                        for item in segs:
-                            if isinstance(item, dict) and "start" in item and "end" in item:
-                                valid.append({
-                                    "start": int(item["start"]),
-                                    "end": int(item["end"]),
-                                    "task": str(item.get("task") or "").strip() or "robot demonstration",
-                                })
-                        if valid:
-                            segments[str(k)] = valid
-                raw_repairs = data.get("spike_repairs") or {}
-                spike_repairs: dict[str, list[dict[str, Any]]] = {}
-                if isinstance(raw_repairs, dict):
-                    for k, reps in raw_repairs.items():
-                        if isinstance(reps, list) and reps:
-                            clean_reps = normalize_spike_repairs(reps, 10**9)
-                            if clean_reps:
-                                spike_repairs[str(k)] = clean_reps
-                return {
-                    "schema_version": 3,
-                    "session_id": session_id,
-                    "source_root": str(source_root),
-                    "updated_at": data.get("updated_at"),
-                    "decisions": {
-                        str(k): str(v)
-                        for k, v in (data.get("decisions") or {}).items()
-                        if v in {"keep", "drop", "unreviewed"}
-                    },
-                    "trims": {
-                        str(k): [int(v[0]), int(v[1])]
-                        for k, v in (data.get("trims") or {}).items()
-                        if isinstance(v, list) and len(v) == 2
-                    },
-                    "task_overrides": task_overrides,
-                    "segments": segments,
-                    "spike_repairs": spike_repairs,
-                    "lag_shifts": normalize_lag_shifts(data.get("lag_shifts")),
-                    "smooth_configs": normalize_smooth_configs(data.get("smooth_configs")),
-                }
+                return sanitize_recipe_dict(data, session_id=session_id, source_root=source_root)
         except (OSError, ValueError, TypeError):
             pass
-    return {
-        "schema_version": 3,
-        "session_id": session_id,
-        "source_root": str(source_root),
-        "updated_at": None,
-        "decisions": {},
-        "trims": {},
-        "task_overrides": {},
-        "segments": {},
-        "spike_repairs": {},
-        "lag_shifts": {},
-        "smooth_configs": {},
-    }
+    return sanitize_recipe_dict({}, session_id=session_id, source_root=source_root)
 
 
 def save_recipe(recipe: dict[str, Any], cache_root: Path | None = None) -> Path:
     path = recipe_path_for(recipe["session_id"], cache_root)
-    payload = {
-        **recipe,
-        "schema_version": 3,
-        "updated_at": datetime.now(timezone.utc).isoformat(),
-    }
+    now_iso = datetime.now(timezone.utc).isoformat()
+    recipe["schema_version"] = 3
+    recipe["updated_at"] = now_iso
+    payload = {**recipe}
     tmp = path.with_name(f"{path.stem}.{uuid.uuid4().hex[:8]}.tmp")
     try:
         tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
@@ -256,40 +281,20 @@ def _resolve_active_repairs(
     return ep_repairs
 
 
-def _apply_hard_error_resolution(
-    ep: dict[str, Any],
-    ep_score: int,
-    spikes_resolved: bool,
-    tail_resolved: bool,
-) -> tuple[int, bool]:
-    remaining_hard = {
-        str(it.get("rule"))
-        for it in (ep.get("issues") or [])
-        if it.get("severity") == "error"
-    }
-    if spikes_resolved and "signal_step_spike" in remaining_hard:
-        ep_score = min(100, ep_score + (35 if len(remaining_hard) == 1 else 15))
-        remaining_hard.discard("signal_step_spike")
-    if tail_resolved and "video_frame_count" in remaining_hard:
-        ep_score = min(100, ep_score + (35 if len(remaining_hard) == 1 else 15))
-        remaining_hard.discard("video_frame_count")
-    return ep_score, bool(ep.get("grade") == "error" and remaining_hard)
-
-
 def _summarize_kept_episode(
     ep: dict[str, Any],
     key: str,
     *,
-    trims: dict[str, Any],
-    task_overrides: dict[str, Any],
-    segments_map: dict[str, Any],
-    spike_repairs_map: dict[str, Any],
-    lag_shifts_map: dict[str, Any],
-    smooth_configs_map: dict[str, Any],
+    recipe: dict[str, Any],
     min_frames_warn: int,
 ) -> dict[str, Any]:
+    trims = recipe.get("trims") or {}
+    task_overrides = recipe.get("task_overrides") or {}
+    segments_map = recipe.get("segments") or {}
+    spike_repairs_map = recipe.get("spike_repairs") or {}
+    lag_shifts_map = recipe.get("lag_shifts") or {}
+    smooth_configs_map = recipe.get("smooth_configs") or {}
     n_frames = int(ep.get("row_count", 0))
-    ep_score = int(ep.get("score", 100))
     relabeled = bool(key in task_overrides and task_overrides[key])
     trim = trims.get(key)
     raw_segs = normalize_segments(segments_map.get(key), n_frames, str(ep.get("task") or "robot demonstration"))
@@ -306,7 +311,6 @@ def _summarize_kept_episode(
             trimmed_ep, trimmed_frames = 1, cut
         is_short = any((s["end"] - s["start"] + 1) < min_frames_warn for s in segs)
         eff_out = max(s["end"] for s in segs)
-        eff_trim: list[int] | None = [min(s["start"] for s in segs), eff_out]
     else:
         split_count = 1
         if trim and n_frames > 0:
@@ -316,30 +320,19 @@ def _summarize_kept_episode(
             cut = max(0, n_frames - kept_len)
             if cut > 0:
                 trimmed_ep, trimmed_frames = 1, cut
-                if ep.get("metrics", {}).get("head_tail_idle_flagged"):
-                    ep_score = min(100, ep_score + idle_trim_score_recovery(ep.get("metrics") or {}, cut, n_frames))
             is_short = kept_len < min_frames_warn
-            eff_out, eff_trim = t_out, [t_in, t_out]
+            eff_out = t_out
         else:
             kept_len = n_frames
             is_short = n_frames < min_frames_warn
-            eff_out, eff_trim = max(0, n_frames - 1), None
+            eff_out = max(0, n_frames - 1)
 
     min_sf = episode_min_stream_frames(ep)
     ep_repairs = spike_repairs_map.get(key) or []
     active_repairs = _resolve_active_repairs(ep_repairs, segs, trim, n_frames)
     lag_aligned = bool(int(lag_shifts_map.get(key) or 0) != 0)
     smoothed = bool(smooth_configs_map.get(key))
-    if lag_aligned and ep.get("metrics", {}).get("lag_flagged"):
-        ep_score = min(100, ep_score + 12)
-    if smoothed and ep.get("metrics", {}).get("high_action_jerk_flagged"):
-        ep_score = min(100, ep_score + 12)
-    ep_score, has_hard_error = _apply_hard_error_resolution(
-        ep,
-        ep_score,
-        are_episode_spikes_resolved(ep, ep_repairs),
-        is_episode_tail_mismatch_resolved(ep, eff_trim),
-    )
+    ep_score, eff_grade = effective_episode_score_and_grade(ep, recipe)
     return {
         "relabeled": int(relabeled),
         "segmented": int(bool(segs)),
@@ -355,7 +348,7 @@ def _summarize_kept_episode(
         "lag_aligned": int(lag_aligned),
         "smoothed": int(smoothed),
         "ep_score": ep_score,
-        "has_hard_error": int(has_hard_error),
+        "has_hard_error": int(eff_grade == "error"),
     }
 
 
@@ -368,12 +361,6 @@ def compute_before_after_summary(
 ) -> dict[str, Any]:
     """Compute real-time Before/After cleaning summary card and lerobot-edit-dataset command."""
     decisions = recipe.get("decisions") or {}
-    trims = recipe.get("trims") or {}
-    task_overrides = recipe.get("task_overrides") or {}
-    segments_map = recipe.get("segments") or {}
-    spike_repairs_map = recipe.get("spike_repairs") or {}
-    lag_shifts_map = recipe.get("lag_shifts") or {}
-    smooth_configs_map = recipe.get("smooth_configs") or {}
 
     total_eps = len(episodes)
     total_frames_before = sum(int(ep.get("row_count", 0)) for ep in episodes)
@@ -400,12 +387,7 @@ def compute_before_after_summary(
         st = _summarize_kept_episode(
             ep,
             key,
-            trims=trims,
-            task_overrides=task_overrides,
-            segments_map=segments_map,
-            spike_repairs_map=spike_repairs_map,
-            lag_shifts_map=lag_shifts_map,
-            smooth_configs_map=smooth_configs_map,
+            recipe=recipe,
             min_frames_warn=min_frames_warn,
         )
         relabeled_episodes += st["relabeled"]

@@ -1,5 +1,15 @@
 # 变更记录
 
+## v2.3.1（2026-12-11）· 红队代码质量审查加固、前后端算分单一事实源与 `<600` 行架构死门禁
+
+- **前后端模块瘦身与 `<600` 行自动化架构门禁（`test_architecture_guards.py`）**：
+  - 将前端 4 个超 600 行模块拆分为职责单一的子模块（`types_advanced.ts`、`qualityRules.ts`、`qualityBoard.ts`、`useRecipeHandoff.ts`），消除 `curation.py` 与 `recipe_handoff.py` 的重复配方解析逻辑以及 `App.tsx` 的重复通知栏挂载；
+  - `test_architecture_guards.py` 新增前端全量 `.ts/.tsx` 生产代码 `< 600` 行强门禁，与后端 Studio Python 模块 `< 600` 行、Ruff `C901 <= 20`、Vulture、TSC、Knip 形成双向防膨胀闭环。
+- **核心状态一致性与并发边界修复**：
+  - **统一三处修复后算分公式**：以 `effective_episode_score_and_grade` 与 `getEffectiveEpisodeStatus` 为前后端唯一算分口径，完整对齐子任务切段/裁剪比例恢复、控制滞后对齐恢复与几何平滑恢复分值；
+  - **并发扫描与部分预览保护**：在 Stage-2 视频深检进行中修改自定义规矩时改发 `sync` 事件（不提前切断 SSE 流）；使用 `max_episodes` 部分预览带 `.robodata_recipe.json` 的大数据集时保留未加载区间的进度不截断；本地执行「一键还原」后重开不再被旧外部进度静默覆盖；
+  - **自定义规矩与跨系统启动器加固**：修复「必含摄像头」输入框逗号输入与畸形 JSON 导入防崩校验；通道名优先精确匹配并定位真实越界帧号；`.gitattributes` 与构建流水线强制锁定 Windows `.bat` 为 `CRLF`、macOS `.command` 为 `LF +x`，桌面快捷方式生成改为环境变量传参彻底杜绝特殊引号路径注入。
+
 ## v2.3.0（2026-12-11）· 免敲命令双击启动、团队进度无损接力、零代码自定义厂规与机型固有微延迟智能校准
 
 - **智能区分“机型固有轻微延迟”与“真控制故障”（`custom_rules.py` + `StepInspectOverview.tsx`）**：

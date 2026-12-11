@@ -82,7 +82,7 @@ export function StepInspectBottomPanels({
         </div>
       </section>
 
-      {/* 17-Rule Live Inspection Dashboard (7 cols) */}
+      {/* 23-Rule Live Inspection Dashboard (7 cols) */}
       <section className="lg:col-span-7 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-4 shadow-2xs space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 text-sm font-bold text-[var(--fg-primary)]">

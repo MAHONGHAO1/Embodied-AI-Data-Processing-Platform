@@ -8,7 +8,7 @@ import { useI18n } from '../i18n';
 import type { RobotProfileItem, StudioSettings, StudioSettingsResponse } from '../types';
 import { DirectoryBrowserModal } from './DirectoryBrowserModal';
 import { SettingsAdvancedTab } from './SettingsAdvancedTab';
-import { SettingsCustomRulesTab } from './SettingsCustomRulesTab';
+import { SettingsCustomRulesTab, validateCustomRulesDraft } from './SettingsCustomRulesTab';
 import { SettingsGeneralTab } from './SettingsGeneralTab';
 
 export type SettingsTab = 'general' | 'custom_rules' | 'advanced';
@@ -135,27 +135,43 @@ export function SettingsModal({
       setError(vlmErr);
       return false;
     }
+    const rulesErr = validateCustomRulesDraft(draft.custom_rules, t);
+    if (rulesErr) {
+      setError(rulesErr);
+      return false;
+    }
     setSaving(true);
     setError('');
     setNotice('');
     try {
+      const base = data?.settings;
       const payload: Record<string, unknown> = {
         accel_mode: draft.accel_mode,
         video_preset: draft.video_preset,
         video_crf: draft.video_crf,
-        default_export_dir: draft.default_export_dir,
         inspect_profile: draft.inspect_profile,
         robot_profile: draft.robot_profile || 'auto',
         default_min_frames: parsedMinFrames,
         idle_trim_sensitivity: draft.idle_trim_sensitivity,
-        hf_endpoint: draft.hf_endpoint.trim(),
         default_ui_mode: draft.default_ui_mode,
         auto_save_html_report: draft.auto_save_html_report,
         auto_open_export_folder: draft.auto_open_export_folder,
-        vlm_enabled: Boolean(draft.vlm_enabled),
-        vlm_base_url: (draft.vlm_base_url || '').trim(),
-        vlm_model: (draft.vlm_model || '').trim(),
         ...(draft.custom_rules ? { custom_rules: draft.custom_rules } : {}),
+        ...(browseEnabled || draft.default_export_dir !== (base?.default_export_dir ?? '')
+          ? { default_export_dir: draft.default_export_dir }
+          : {}),
+        ...(browseEnabled || draft.hf_endpoint.trim() !== (base?.hf_endpoint ?? '').trim()
+          ? { hf_endpoint: draft.hf_endpoint.trim() }
+          : {}),
+        ...(browseEnabled || Boolean(draft.vlm_enabled) !== Boolean(base?.vlm_enabled)
+          ? { vlm_enabled: Boolean(draft.vlm_enabled) }
+          : {}),
+        ...(browseEnabled || (draft.vlm_base_url || '').trim() !== (base?.vlm_base_url ?? '').trim()
+          ? { vlm_base_url: (draft.vlm_base_url || '').trim() }
+          : {}),
+        ...(browseEnabled || (draft.vlm_model || '').trim() !== (base?.vlm_model ?? '').trim()
+          ? { vlm_model: (draft.vlm_model || '').trim() }
+          : {}),
         ...(hfTokenInput.trim() ? { hf_token: hfTokenInput.trim() } : {}),
         ...(vlmKeyInput.trim() ? { vlm_api_key: vlmKeyInput.trim() } : {}),
       };

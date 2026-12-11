@@ -1,5 +1,5 @@
-import { useRef } from 'react';
-import { Download, Plus, ShieldCheck, Trash2, Upload } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { AlertTriangle, Download, Plus, ShieldCheck, Trash2, Upload } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { useI18n } from '../i18n';
@@ -15,6 +15,61 @@ export const EMPTY_CUSTOM_RULES: CustomTeamRules = {
   required_cameras: [],
   channel_bounds: [],
 };
+
+function parseOptFloat(raw: string, minAllowed = -1e6): number | null {
+  const s = raw.trim();
+  if (!s) return null;
+  const n = Number(s);
+  return Number.isFinite(n) && n >= minAllowed ? n : null;
+}
+
+function parseOptInt(raw: string, minAllowed = 1): number | null {
+  const s = raw.trim();
+  if (!s) return null;
+  const n = Math.round(Number(s));
+  return Number.isFinite(n) && n >= minAllowed ? n : null;
+}
+
+function sanitizeImportedBounds(raw: unknown): CustomChannelBound[] {
+  if (!Array.isArray(raw)) return [];
+  const out: CustomChannelBound[] = [];
+  for (const item of raw.slice(0, 32)) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const channel = String(rec.channel ?? '').trim().slice(0, 80);
+    if (!channel) continue;
+    const min = typeof rec.min === 'number' && Number.isFinite(rec.min) ? rec.min : null;
+    const max = typeof rec.max === 'number' && Number.isFinite(rec.max) ? rec.max : null;
+    if (min === null && max === null) continue;
+    const rawTarget = String(rec.target ?? 'both').toLowerCase();
+    const target: 'both' | 'state' | 'action' =
+      rawTarget === 'state' || rawTarget === 'action' ? rawTarget : 'both';
+    out.push({ channel, min, max, target });
+  }
+  return out;
+}
+
+export function validateCustomRulesDraft(
+  rules: CustomTeamRules | undefined,
+  t: (zh: string, en: string) => string,
+): string | null {
+  if (!rules) return null;
+  if (rules.min_duration_s != null && rules.max_duration_s != null && rules.min_duration_s > rules.max_duration_s) {
+    return t('自定义规矩：最短秒数不能大于最长秒数', 'Custom Rules: min duration cannot exceed max duration');
+  }
+  if (rules.min_frames != null && rules.max_frames != null && rules.min_frames > rules.max_frames) {
+    return t('自定义规矩：最少帧数不能大于最多帧数', 'Custom Rules: min frames cannot exceed max frames');
+  }
+  for (const b of rules.channel_bounds || []) {
+    if (b.min != null && b.max != null && b.min > b.max) {
+      return t(
+        `自定义规矩：关节 ${b.channel} 的下限 (${b.min}) 不能大于上限 (${b.max})`,
+        `Custom Rules: channel ${b.channel} min (${b.min}) cannot exceed max (${b.max})`,
+      );
+    }
+  }
+  return null;
+}
 
 interface SettingsCustomRulesTabProps {
   draft: StudioSettings;
@@ -34,23 +89,24 @@ export function SettingsCustomRulesTab({
   const { t } = useI18n();
   const importRef = useRef<HTMLInputElement | null>(null);
   const rules: CustomTeamRules = draft.custom_rules ?? EMPTY_CUSTOM_RULES;
+  const [camerasText, setCamerasText] = useState<string>(() => (rules.required_cameras || []).join(', '));
+  const editingCamerasRef = useRef(false);
 
-  const updateRules = (patch: Partial<CustomTeamRules>) => {
-    setDraft((prev) =>
-      prev
-        ? {
-            ...prev,
-            custom_rules: { ...(prev.custom_rules ?? EMPTY_CUSTOM_RULES), ...patch },
-          }
-        : prev,
-    );
-  };
+  useEffect(() => {
+    if (!editingCamerasRef.current) {
+      setCamerasText((rules.required_cameras || []).join(', '));
+    }
+  }, [rules.required_cameras]);
 
-  const parseOptNum = (raw: string): number | null => {
-    const s = raw.trim();
-    if (!s) return null;
-    const n = Number(s);
-    return Number.isFinite(n) ? n : null;
+  const updateRules = (patch: Partial<CustomTeamRules>, autoEnable = false) => {
+    setDraft((prev) => {
+      if (!prev) return prev;
+      const cur = prev.custom_rules ?? EMPTY_CUSTOM_RULES;
+      return {
+        ...prev,
+        custom_rules: { ...cur, ...patch, ...(autoEnable ? { enabled: true } : {}) },
+      };
+    });
   };
 
   const updateBound = (idx: number, patch: Partial<CustomChannelBound>) => {
@@ -61,13 +117,15 @@ export function SettingsCustomRulesTab({
 
   const addBound = () => {
     const defaultChan = featureNames[0] || '0';
-    updateRules({
-      enabled: true,
-      channel_bounds: [
-        ...(rules.channel_bounds || []),
-        { channel: defaultChan, min: -90, max: 90, target: 'both' },
-      ],
-    });
+    updateRules(
+      {
+        channel_bounds: [
+          ...(rules.channel_bounds || []),
+          { channel: defaultChan, min: -90, max: 90, target: 'both' },
+        ],
+      },
+      true,
+    );
   };
 
   const removeBound = (idx: number) => {
@@ -84,20 +142,30 @@ export function SettingsCustomRulesTab({
       const parsed = JSON.parse(await file.text());
       const obj = parsed?.custom_rules && typeof parsed.custom_rules === 'object' ? parsed.custom_rules : parsed;
       if (!obj || typeof obj !== 'object') throw new Error('Invalid JSON');
-      updateRules({
+      const cleanCams = Array.isArray(obj.required_cameras)
+        ? obj.required_cameras
+            .filter((x: unknown): x is string => typeof x === 'string' && x.trim().length > 0)
+            .map((s: string) => s.trim().slice(0, 80))
+            .slice(0, 16)
+        : [];
+      const nextRules: CustomTeamRules = {
         enabled: Boolean(obj.enabled ?? true),
-        min_duration_s: typeof obj.min_duration_s === 'number' ? obj.min_duration_s : null,
-        max_duration_s: typeof obj.max_duration_s === 'number' ? obj.max_duration_s : null,
-        min_frames: typeof obj.min_frames === 'number' ? Math.round(obj.min_frames) : null,
-        max_frames: typeof obj.max_frames === 'number' ? Math.round(obj.max_frames) : null,
-        required_cameras: Array.isArray(obj.required_cameras) ? obj.required_cameras.map(String) : [],
-        channel_bounds: Array.isArray(obj.channel_bounds) ? obj.channel_bounds : [],
-      });
+        min_duration_s: typeof obj.min_duration_s === 'number' && Number.isFinite(obj.min_duration_s) && obj.min_duration_s >= 0 ? obj.min_duration_s : null,
+        max_duration_s: typeof obj.max_duration_s === 'number' && Number.isFinite(obj.max_duration_s) && obj.max_duration_s > 0 ? obj.max_duration_s : null,
+        min_frames: typeof obj.min_frames === 'number' && Number.isFinite(obj.min_frames) && obj.min_frames >= 1 ? Math.round(obj.min_frames) : null,
+        max_frames: typeof obj.max_frames === 'number' && Number.isFinite(obj.max_frames) && obj.max_frames >= 1 ? Math.round(obj.max_frames) : null,
+        required_cameras: cleanCams,
+        channel_bounds: sanitizeImportedBounds(obj.channel_bounds),
+      };
+      setCamerasText(cleanCams.join(', '));
+      updateRules(nextRules);
       onNotice(t('已载入自定义规矩文件，点击右下角「保存设置」即可立即对当前数据生效', 'Loaded custom rules JSON. Click Save Settings to apply.'));
     } catch {
       onError(t('规矩文件格式有误，请选择正确的 .json 配置文件', 'Invalid custom rules JSON file'));
     }
   };
+
+  const validationError = validateCustomRulesDraft(rules, t);
 
   return (
     <div className="space-y-4 text-xs">
@@ -126,6 +194,16 @@ export function SettingsCustomRulesTab({
         </label>
       </div>
 
+      {validationError && (
+        <div
+          role="alert"
+          className="flex items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-200"
+        >
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+          <span>{validationError}</span>
+        </div>
+      )}
+
       {/* 1. Duration & Frame Bounds */}
       <div className="space-y-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3.5">
         <div className="font-semibold text-[var(--fg-primary)]">{t('1. 单条时长与总帧数范围（留空表示不限制）', '1. Episode Duration & Frame Count Bounds (blank = no limit)')}</div>
@@ -134,11 +212,15 @@ export function SettingsCustomRulesTab({
             <label className="block mb-1 text-[11px] text-[var(--fg-muted)]">{t('最短秒数 (s)', 'Min Duration (s)')}</label>
             <Input
               type="number"
+              min="0"
               step="0.5"
               data-testid="custom-rule-min-duration"
               placeholder={t('例如 3', 'e.g. 3')}
               value={rules.min_duration_s ?? ''}
-              onChange={(e) => updateRules({ enabled: true, min_duration_s: parseOptNum(e.target.value) })}
+              onChange={(e) => {
+                const v = parseOptFloat(e.target.value, 0);
+                updateRules({ min_duration_s: v }, v !== null);
+              }}
               className="h-8 text-xs"
             />
           </div>
@@ -146,11 +228,15 @@ export function SettingsCustomRulesTab({
             <label className="block mb-1 text-[11px] text-[var(--fg-muted)]">{t('最长秒数 (s)', 'Max Duration (s)')}</label>
             <Input
               type="number"
+              min="0.1"
               step="0.5"
               data-testid="custom-rule-max-duration"
               placeholder={t('例如 30', 'e.g. 30')}
               value={rules.max_duration_s ?? ''}
-              onChange={(e) => updateRules({ enabled: true, max_duration_s: parseOptNum(e.target.value) })}
+              onChange={(e) => {
+                const v = parseOptFloat(e.target.value, 0.05);
+                updateRules({ max_duration_s: v }, v !== null);
+              }}
               className="h-8 text-xs"
             />
           </div>
@@ -158,10 +244,14 @@ export function SettingsCustomRulesTab({
             <label className="block mb-1 text-[11px] text-[var(--fg-muted)]">{t('最少帧数', 'Min Frames')}</label>
             <Input
               type="number"
+              min="1"
               step="1"
               placeholder={t('例如 60', 'e.g. 60')}
               value={rules.min_frames ?? ''}
-              onChange={(e) => updateRules({ enabled: true, min_frames: parseOptNum(e.target.value) })}
+              onChange={(e) => {
+                const v = parseOptInt(e.target.value, 1);
+                updateRules({ min_frames: v }, v !== null);
+              }}
               className="h-8 text-xs"
             />
           </div>
@@ -169,10 +259,14 @@ export function SettingsCustomRulesTab({
             <label className="block mb-1 text-[11px] text-[var(--fg-muted)]">{t('最多帧数', 'Max Frames')}</label>
             <Input
               type="number"
+              min="1"
               step="1"
               placeholder={t('例如 1200', 'e.g. 1200')}
               value={rules.max_frames ?? ''}
-              onChange={(e) => updateRules({ enabled: true, max_frames: parseOptNum(e.target.value) })}
+              onChange={(e) => {
+                const v = parseOptInt(e.target.value, 1);
+                updateRules({ max_frames: v }, v !== null);
+              }}
               className="h-8 text-xs"
             />
           </div>
@@ -186,13 +280,22 @@ export function SettingsCustomRulesTab({
           type="text"
           data-testid="custom-rule-required-cameras"
           placeholder={t('例如：top, wrist（少录任何一个摄像头就会自动报警）', 'e.g. top, wrist')}
-          value={(rules.required_cameras || []).join(', ')}
+          value={camerasText}
+          onFocus={() => {
+            editingCamerasRef.current = true;
+          }}
+          onBlur={() => {
+            editingCamerasRef.current = false;
+            setCamerasText((rules.required_cameras || []).join(', '));
+          }}
           onChange={(e) => {
-            const list = e.target.value
-              .split(',')
+            const rawText = e.target.value;
+            setCamerasText(rawText);
+            const list = rawText
+              .split(/[，,]/)
               .map((s) => s.trim())
               .filter(Boolean);
-            updateRules({ enabled: true, required_cameras: list });
+            updateRules({ required_cameras: list }, list.length > 0);
           }}
           className="h-8 text-xs"
         />
@@ -231,7 +334,7 @@ export function SettingsCustomRulesTab({
                     type="number"
                     placeholder={t('下限', 'Min')}
                     value={b.min ?? ''}
-                    onChange={(e) => updateBound(idx, { min: parseOptNum(e.target.value) })}
+                    onChange={(e) => updateBound(idx, { min: parseOptFloat(e.target.value) })}
                     className="h-8 text-xs"
                   />
                 </div>
@@ -240,7 +343,7 @@ export function SettingsCustomRulesTab({
                     type="number"
                     placeholder={t('上限', 'Max')}
                     value={b.max ?? ''}
-                    onChange={(e) => updateBound(idx, { max: parseOptNum(e.target.value) })}
+                    onChange={(e) => updateBound(idx, { max: parseOptFloat(e.target.value) })}
                     className="h-8 text-xs"
                   />
                 </div>

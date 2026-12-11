@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { studioApi } from './api';
-import { triggerJsonDownload } from './components/RecipeHandoffPopover';
 import type { WizardStep } from './quality';
 import type {
   DatasetInsights,
@@ -16,6 +15,7 @@ import type {
   SubtaskSegment,
 } from './types';
 import { useCurationBatchActions } from './useCurationBatchActions';
+import { useRecipeHandoffAndSegments } from './useRecipeHandoff';
 import { useSessionStream } from './useSessionStream';
 
 export interface UndoEntry {
@@ -382,89 +382,6 @@ export function useCurationSession({
     [applyCurationPatch, selectedEp, showToast, tr],
   );
 
-  const handleSplitSubtaskAtPlayhead = useCallback(() => {
-    if (!episodeDetail || maxFrame < 2) return;
-    const baseStart = currentTrim ? currentTrim[0] : 0;
-    const baseEnd = currentTrim ? currentTrim[1] : maxFrame;
-    const activeSegs: SubtaskSegment[] =
-      currentSegments.length > 0
-        ? currentSegments.map((s) => ({ ...s }))
-        : [{ start: baseStart, end: baseEnd, task: currentTaskText }];
-
-    let splitF = currentFrame;
-    let targetIdx = activeSegs.findIndex((s) => splitF > s.start && splitF <= s.end);
-    if (targetIdx === -1) {
-      targetIdx = activeSegs.findIndex((s) => s.end - s.start >= 2);
-      if (targetIdx === -1) {
-        showToast(tr('当前片段过短，无法继续切分', 'Segment too short to split further'));
-        return;
-      }
-      splitF = Math.floor((activeSegs[targetIdx].start + activeSegs[targetIdx].end) / 2);
-    }
-    const target = activeSegs[targetIdx];
-    const left: SubtaskSegment = { start: target.start, end: splitF - 1, task: target.task };
-    const right: SubtaskSegment = { start: splitF, end: target.end, task: target.task };
-    const nextSegs = [...activeSegs.slice(0, targetIdx), left, right, ...activeSegs.slice(targetIdx + 1)];
-    void applyCurationPatch({ segments: { [String(selectedEp)]: nextSegs } });
-    showToast(tr(`已在第 ${splitF} 帧切出第 ${nextSegs.length} 段子任务`, `Split subtask #${nextSegs.length} at frame ${splitF}`));
-  }, [episodeDetail, maxFrame, currentTrim, currentSegments, currentTaskText, currentFrame, applyCurationPatch, selectedEp, showToast, tr]);
-
-  const handleUpdateSegmentTask = useCallback(
-    (idx: number, task: string) => {
-      const cleaned = task.trim();
-      if (!cleaned) return;
-      const cur = currentSegments[idx];
-      if (!cur || cur.task === cleaned) return;
-      const next = currentSegments.map((s, i) => (i === idx ? { ...s, task: cleaned } : s));
-      void applyCurationPatch({ segments: { [String(selectedEp)]: next } }, true);
-    },
-    [currentSegments, applyCurationPatch, selectedEp],
-  );
-
-  const handleDeleteSegment = useCallback(
-    (idx: number) => {
-      const next = currentSegments.filter((_, i) => i !== idx);
-      void applyCurationPatch({ segments: { [String(selectedEp)]: next.length > 0 ? next : null } });
-    },
-    [currentSegments, applyCurationPatch, selectedEp],
-  );
-
-  const handleClearSegments = useCallback(() => {
-    void applyCurationPatch({ segments: { [String(selectedEp)]: null } });
-    showToast(tr('已清空当前轨迹子任务切段', 'Cleared subtask segments'));
-  }, [applyCurationPatch, selectedEp, showToast, tr]);
-
-  const handleApplySegments = useCallback(
-    async (episodeIndex: number, nextSegments: SubtaskSegment[]) => {
-      if (!session) return;
-      const targetSessionId = session.session_id;
-      const key = String(episodeIndex);
-      const prevSegs = session.recipe.segments?.[key] ?? null;
-      let errOut: unknown = null;
-      const nextOp = patchQueueRef.current.then(async () => {
-        try {
-          const res = await studioApi.patchCuration(targetSessionId, {
-            segments: { [key]: nextSegments },
-          });
-          if (res?.recipe && res?.summary) {
-            setUndoStack((stack) => [...stack.slice(-24), { segments: { [key]: prevSegs } }]);
-            setSession((prev) =>
-              prev && prev.session_id === targetSessionId
-                ? { ...prev, recipe: res.recipe, summary: res.summary }
-                : prev,
-            );
-          }
-        } catch (err) {
-          errOut = err;
-        }
-      });
-      patchQueueRef.current = nextOp;
-      await nextOp;
-      if (errOut) throw errOut;
-    },
-    [session],
-  );
-
   const handleTrimChange = useCallback(
     (next: [number, number] | null) => {
       void applyCurationPatch({ trims: { [String(selectedEp)]: next } });
@@ -551,79 +468,33 @@ export function useCurationSession({
     [session, qc, showToast, tr],
   );
 
-  const refreshSessionSnapshot = useCallback(async () => {
-    if (!session) return;
-    const sid = session.session_id;
-    try {
-      const snap = await studioApi.getSession(sid);
-      if (!snap || snap.session_id !== sid || !Array.isArray(snap.episodes)) return;
-      setSession((prev) => (prev && prev.session_id === sid ? snap : prev));
-      void qc.invalidateQueries({ queryKey: ['studio-insights', sid] });
-      void qc.invalidateQueries({ queryKey: ['studio-ep', sid] });
-    } catch {
-      // Ignore transient refresh failures when session is closing
-    }
-  }, [session, qc]);
-
-  const handleDownloadRecipe = useCallback(() => {
-    if (!session) return;
-    const safeName = (session.label || 'dataset').replace(/[^a-zA-Z0-9_\u4e00-\u9fa5.-]+/g, '_');
-    triggerJsonDownload(`${safeName}.robodata_recipe.json`, session.recipe);
-    showToast(tr('已下载进度小文件，可直接微信发给同事接着标', 'Downloaded progress file (.json) for teammate handoff'));
-  }, [session, showToast, tr]);
-
-  const handleSaveRecipeSidecar = useCallback(async () => {
-    if (!session) return;
-    const sid = session.session_id;
-    const res = await studioApi.saveRecipeSidecar(sid);
-    if (res.readonly_fallback) {
-      const safeName = (session.label || 'dataset').replace(/[^a-zA-Z0-9_\u4e00-\u9fa5.-]+/g, '_');
-      triggerJsonDownload(`${safeName}.robodata_recipe.json`, res.recipe);
-    } else {
-      setSession((prev) =>
-        prev && prev.session_id === sid && res.recipe_handoff
-          ? { ...prev, recipe: res.recipe, recipe_handoff: res.recipe_handoff }
-          : prev,
-      );
-    }
-    showToast(res.message);
-  }, [session, showToast]);
-
-  const handleImportRecipe = useCallback(
-    async (rawRecipe: unknown) => {
-      if (!session) return;
-      const sid = session.session_id;
-      const prevRec = session.recipe;
-      const inverse: UndoEntry = {
-        decisions: {},
-        trims: {},
-        task_overrides: {},
-        segments: {},
-        spike_repairs: {},
-        lag_shifts: {},
-        smooth_configs: {},
-      };
-      for (const ep of session.episodes) {
-        const k = String(ep.episode_index);
-        inverse.decisions![k] = prevRec.decisions?.[k] ?? 'unreviewed';
-        inverse.trims![k] = prevRec.trims?.[k] ?? null;
-        inverse.task_overrides![k] = prevRec.task_overrides?.[k] ?? null;
-        inverse.segments![k] = prevRec.segments?.[k] ?? null;
-        inverse.spike_repairs![k] = prevRec.spike_repairs?.[k] ?? null;
-        inverse.lag_shifts![k] = prevRec.lag_shifts?.[k] ?? null;
-        inverse.smooth_configs![k] = prevRec.smooth_configs?.[k] ?? null;
-      }
-      await patchQueueRef.current.catch(() => {});
-      const snap = await studioApi.importRecipe(sid, rawRecipe);
-      if (!snap || !Array.isArray(snap.episodes)) return;
-      setUndoStack((prev) => [...prev.slice(-24), inverse]);
-      setSession((prev) => (prev && prev.session_id === sid ? snap : prev));
-      void qc.invalidateQueries({ queryKey: ['studio-ep', sid] });
-      void qc.invalidateQueries({ queryKey: ['studio-insights', sid] });
-      showToast(tr('已载入同事进度（不满意可随时按 Ctrl+Z 撤销）', 'Imported teammate progress (Ctrl+Z to undo)'));
-    },
-    [session, qc, showToast, tr],
-  );
+  const {
+    handleSplitSubtaskAtPlayhead,
+    handleUpdateSegmentTask,
+    handleDeleteSegment,
+    handleClearSegments,
+    handleApplySegments,
+    refreshSessionSnapshot,
+    handleDownloadRecipe,
+    handleSaveRecipeSidecar,
+    handleImportRecipe,
+  } = useRecipeHandoffAndSegments({
+    session,
+    setSession,
+    setUndoStack,
+    patchQueueRef,
+    applyCurationPatch,
+    episodeDetail,
+    selectedEp,
+    currentFrame,
+    currentTrim,
+    currentSegments,
+    currentTaskText,
+    maxFrame,
+    qc,
+    showToast,
+    tr,
+  });
 
   const {
     busyBatch,

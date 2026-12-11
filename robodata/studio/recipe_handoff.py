@@ -16,8 +16,7 @@ from pathlib import Path
 from typing import Any
 import uuid
 
-from .curation import load_recipe, normalize_segments, normalize_spike_repairs, save_recipe
-from .signal_remedies import normalize_lag_shifts, normalize_smooth_configs
+from .curation import load_recipe, sanitize_recipe_dict, save_recipe
 
 SIDECAR_RECIPE_FILENAME = ".robodata_recipe.json"
 
@@ -39,85 +38,12 @@ def parse_and_sanitize_recipe(
     """Validate and clamp an imported or sidecar recipe JSON object."""
     if not isinstance(raw_data, dict):
         raise ValueError("进度文件格式无效：顶层必须是 JSON 对象")
-    # Unwrap `{ "recipe": { ... } }` envelope if exported with metadata wrapper
-    data = raw_data["recipe"] if isinstance(raw_data.get("recipe"), dict) else raw_data
-
-    valid_eps = set(episode_rows.keys()) if episode_rows is not None else None
-
-    def _ep_allowed(k_str: str) -> tuple[bool, int]:
-        if not k_str.lstrip("-").isdigit():
-            return False, 0
-        ep_i = int(k_str)
-        if valid_eps is not None and ep_i not in valid_eps:
-            return False, ep_i
-        n_rows = int(episode_rows[ep_i]) if (episode_rows is not None and ep_i in episode_rows) else 10**9
-        return True, max(1, n_rows)
-
-    decisions: dict[str, str] = {}
-    for k, v in (data.get("decisions") or {}).items():
-        ks = str(k)
-        ok, _ = _ep_allowed(ks)
-        if ok and v in {"keep", "drop", "unreviewed"} and v != "unreviewed":
-            decisions[ks] = str(v)
-
-    trims: dict[str, list[int]] = {}
-    for k, v in (data.get("trims") or {}).items():
-        ks = str(k)
-        ok, n_rows = _ep_allowed(ks)
-        if ok and isinstance(v, list) and len(v) == 2:
-            try:
-                s = max(0, min(n_rows - 1, int(v[0])))
-                e = max(s, min(n_rows - 1, int(v[1])))
-                trims[ks] = [s, e]
-            except (TypeError, ValueError):
-                continue
-
-    task_overrides: dict[str, str] = {}
-    for k, v in (data.get("task_overrides") or {}).items():
-        ks = str(k)
-        ok, _ = _ep_allowed(ks)
-        if ok and isinstance(v, str) and v.strip():
-            task_overrides[ks] = v.strip()[:240]
-
-    segments: dict[str, list[dict[str, Any]]] = {}
-    for k, segs in (data.get("segments") or {}).items():
-        ks = str(k)
-        ok, n_rows = _ep_allowed(ks)
-        if ok and isinstance(segs, list) and segs:
-            norm_s = normalize_segments(segs, n_rows)
-            if norm_s:
-                segments[ks] = norm_s
-
-    spike_repairs: dict[str, list[dict[str, Any]]] = {}
-    raw_rep = data.get("spike_repairs")
-    if isinstance(raw_rep, dict):
-        for k, reps in raw_rep.items():
-            ks = str(k)
-            ok, n_rows = _ep_allowed(ks)
-            if ok and isinstance(reps, list) and reps:
-                clean_r = normalize_spike_repairs(reps, n_rows)
-                if clean_r:
-                    spike_repairs[ks] = clean_r
-
-    raw_lags = normalize_lag_shifts(data.get("lag_shifts"))
-    lag_shifts = {k: v for k, v in raw_lags.items() if _ep_allowed(k)[0]}
-
-    raw_smooth = normalize_smooth_configs(data.get("smooth_configs"))
-    smooth_configs = {k: v for k, v in raw_smooth.items() if _ep_allowed(k)[0]}
-
-    return {
-        "schema_version": 3,
-        "session_id": recipe_id,
-        "source_root": str(source_root),
-        "updated_at": str(data.get("updated_at")) if data.get("updated_at") else None,
-        "decisions": decisions,
-        "trims": trims,
-        "task_overrides": task_overrides,
-        "segments": segments,
-        "spike_repairs": spike_repairs,
-        "lag_shifts": lag_shifts,
-        "smooth_configs": smooth_configs,
-    }
+    return sanitize_recipe_dict(
+        raw_data,
+        session_id=recipe_id,
+        source_root=source_root,
+        episode_rows=episode_rows,
+    )
 
 
 def _canonical_edits(recipe: dict[str, Any]) -> dict[str, Any]:
@@ -150,7 +76,7 @@ def resolve_recipe_on_open(
     source_root: Path,
     source_kind: str,
     cache_root: Path | None,
-    episode_rows: dict[int, int],
+    episode_rows: dict[int, int] | None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Load local recipe and check for optional sidecar `.robodata_recipe.json` without modifying `source_root`."""
     local_recipe = load_recipe(recipe_id, source_root, cache_root)
@@ -178,9 +104,10 @@ def resolve_recipe_on_open(
         return local_recipe, default_handoff
 
     local_has = has_recipe_edits(local_recipe)
+    local_touched = bool(local_recipe.get("updated_at"))
     sidecar_has = has_recipe_edits(sidecar_recipe)
 
-    if not local_has and sidecar_has:
+    if not local_has and not local_touched and sidecar_has:
         save_recipe(sidecar_recipe, cache_root)
         return sidecar_recipe, {
             **default_handoff,
@@ -189,7 +116,7 @@ def resolve_recipe_on_open(
             "sidecar_updated_at": sidecar_recipe.get("updated_at"),
         }
 
-    if local_has and sidecar_has and recipes_differ(local_recipe, sidecar_recipe):
+    if (local_has or local_touched) and sidecar_has and recipes_differ(local_recipe, sidecar_recipe):
         return local_recipe, {
             **default_handoff,
             "has_sidecar": True,

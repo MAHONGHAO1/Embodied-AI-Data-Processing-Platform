@@ -109,10 +109,12 @@ export function StepVideoReview({
   const visibleEpisodes = useMemo(() => {
     const base = filterMode === 'issues' && issueEpisodes.length > 0 ? issueEpisodes : session.episodes;
     const rank = { error: 0, warn: 1, good: 2 };
-    return [...base].sort(
-      (a, b) => rank[a.grade] - rank[b.grade] || a.score - b.score || a.episode_index - b.episode_index,
-    );
-  }, [filterMode, issueEpisodes, session.episodes]);
+    return [...base].sort((a, b) => {
+      const ea = getEffectiveEpisodeStatus(a, session.recipe);
+      const eb = getEffectiveEpisodeStatus(b, session.recipe);
+      return rank[ea.grade] - rank[eb.grade] || ea.score - eb.score || a.episode_index - b.episode_index;
+    });
+  }, [filterMode, issueEpisodes, session.episodes, session.recipe]);
 
   if (filteredEpisodesRef) {
     filteredEpisodesRef.current = visibleEpisodes.map((e) => e.episode_index);
@@ -144,12 +146,17 @@ export function StepVideoReview({
     if (curDecision === 'drop') return t('已标记剔除', 'Marked Drop');
     const spikesFixed = isEpisodeSpikesResolved(episodeDetail, session.recipe);
     const tailFixed = isEpisodeTailMismatchResolved(episodeDetail, session.recipe);
+    const epKey = String(episodeDetail.episode_index);
+    const lagFixed = (session.recipe.lag_shifts?.[epKey] ?? 0) !== 0;
+    const smoothFixed = Boolean(session.recipe.smooth_configs?.[epKey]);
     const remaining = episodeDetail.issues.filter(
       (i) =>
         i.severity !== 'info' &&
         !(curTrim && i.rule === 'head_tail_idle') &&
         !(spikesFixed && i.rule === 'signal_step_spike') &&
-        !(tailFixed && i.rule === 'video_frame_count'),
+        !(tailFixed && i.rule === 'video_frame_count') &&
+        !(lagFixed && i.rule === 'state_action_lag') &&
+        !(smoothFixed && i.rule === 'high_action_jerk'),
     );
     if (remaining.length === 0) {
       if (spikesFixed && curTrim) return t('已修飞点+剪头尾 · 正常', 'Spikes Fixed & Trimmed · Clean');
@@ -325,7 +332,7 @@ export function StepVideoReview({
                               ? t('已留', 'Keep')
                               : isTrimmed
                                 ? t('已剪', 'Trim')
-                                : `${ep.score}`}
+                                : `${eff.score}`}
                         </span>
                       </div>
                       <div className="truncate text-[11px] text-[var(--fg-secondary)]">

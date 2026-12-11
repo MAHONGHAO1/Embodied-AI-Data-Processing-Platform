@@ -162,8 +162,13 @@ def _resolve_channel_index(spec: str, n_dims: int, feature_names: list[str] | No
             return idx, lbl
         return None, spec
     low = clean.lower()
+    # Pass 1: exact full name or exact leaf name match
     for i, nm in enumerate(names):
-        if i < n_dims and (nm.lower() == low or low in nm.lower()):
+        if i < n_dims and (nm.lower() == low or nm.split(".")[-1].lower() == low):
+            return i, nm
+    # Pass 2: unambiguous substring fallback
+    for i, nm in enumerate(names):
+        if i < n_dims and low in nm.lower():
             return i, nm
     return None, spec
 
@@ -173,8 +178,9 @@ def _check_channel_bound_violations(
     state_mat: np.ndarray | None,
     action_mat: np.ndarray | None,
     feature_names: list[str] | None,
-) -> list[str]:
+) -> tuple[list[str], int | None]:
     reasons: list[str] = []
+    first_frame: int | None = None
     for b in bounds:
         target = str(b.get("target") or "both")
         lo, hi = b.get("min"), b.get("max")
@@ -188,17 +194,24 @@ def _check_channel_bound_violations(
             if idx is None:
                 continue
             col = mat[:, idx]
-            finite = col[np.isfinite(col)]
-            if finite.size == 0:
+            finite_mask = np.isfinite(col)
+            if not finite_mask.any():
                 continue
+            finite = col[finite_mask]
             c_min, c_max = float(np.min(finite)), float(np.max(finite))
             if lo is not None and c_min < float(lo):
-                reasons.append(f"{kind_lbl}通道 {chan_lbl} 最低值 {c_min:.2f} 低于下限 {lo}")
+                hit_idx = int(np.flatnonzero(finite_mask & (col < float(lo)))[0])
+                if first_frame is None:
+                    first_frame = hit_idx
+                reasons.append(f"{kind_lbl}通道 {chan_lbl} 最低值 {c_min:.2f} 低于下限 {lo}（第 {hit_idx} 帧）")
                 break
             if hi is not None and c_max > float(hi):
-                reasons.append(f"{kind_lbl}通道 {chan_lbl} 最高值 {c_max:.2f} 超过上限 {hi}")
+                hit_idx = int(np.flatnonzero(finite_mask & (col > float(hi)))[0])
+                if first_frame is None:
+                    first_frame = hit_idx
+                reasons.append(f"{kind_lbl}通道 {chan_lbl} 最高值 {c_max:.2f} 超过上限 {hi}（第 {hit_idx} 帧）")
                 break
-    return reasons
+    return reasons, first_frame
 
 
 def evaluate_episode_custom_rules(
@@ -208,6 +221,7 @@ def evaluate_episode_custom_rules(
     present_cameras: list[str],
     state_mat: np.ndarray | None,
     action_mat: np.ndarray | None,
+    timestamps: np.ndarray | None = None,
     feature_names: list[str] | None,
     custom_rules: dict[str, Any] | None,
 ) -> list[dict[str, Any]]:
@@ -243,21 +257,26 @@ def evaluate_episode_custom_rules(
         if missing:
             reasons.append(f"缺少必含摄像头：{', '.join(missing)}")
 
-    reasons.extend(
-        _check_channel_bound_violations(
-            custom_rules.get("channel_bounds") or [], state_mat, action_mat, feature_names
-        )
+    bound_reasons, first_frame = _check_channel_bound_violations(
+        custom_rules.get("channel_bounds") or [], state_mat, action_mat, feature_names
     )
+    reasons.extend(bound_reasons)
     if not reasons:
         return []
 
+    ts_val: float | None = None
+    if first_frame is not None and isinstance(timestamps, np.ndarray) and 0 <= first_frame < len(timestamps):
+        raw_ts = float(timestamps[first_frame])
+        ts_val = round(raw_ts, 4) if math.isfinite(raw_ts) else None
+
+    tail_note = f"（共 {len(reasons)} 项违规）" if len(reasons) > 3 else ""
     return [{
         "rule": "custom_team_rule",
         "label": "不符合自定义厂规",
         "severity": "warning",
-        "message": "自定义厂规未通过：" + "；".join(reasons[:3]),
-        "frame_index": 0,
-        "timestamp": 0.0,
+        "message": "自定义厂规未通过：" + "；".join(reasons[:3]) + tail_note,
+        "frame_index": first_frame,
+        "timestamp": ts_val,
         "evidence": {"reasons": reasons},
     }]
 
@@ -272,31 +291,49 @@ def calibrate_cohort_servo_lag(
     eps = list(episodes_summary.values())
     if len(eps) < 3:
         return
-    lags = [int((ep.get("metrics") or {}).get("lag_frames") or 0) for ep in eps]
+    min_ratio = 1.0 if len(eps) == 3 else (0.75 if len(eps) == 4 else 0.60)
+    lags = [
+        int((ep.get("metrics") or {}).get("raw_best_lag") or (ep.get("metrics") or {}).get("lag_frames") or 0)
+        for ep in eps
+    ]
     gentle = [lg for lg in lags if 2 <= lg <= 4]
-    if len(gentle) / len(eps) < 0.60:
+    if len(gentle) / len(eps) < min_ratio:
         return
     med_lag = float(np.median(gentle))
     consistent = [lg for lg in gentle if abs(lg - med_lag) <= 1.0]
-    if len(consistent) / len(eps) < 0.60:
+    if len(consistent) / len(eps) < min_ratio:
         return
 
     safe_fps = max(1.0, float(fps or 30.0))
     for ep in eps:
-        metrics = ep.get("metrics") or {}
-        ep_lag = int(metrics.get("lag_frames") or 0)
+        old_m = ep.get("metrics") or {}
+        ep_lag = int(old_m.get("raw_best_lag") or old_m.get("lag_frames") or 0)
         if not (2 <= ep_lag <= 4 and abs(ep_lag - med_lag) <= 1.0):
             continue
-        lag_ms = metrics.get("lag_ms") or round((ep_lag / safe_fps) * 1000.0, 1)
-        metrics["lag_is_hardware_characteristic"] = True
-        metrics["lag_flagged"] = False
+        lag_ms = old_m.get("lag_ms") or round((ep_lag / safe_fps) * 1000.0, 1)
+        new_metrics = {
+            **old_m,
+            "lag_frames": ep_lag,
+            "lag_ms": lag_ms,
+            "suggested_lag_shift": int(old_m.get("suggested_lag_shift") or ep_lag),
+            "lag_is_hardware_characteristic": True,
+            "lag_flagged": False,
+        }
+        new_issues: list[dict[str, Any]] = []
         for iss in ep.get("issues") or []:
             if iss.get("rule") == "state_action_lag":
-                iss["severity"] = "info"
-                iss["message"] = (
-                    f"检测到该机型固有 ~{ep_lag} 帧 ({lag_ms} ms) 马达跟随延迟（不扣健康分，训练前可一键对齐补偿）"
-                )
-        ep["score"], ep["grade"] = score_fn(ep["issues"], metrics)
+                new_issues.append({
+                    **iss,
+                    "severity": "info",
+                    "message": (
+                        f"检测到该机型固有 ~{ep_lag} 帧 ({lag_ms} ms) 马达跟随延迟（不扣健康分，训练前可一键对齐补偿）"
+                    ),
+                })
+            else:
+                new_issues.append(iss)
+        ep["metrics"] = new_metrics
+        ep["issues"] = new_issues
+        ep["score"], ep["grade"] = score_fn(new_issues, new_metrics)
 
 
 def apply_custom_rules_to_episodes(
@@ -308,7 +345,7 @@ def apply_custom_rules_to_episodes(
     custom_rules: dict[str, Any] | None,
     score_fn: Any,
 ) -> None:
-    """Evaluate (or clear) declarative custom team rules across all episodes in place."""
+    """Evaluate (or clear) declarative custom team rules across all episodes without shared-dict mutation."""
     for ep_idx, ep in episodes_summary.items():
         cached = episodes_cache.get(ep_idx) or {}
         cmeta = cached.get("camera_meta") or {}
@@ -320,11 +357,15 @@ def apply_custom_rules_to_episodes(
             present_cameras=present_cams,
             state_mat=cached.get("state"),
             action_mat=cached.get("action"),
+            timestamps=cached.get("timestamps"),
             feature_names=feature_names,
             custom_rules=custom_rules,
         )
         merged_issues = base_issues + custom_issues
-        metrics = ep.get("metrics") or {}
-        metrics["custom_rule_violations"] = len(custom_issues[0]["evidence"]["reasons"]) if custom_issues else 0
+        new_metrics = {
+            **(ep.get("metrics") or {}),
+            "custom_rule_violations": len(custom_issues[0]["evidence"]["reasons"]) if custom_issues else 0,
+        }
         ep["issues"] = merged_issues
-        ep["score"], ep["grade"] = score_fn(merged_issues, metrics)
+        ep["metrics"] = new_metrics
+        ep["score"], ep["grade"] = score_fn(merged_issues, new_metrics)

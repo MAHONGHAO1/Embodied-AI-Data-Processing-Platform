@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Download, FolderCheck, HardDriveDownload, Share2, ShieldAlert, SlidersHorizontal, Upload, X } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { useI18n } from '../i18n';
@@ -32,7 +32,25 @@ export function RecipeHandoffButton({
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [inlineErr, setInlineErr] = useState('');
+  const wrapRef = useRef<HTMLDivElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDocDown = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('mousedown', onDocDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDocDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
 
   if (!session) return null;
 
@@ -45,15 +63,15 @@ export function RecipeHandoffButton({
     if (!file) return;
     try {
       setBusy(true);
-      const text = await file.text();
-      const parsed = JSON.parse(text);
+      setInlineErr('');
+      const parsed = JSON.parse(await file.text());
       await onImportRecipe(parsed);
       setOpen(false);
     } catch (err) {
-      window.alert(
+      setInlineErr(
         err instanceof Error
           ? t(`进度文件读取失败：${err.message}`, `Failed to parse progress file: ${err.message}`)
-          : t('进度文件格式无效', 'Invalid progress JSON file'),
+          : t('进度文件格式无效，请选择正确的 .json 文件', 'Invalid progress JSON file'),
       );
     } finally {
       setBusy(false);
@@ -61,13 +79,18 @@ export function RecipeHandoffButton({
   };
 
   return (
-    <div className="relative">
+    <div ref={wrapRef} className="relative">
       <Button
         type="button"
         variant="outline"
         size="xs"
         data-testid="recipe-handoff-trigger"
-        onClick={() => setOpen((v) => !v)}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => {
+          setInlineErr('');
+          setOpen((v) => !v);
+        }}
         className="gap-1.5"
         title={t('保存或传给同事接着标数据（默认绝不自动改动原数据目录）', 'Save or share curation progress with teammates')}
       >
@@ -77,84 +100,96 @@ export function RecipeHandoffButton({
       </Button>
 
       {open && (
-        <>
-          <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
-          <div className="absolute right-0 top-full z-50 mt-1.5 w-72 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-panel)] p-2.5 shadow-xl space-y-1.5 text-xs">
-            <div className="px-2 py-1 font-semibold text-[var(--fg-primary)]">
-              {t('团队接力与进度备份', 'Team Handoff & Progress Backup')}
-            </div>
-            <p className="px-2 pb-1 text-[11px] text-[var(--fg-muted)] leading-relaxed">
-              {t(
-                '默认只保存在本机，绝不偷偷往原数据目录塞文件。需要换人接着干时可任选下面一种方式：',
-                'Saved locally by default (source folder stays 100% untouched). Pick a handoff option below:',
-              )}
-            </p>
-
-            <button
-              type="button"
-              data-testid="recipe-download-btn"
-              onClick={() => {
-                onDownloadRecipe();
-                setOpen(false);
-              }}
-              className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-[var(--bg-muted)] cursor-pointer"
-            >
-              <Download className="h-4 w-4 shrink-0 text-indigo-600 dark:text-indigo-400" />
-              <div>
-                <div className="font-medium text-[var(--fg-primary)]">{t('下载进度小文件（微信发同事）', 'Download Progress File (.json)')}</div>
-                <div className="text-[11px] text-[var(--fg-muted)]">{t('仅几 KB，发给同事导入即可接着标', 'Send to teammates to continue reviewing')}</div>
-              </div>
-            </button>
-
-            <button
-              type="button"
-              data-testid="recipe-import-btn"
-              disabled={busy}
-              onClick={() => fileRef.current?.click()}
-              className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-[var(--bg-muted)] cursor-pointer disabled:opacity-50"
-            >
-              <Upload className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-              <div>
-                <div className="font-medium text-[var(--fg-primary)]">{t('载入同事发来的进度文件', 'Import Colleague Progress (.json)')}</div>
-                <div className="text-[11px] text-[var(--fg-muted)]">{t('载入后不满意可随时按 Ctrl+Z 撤销', 'Supports Ctrl+Z undo after loading')}</div>
-              </div>
-            </button>
-
-            <button
-              type="button"
-              data-testid="recipe-save-sidecar-btn"
-              disabled={busy || !isLocal}
-              onClick={async () => {
-                setBusy(true);
-                try {
-                  await onSaveSidecar();
-                  setOpen(false);
-                } finally {
-                  setBusy(false);
-                }
-              }}
-              className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-[var(--bg-muted)] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
-            >
-              {hasSidecar ? (
-                <FolderCheck className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-              ) : (
-                <HardDriveDownload className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
-              )}
-              <div>
-                <div className="font-medium text-[var(--fg-primary)]">
-                  {t('存一份跟数据文件夹放一起', 'Save Next to Dataset Folder')}
-                </div>
-                <div className="text-[11px] text-[var(--fg-muted)]">
-                  {isLocal
-                    ? t('拔硬盘插别的电脑会自动识别；只读盘会自动转成下载', 'Auto-detected on USB/NAS handoff; falls back to download if read-only')
-                    : t('仅打开本地文件夹时可用', 'Available for local folders only')}
-                </div>
-              </div>
-            </button>
-
-            <input ref={fileRef} type="file" accept=".json,application/json" className="hidden" onChange={(e) => void handleFileChange(e)} />
+        <div
+          role="menu"
+          className="absolute right-0 top-full z-50 mt-1.5 w-72 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-panel)] p-2.5 shadow-xl space-y-1.5 text-xs"
+        >
+          <div className="px-2 py-1 font-semibold text-[var(--fg-primary)]">
+            {t('团队接力与进度备份', 'Team Handoff & Progress Backup')}
           </div>
-        </>
+          <p className="px-2 pb-1 text-[11px] text-[var(--fg-muted)] leading-relaxed">
+            {t(
+              '默认只保存在本机，绝不偷偷往原数据目录塞文件。需要换人接着干时可任选下面一种方式：',
+              'Saved locally by default (source folder stays 100% untouched). Pick a handoff option below:',
+            )}
+          </p>
+
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="recipe-download-btn"
+            onClick={() => {
+              onDownloadRecipe();
+              setOpen(false);
+            }}
+            className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-[var(--bg-muted)] cursor-pointer"
+          >
+            <Download className="h-4 w-4 shrink-0 text-indigo-600 dark:text-indigo-400" />
+            <div>
+              <div className="font-medium text-[var(--fg-primary)]">{t('下载进度小文件（微信发同事）', 'Download Progress File (.json)')}</div>
+              <div className="text-[11px] text-[var(--fg-muted)]">{t('仅几 KB，发给同事导入即可接着标', 'Send to teammates to continue reviewing')}</div>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="recipe-import-btn"
+            disabled={busy}
+            onClick={() => fileRef.current?.click()}
+            className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-[var(--bg-muted)] cursor-pointer disabled:opacity-50"
+          >
+            <Upload className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+            <div>
+              <div className="font-medium text-[var(--fg-primary)]">{t('载入同事发来的进度文件', 'Import Colleague Progress (.json)')}</div>
+              <div className="text-[11px] text-[var(--fg-muted)]">{t('载入后不满意可随时按 Ctrl+Z 撤销', 'Supports Ctrl+Z undo after loading')}</div>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="recipe-save-sidecar-btn"
+            disabled={busy || !isLocal}
+            onClick={async () => {
+              setBusy(true);
+              setInlineErr('');
+              try {
+                await onSaveSidecar();
+                setOpen(false);
+              } catch (err) {
+                setInlineErr(err instanceof Error ? err.message : t('保存进度失败', 'Failed to save progress'));
+              } finally {
+                setBusy(false);
+              }
+            }}
+            className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-[var(--bg-muted)] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+          >
+            {hasSidecar ? (
+              <FolderCheck className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+            ) : (
+              <HardDriveDownload className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+            )}
+            <div>
+              <div className="font-medium text-[var(--fg-primary)]">
+                {t('存一份跟数据文件夹放一起', 'Save Next to Dataset Folder')}
+              </div>
+              <div className="text-[11px] text-[var(--fg-muted)]">
+                {isLocal
+                  ? t('拔硬盘插别的电脑会自动识别；只读盘会自动转成下载', 'Auto-detected on USB/NAS handoff; falls back to download if read-only')
+                  : t('仅打开本地文件夹时可用', 'Available for local folders only')}
+              </div>
+            </div>
+          </button>
+
+          {inlineErr && (
+            <div role="alert" className="rounded-md border border-[var(--danger)]/35 bg-[var(--danger-soft)] px-2.5 py-1.5 text-[11px] text-[var(--danger)]">
+              {inlineErr}
+            </div>
+          )}
+
+          <input ref={fileRef} type="file" accept=".json,application/json" className="hidden" onChange={(e) => void handleFileChange(e)} />
+        </div>
       )}
     </div>
   );

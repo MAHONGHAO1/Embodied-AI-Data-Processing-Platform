@@ -1039,7 +1039,7 @@ describe('RoboData Studio Single-Screen Workbench', () => {
       lag_ms: 100,
       lag_flagged: false,
       lag_is_hardware_characteristic: true,
-      suggested_lag_shift: -3,
+      suggested_lag_shift: 3,
     };
     sessionWithV23.episodes[2].issues = [
       {
@@ -1172,9 +1172,19 @@ describe('RoboData Studio Single-Screen Workbench', () => {
     });
     expect((patches[0].custom_rules as { enabled: boolean }).enabled).toBe(false);
 
-    // Open Settings -> check Custom Rules tab exists & 1-click Desktop Shortcut works
+    // Open Settings -> check Custom Rules tab comma input + malformed JSON safety & 1-click Desktop Shortcut
     fireEvent.click(screen.getByRole('button', { name: '全局设置' }));
-    expect(await screen.findByTestId('settings-tab-custom-rules')).toBeInTheDocument();
+    const customTab = await screen.findByTestId('settings-tab-custom-rules');
+    fireEvent.click(customTab);
+    const camInput = await screen.findByTestId('custom-rule-required-cameras');
+    fireEvent.focus(camInput);
+    fireEvent.change(camInput, { target: { value: 'top, ' } });
+    expect((camInput as HTMLInputElement).value).toBe('top, ');
+    fireEvent.change(camInput, { target: { value: 'top, wrist' } });
+    fireEvent.blur(camInput);
+    expect((camInput as HTMLInputElement).value).toBe('top, wrist');
+
+    fireEvent.click(screen.getByTestId('settings-tab-general'));
     fireEvent.click(screen.getByTestId('create-desktop-shortcut-btn'));
     expect(await screen.findByTestId('desktop-shortcut-feedback')).toHaveTextContent('启动RoboData工作台.bat');
     expect(shortcutCalled).toBe(1);
