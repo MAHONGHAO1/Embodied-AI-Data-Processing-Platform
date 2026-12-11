@@ -27,6 +27,9 @@ from .hdf5_per_frame import (
     _load_per_frame_hdf5_dataset,
     _scan_per_frame_hdf5,
 )
+from .logging_utils import get_studio_logger
+
+logger = get_studio_logger(__name__)
 
 
 def decode_hdf5_raw_frame(item: Any, *, compressed: bool) -> np.ndarray:
@@ -141,8 +144,8 @@ def _scan_hdf5_group(group: Any, prefix: str = "") -> tuple[list[dict[str, Any]]
                 raw = bytes(sample) if isinstance(sample, (bytes, bytearray, memoryview)) else np.asarray(sample, dtype=np.uint8).tobytes()
                 with Image.open(io.BytesIO(raw)) as im:
                     w, h = im.size
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("HDF5 compressed image probe size fallback: %s", exc)
             images.append({
                 "key": full_key,
                 "shape": list(shape),
@@ -216,78 +219,84 @@ def _pick_default_camera_keys(img_keys: list[str]) -> list[str]:
     return rgb_keys if rgb_keys else list(img_keys)
 
 
-def probe_hdf5(root: Path) -> dict[str, Any]:
-    """Inspect an HDF5 file/directory (including per-frame episode dirs) and sniff fields."""
-    h5py = _get_h5py()
-    per_frame = _discover_per_frame_hdf5_episodes(root)
-    if per_frame is not None:
-        layout, groups = per_frame
-        sample_files = groups[0][1]
-        # Pick the first non-empty readable frame file as schema sample
-        sample_file = sample_files[0]
-        for cand_f in sample_files[:3]:
-            try:
-                if cand_f.stat().st_size > 0 and _is_single_frame_hdf5_file(cand_f):
-                    sample_file = cand_f
-                    break
-            except OSError:
+def _heuristic_hdf5_fields(
+    numeric: list[dict[str, Any]],
+    *,
+    state_tokens: tuple[str, ...],
+    action_tokens: tuple[str, ...],
+    exclude_timestamp_from_fallback: bool,
+) -> tuple[str | None, str | None, str | None]:
+    state_key: str | None = None
+    action_key: str | None = None
+    timestamp_key: str | None = None
+    for item in numeric:
+        low = item["key"].lower()
+        if timestamp_key is None and ("timestamp" in low or low.endswith("time") or low == "t"):
+            timestamp_key = item["key"]
+            if exclude_timestamp_from_fallback:
                 continue
-        numeric, images = _scan_per_frame_hdf5(sample_file, frame_count=len(sample_files))
-        num_keys = {item["key"] for item in numeric}
-        img_keys = [item["key"] for item in images]
+        if state_key is None and any(tok in low for tok in state_tokens):
+            state_key = item["key"]
+        if action_key is None and any(tok in low for tok in action_tokens):
+            action_key = item["key"]
+    pool = [item["key"] for item in numeric if not (exclude_timestamp_from_fallback and item["key"] == timestamp_key)]
+    if state_key is None and pool:
+        state_key = pool[0]
+    if action_key is None and pool:
+        action_key = pool[1] if len(pool) > 1 else pool[0]
+    return state_key, action_key, timestamp_key
 
-        confident = False
-        preset = "custom_per_frame_hdf5"
-        state_key: str | None = None
-        action_key: str | None = None
-        timestamp_key: str | None = None
-        camera_keys = _pick_default_camera_keys(img_keys)
-        default_fps = 30.0
 
-        # 1. Standard Matching Cable per-frame HDF5 layout
-        if "puppet/joint_position" in num_keys and "master/joint_position" in num_keys:
-            state_key = "puppet/joint_position"
-            action_key = "master/joint_position"
-            if "timestamps" in num_keys:
-                timestamp_key = "timestamps"
-            default_fps = 20.0
-            confident = True
-            preset = "matching_cable_hdf5"
-        else:
-            for item in numeric:
-                low = item["key"].lower()
-                if timestamp_key is None and ("timestamp" in low or low.endswith("time") or low == "t"):
-                    timestamp_key = item["key"]
-                    continue
-                if state_key is None and any(tok in low for tok in ("puppet", "qpos", "state", "joint_pos", "obs")):
-                    state_key = item["key"]
-                if action_key is None and any(tok in low for tok in ("master", "action", "cmd", "command", "target")):
-                    action_key = item["key"]
-            non_ts = [item["key"] for item in numeric if item["key"] != timestamp_key]
-            if state_key is None and non_ts:
-                state_key = non_ts[0]
-            if action_key is None and non_ts:
-                action_key = non_ts[1] if len(non_ts) > 1 else non_ts[0]
+def _probe_per_frame_hdf5(layout: str, groups: list[tuple[str, list[Path]]]) -> dict[str, Any]:
+    sample_files = groups[0][1]
+    sample_file = sample_files[0]
+    for cand_f in sample_files[:3]:
+        try:
+            if cand_f.stat().st_size > 0 and _is_single_frame_hdf5_file(cand_f):
+                sample_file = cand_f
+                break
+        except OSError:
+            continue
+    numeric, images = _scan_per_frame_hdf5(sample_file, frame_count=len(sample_files))
+    num_keys = {item["key"] for item in numeric}
+    img_keys = [item["key"] for item in images]
 
-        return {
-            "format_kind": "hdf5",
-            "layout": layout,
-            "preset": preset,
-            "per_frame": True,
-            "episode_count": len(groups),
-            "total_frame_files": sum(len(fs) for _, fs in groups),
-            "confident": confident,
-            "numeric_candidates": numeric,
-            "image_candidates": images,
-            "suggested_mapping": {
-                "state_key": state_key,
-                "action_key": action_key,
-                "camera_keys": camera_keys,
-                "timestamp_key": timestamp_key,
-                "fps": default_fps,
-            },
-        }
+    if "puppet/joint_position" in num_keys and "master/joint_position" in num_keys:
+        state_key: str | None = "puppet/joint_position"
+        action_key: str | None = "master/joint_position"
+        timestamp_key: str | None = "timestamps" if "timestamps" in num_keys else None
+        default_fps, confident, preset = 20.0, True, "matching_cable_hdf5"
+    else:
+        state_key, action_key, timestamp_key = _heuristic_hdf5_fields(
+            numeric,
+            state_tokens=("puppet", "qpos", "state", "joint_pos", "obs"),
+            action_tokens=("master", "action", "cmd", "command", "target"),
+            exclude_timestamp_from_fallback=True,
+        )
+        default_fps, confident, preset = 30.0, False, "custom_per_frame_hdf5"
 
+    return {
+        "format_kind": "hdf5",
+        "layout": layout,
+        "preset": preset,
+        "per_frame": True,
+        "episode_count": len(groups),
+        "total_frame_files": sum(len(fs) for _, fs in groups),
+        "confident": confident,
+        "numeric_candidates": numeric,
+        "image_candidates": images,
+        "suggested_mapping": {
+            "state_key": state_key,
+            "action_key": action_key,
+            "camera_keys": _pick_default_camera_keys(img_keys),
+            "timestamp_key": timestamp_key,
+            "fps": default_fps,
+        },
+    }
+
+
+def _probe_standard_hdf5(root: Path) -> dict[str, Any]:
+    h5py = _get_h5py()
     layout, entries = _discover_hdf5_episodes(root)
     sample_file, sample_prefix = entries[0]
 
@@ -296,52 +305,31 @@ def probe_hdf5(root: Path) -> dict[str, Any]:
         numeric, images = _scan_hdf5_group(grp, prefix="")
 
     num_keys = {item["key"] for item in numeric}
-    img_keys = [item["key"] for item in images]
+    camera_keys = [item["key"] for item in images]
+    confident, preset = False, "custom_hdf5"
+    state_key: str | None = None
+    action_key: str | None = None
+    timestamp_key: str | None = None
 
-    # Try exact well-known schemas first
-    confident = False
-    preset = "custom_hdf5"
-    state_key = None
-    action_key = None
-    timestamp_key = None
-    camera_keys = list(img_keys)
-
-    # 1. Standard ALOHA layout
     if "observations/qpos" in num_keys and "action" in num_keys:
-        state_key = "observations/qpos"
-        action_key = "action"
-        confident = True
-        preset = "aloha_hdf5"
-    # 2. Standard Robomimic layout
+        state_key, action_key, confident, preset = "observations/qpos", "action", True, "aloha_hdf5"
     elif "actions" in num_keys and any(k in num_keys for k in ("obs/robot0_eef_pos", "obs/robot0_joint_pos", "states")):
         action_key = "actions"
-        for cand in ("obs/robot0_joint_pos", "obs/robot0_eef_pos", "states"):
-            if cand in num_keys:
-                state_key = cand
-                break
-        confident = True
-        preset = "robomimic_hdf5"
+        state_key = next(c for c in ("obs/robot0_joint_pos", "obs/robot0_eef_pos", "states") if c in num_keys)
+        confident, preset = True, "robomimic_hdf5"
     else:
-        # Best-effort heuristic suggestions for the 3-second mapping card
-        for item in numeric:
-            low = item["key"].lower()
-            if timestamp_key is None and ("timestamp" in low or low.endswith("time") or low == "t"):
-                timestamp_key = item["key"]
-            if state_key is None and any(tok in low for tok in ("qpos", "state", "joint_pos", "obs")):
-                state_key = item["key"]
-            if action_key is None and any(tok in low for tok in ("action", "cmd", "command", "target")):
-                action_key = item["key"]
-        if state_key is None and numeric:
-            state_key = numeric[0]["key"]
-        if action_key is None and numeric:
-            action_key = numeric[1]["key"] if len(numeric) > 1 else numeric[0]["key"]
+        state_key, action_key, timestamp_key = _heuristic_hdf5_fields(
+            numeric,
+            state_tokens=("qpos", "state", "joint_pos", "obs"),
+            action_tokens=("action", "cmd", "command", "target"),
+            exclude_timestamp_from_fallback=False,
+        )
 
     if timestamp_key is None:
-        for item in numeric:
-            low = item["key"].lower()
-            if "timestamp" in low or low == "timestamps":
-                timestamp_key = item["key"]
-                break
+        timestamp_key = next(
+            (item["key"] for item in numeric if "timestamp" in item["key"].lower()),
+            None,
+        )
 
     return {
         "format_kind": "hdf5",
@@ -359,6 +347,16 @@ def probe_hdf5(root: Path) -> dict[str, Any]:
             "fps": 20.0 if preset == "robomimic_hdf5" else 30.0,
         },
     }
+
+
+def probe_hdf5(root: Path) -> dict[str, Any]:
+    """Inspect an HDF5 file/directory (including per-frame episode dirs) and sniff fields."""
+    _get_h5py()
+    per_frame = _discover_per_frame_hdf5_episodes(root)
+    if per_frame is not None:
+        layout, groups = per_frame
+        return _probe_per_frame_hdf5(layout, groups)
+    return _probe_standard_hdf5(root)
 
 
 def load_hdf5_dataset(
@@ -450,8 +448,8 @@ def load_hdf5_dataset(
                         raw = bytes(s0) if isinstance(s0, (bytes, bytearray, memoryview)) else np.asarray(s0, dtype=np.uint8).tobytes()
                         with Image.open(io.BytesIO(raw)) as im:
                             w, h = im.size
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        logger.debug("HDF5 episode image dimension fallback: %s", exc)
                 elif ds.ndim == 4:
                     if ds.shape[3] in (1, 3, 4):
                         h, w = int(ds.shape[1]), int(ds.shape[2])

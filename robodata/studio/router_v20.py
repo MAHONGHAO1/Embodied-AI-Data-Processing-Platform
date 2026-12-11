@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from ..errors import explain_error
 from .engine import get_studio_manager
 from .fs import is_remote_browse_allowed
+from .logging_utils import get_studio_logger
 from .metrics import effective_episode_score_and_grade
 from .vlm_engine import (
     semantic_search_episodes,
@@ -21,6 +22,7 @@ from .vlm_engine import (
 )
 
 router_v20 = APIRouter(prefix="/api/studio", tags=["studio-v20"])
+logger = get_studio_logger(__name__)
 _VLM_CONCURRENCY = threading.BoundedSemaphore(4)
 
 
@@ -62,7 +64,8 @@ def _sample_episode_keyframes(session_id: str, episode_index: int, camera: str |
         try:
             frames.append(fetcher(session_id, episode_index, cam, fi))
             valid_indices.append(fi)
-        except Exception:
+        except Exception as exc:
+            logger.debug("VLM frame sample skipped (ep=%s cam=%s frame=%s): %s", episode_index, cam, fi, exc)
             continue
     return frames, valid_indices
 

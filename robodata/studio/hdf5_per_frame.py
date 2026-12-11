@@ -3,21 +3,16 @@
 from __future__ import annotations
 
 from collections import OrderedDict
-from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import io
 import json
 import os
 from pathlib import Path
-import re
 import threading
 from typing import Any, Callable
-import uuid
 
 import numpy as np
 from PIL import Image
-import pyarrow as pa
-import pyarrow.parquet as pq
 
 from ..config import runtime_home
 from .formats_common import (
@@ -26,10 +21,20 @@ from .formats_common import (
     _get_h5py,
     _is_compressed_image_dataset,
     _natural_sort_key,
-    _normalize_per_frame_timestamps,
     _normalize_rgb_frame,
     _rgb_to_jpeg,
 )
+from .hdf5_per_frame_io import (
+    _arrow_list_col_to_2d,
+    _build_per_frame_camera_map,
+    _extract_per_frame_episode,
+    _persist_per_frame_cache,
+    _run_per_frame_extraction,
+    _try_load_per_frame_cache,
+)
+from .logging_utils import get_studio_logger
+
+logger = get_studio_logger(__name__)
 
 
 class PerFrameHdf5FrameProvider:
@@ -53,7 +58,37 @@ class PerFrameHdf5FrameProvider:
         self.height = height
         self.codec = "jpeg" if compressed else "raw_rgb"
         self._lock = threading.Lock()
+        self._group_lock: threading.Lock | None = None
+        self._siblings: tuple[PerFrameHdf5FrameProvider, ...] = ()
         self._jpeg_cache: OrderedDict[int, bytes] = OrderedDict()
+
+    @classmethod
+    def link_siblings(cls, providers: list[PerFrameHdf5FrameProvider] | Any) -> None:
+        """Link cameras sharing identical per-frame HDF5 files so one file open warms all cameras."""
+        groups: dict[tuple[int, str, str], list[PerFrameHdf5FrameProvider]] = {}
+        for prov in providers:
+            if not isinstance(prov, cls) or prov.frame_count <= 0:
+                continue
+            sig = (prov.frame_count, str(prov.frame_files[0]), str(prov.frame_files[-1]))
+            groups.setdefault(sig, []).append(prov)
+        for group in groups.values():
+            if len(group) <= 1:
+                continue
+            shared_lock = threading.Lock()
+            for prov in group:
+                prov._group_lock = shared_lock
+                prov._siblings = tuple(other for other in group if other is not prov)
+
+    @staticmethod
+    def _read_dataset_from_handle(hf: Any, file_name: str, dataset_path: str, compressed: bool) -> Any:
+        if dataset_path not in hf:
+            raise ValueError(f"帧文件 {file_name} 缺少相机字段 {dataset_path}")
+        ds = hf[dataset_path]
+        if ds.ndim == 0:
+            return ds[()]
+        if ds.ndim >= 1 and ds.shape[0] == 1 and (compressed or ds.ndim == 4):
+            return ds[0]
+        return ds[:]
 
     def _read_raw_frame(self, frame_index: int) -> Any:
         if self.frame_count <= 0:
@@ -61,14 +96,34 @@ class PerFrameHdf5FrameProvider:
         h5py = _get_h5py()
         idx = max(0, min(self.frame_count - 1, int(frame_index)))
         with h5py.File(self.frame_files[idx], "r") as hf:
-            if self.dataset_path not in hf:
-                raise ValueError(f"帧文件 {self.frame_files[idx].name} 缺少相机字段 {self.dataset_path}")
-            ds = hf[self.dataset_path]
-            if ds.ndim == 0:
-                return ds[()]
-            if ds.ndim >= 1 and ds.shape[0] == 1 and (self.compressed or ds.ndim == 4):
-                return ds[0]
-            return ds[:]
+            return self._read_dataset_from_handle(
+                hf, self.frame_files[idx].name, self.dataset_path, self.compressed
+            )
+
+    def _item_to_jpeg(self, item: Any, idx: int) -> bytes:
+        if self.compressed:
+            raw = _extract_compressed_bytes(item)
+            if raw is None:
+                raise ValueError(f"无法解析压缩图像帧 {self.dataset_path}[{idx}]")
+            return raw if raw[:2] == b"\xff\xd8" else _rgb_to_jpeg(_bytes_to_rgb(raw))
+        arr = np.asarray(item)
+        if arr.ndim == 4 and arr.shape[0] == 1:
+            arr = arr[0]
+        return _rgb_to_jpeg(_normalize_rgb_frame(arr))
+
+    def _put_cached_jpeg(self, idx: int, jpeg_bytes: bytes) -> None:
+        with self._lock:
+            self._jpeg_cache[idx] = jpeg_bytes
+            self._jpeg_cache.move_to_end(idx)
+            if len(self._jpeg_cache) > 160:
+                self._jpeg_cache.popitem(last=False)
+
+    def _get_cached_jpeg(self, idx: int) -> bytes | None:
+        with self._lock:
+            cached = self._jpeg_cache.get(idx)
+            if cached is not None:
+                self._jpeg_cache.move_to_end(idx)
+            return cached
 
     def get_rgb(self, frame_index: int) -> np.ndarray:
         item = self._read_raw_frame(frame_index)
@@ -83,32 +138,43 @@ class PerFrameHdf5FrameProvider:
         return _normalize_rgb_frame(arr)
 
     def get_jpeg(self, frame_index: int) -> bytes:
+        if self.frame_count <= 0:
+            raise ValueError(f"相机数据集 {self.dataset_path} 不包含任何图像帧")
         idx = max(0, min(self.frame_count - 1, int(frame_index)))
-        with self._lock:
-            cached = self._jpeg_cache.get(idx)
+        cached = self._get_cached_jpeg(idx)
+        if cached is not None:
+            return cached
+
+        group_lock = self._group_lock
+        if group_lock is None:
+            jpeg_bytes = self._item_to_jpeg(self._read_raw_frame(idx), idx)
+            self._put_cached_jpeg(idx, jpeg_bytes)
+            return jpeg_bytes
+
+        h5py = _get_h5py()
+        sibling_items: list[tuple[PerFrameHdf5FrameProvider, Any]] = []
+        with group_lock:
+            cached = self._get_cached_jpeg(idx)
             if cached is not None:
-                self._jpeg_cache.move_to_end(idx)
                 return cached
-
-        item = self._read_raw_frame(idx)
-        if self.compressed:
-            raw = _extract_compressed_bytes(item)
-            if raw is None:
-                raise ValueError(f"无法解析压缩图像帧 {self.dataset_path}[{idx}]")
-            if raw[:2] == b"\xff\xd8":
-                jpeg_bytes = raw
-            else:
-                jpeg_bytes = _rgb_to_jpeg(_bytes_to_rgb(raw))
-        else:
-            arr = np.asarray(item)
-            if arr.ndim == 4 and arr.shape[0] == 1:
-                arr = arr[0]
-            jpeg_bytes = _rgb_to_jpeg(_normalize_rgb_frame(arr))
-
-        with self._lock:
-            self._jpeg_cache[idx] = jpeg_bytes
-            if len(self._jpeg_cache) > 96:
-                self._jpeg_cache.popitem(last=False)
+            target_file = self.frame_files[idx]
+            with h5py.File(target_file, "r") as hf:
+                self_item = self._read_dataset_from_handle(hf, target_file.name, self.dataset_path, self.compressed)
+                for sib in self._siblings:
+                    if sib._get_cached_jpeg(idx) is not None or sib.dataset_path not in hf:
+                        continue
+                    try:
+                        sib_item = self._read_dataset_from_handle(hf, target_file.name, sib.dataset_path, sib.compressed)
+                        sibling_items.append((sib, sib_item))
+                    except Exception as exc:
+                        logger.debug("Sibling camera %s pre-read skipped: %s", sib.dataset_path, exc)
+            jpeg_bytes = self._item_to_jpeg(self_item, idx)
+            self._put_cached_jpeg(idx, jpeg_bytes)
+            for sib, sib_item in sibling_items:
+                try:
+                    sib._put_cached_jpeg(idx, sib._item_to_jpeg(sib_item, idx))
+                except Exception as exc:
+                    logger.debug("Sibling camera %s JPEG warm skipped: %s", sib.dataset_path, exc)
         return jpeg_bytes
 
 
@@ -163,11 +229,11 @@ def _classify_single_frame_image_dataset(ds: Any) -> tuple[bool, bool, int, int]
                 try:
                     with Image.open(io.BytesIO(raw)) as im:
                         w, h = im.size
-                except Exception:
-                    pass
+                except Exception as img_exc:
+                    logger.debug("Per-frame compressed image size probe fallback: %s", img_exc)
                 return True, True, w, h
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("Per-frame image dataset probe skipped: %s", exc)
 
     # 2. 4D single-frame array: (1, H, W, C) or (1, C, H, W)
     if len(shape) == 4 and shape[0] == 1 and dt.kind in ("u", "f"):
@@ -419,24 +485,8 @@ def _per_frame_index_fingerprint(
     return hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:24]
 
 
-def _arrow_list_col_to_2d(col: pa.ChunkedArray | pa.Array, dim: int) -> np.ndarray | None:
-    """Fast zero-Python-loop conversion of FixedSizeList/List<float32> Arrow column into (N, D) float32."""
-    try:
-        combined = col.combine_chunks() if isinstance(col, pa.ChunkedArray) else col
-        n = len(combined)
-        if n == 0:
-            return np.zeros((0, dim), dtype=np.float32)
-        if pa.types.is_fixed_size_list(combined.type):
-            flat = combined.values.to_numpy(zero_copy_only=False).astype(np.float32, copy=False)
-            return flat.reshape(n, combined.type.list_size)
-        if pa.types.is_list(combined.type) and dim > 0:
-            offsets = combined.offsets.to_numpy(zero_copy_only=False)
-            if len(offsets) == n + 1 and np.all(np.diff(offsets) == dim):
-                flat = combined.values.to_numpy(zero_copy_only=False).astype(np.float32, copy=False)
-                return flat[offsets[0] : offsets[-1]].reshape(n, dim)
-    except Exception:
-        return None
-    return None
+# Re-export _arrow_list_col_to_2d for backward compatibility
+_PER_FRAME_IO_EXPORTS = (_arrow_list_col_to_2d,)
 
 
 def _load_per_frame_hdf5_dataset(
@@ -460,17 +510,7 @@ def _load_per_frame_hdf5_dataset(
     if not state_key:
         raise ValueError("请指定状态字段 (state_key)")
 
-    cam_key_to_name: dict[str, str] = {}
-    used_names: set[str] = set()
-    for ckey in camera_keys:
-        short = re.sub(r"[^a-zA-Z0-9_]+", "_", ckey.split("/")[-1]).strip("_") or "camera"
-        cand = f"observation.images.{short}"
-        idx = 2
-        while cand in used_names:
-            cand = f"observation.images.{short}_{idx}"
-            idx += 1
-        used_names.add(cand)
-        cam_key_to_name[ckey] = cand
+    cam_key_to_name = _build_per_frame_camera_map(camera_keys)
     cameras = [cam_key_to_name[k] for k in camera_keys]
 
     cache_dir = (runtime_home() / "hdf5_index").resolve()
@@ -479,258 +519,32 @@ def _load_per_frame_hdf5_dataset(
     cache_pq = cache_dir / f"{digest}.parquet"
     cache_meta = cache_dir / f"{digest}.meta.json"
 
-    cache_hit = False
-    episodes_loaded: list[dict[str, Any]] = []
-
-    if cache_pq.is_file() and cache_meta.is_file():
-        try:
-            meta = json.loads(cache_meta.read_text(encoding="utf-8"))
-            table = pq.read_table(cache_pq)
-            ts_all = table.column("timestamp").to_numpy(zero_copy_only=False).astype(np.float64, copy=False)
-            ep_metas = meta.get("episodes") or []
-            s_dim_meta = int(meta.get("state_dim") or 0)
-            a_dim_meta = int(meta.get("action_dim") or 0)
-            state_2d = _arrow_list_col_to_2d(table.column("state"), s_dim_meta)
-            action_2d = _arrow_list_col_to_2d(table.column("action"), a_dim_meta)
-            state_py = None if state_2d is not None else table.column("state").to_pylist()
-            action_py = None if action_2d is not None else table.column("action").to_pylist()
-
-            if len(ep_metas) == len(episode_groups):
-                # O(N) offset slicing using recorded per-episode row counts (zero O(E*N) scanning)
-                cursor = 0
-                total_rows = len(ts_all)
-                valid_offsets = all(isinstance(em.get("n_frames"), int) for em in ep_metas)
-                if valid_offsets and sum(int(em["n_frames"]) for em in ep_metas) == total_rows:
-                    for ep_idx, ((ep_name, frame_files), em) in enumerate(zip(episode_groups, ep_metas)):
-                        n_f = int(em["n_frames"])
-                        end = cursor + n_f
-                        s_slice = (
-                            np.ascontiguousarray(state_2d[cursor:end])
-                            if state_2d is not None
-                            else np.asarray(state_py[cursor:end], dtype=np.float32)
-                        )
-                        a_slice = (
-                            np.ascontiguousarray(action_2d[cursor:end])
-                            if action_2d is not None
-                            else np.asarray(action_py[cursor:end], dtype=np.float32)
-                        )
-                        t_slice = np.ascontiguousarray(ts_all[cursor:end])
-                        cursor = end
-                        cam_meta_ep = em.get("camera_meta") or {}
-                        providers: dict[str, PerFrameHdf5FrameProvider] = {}
-                        for ckey in camera_keys:
-                            cname = cam_key_to_name[ckey]
-                            cm = cam_meta_ep.get(cname) or {}
-                            if not cm.get("missing"):
-                                providers[cname] = PerFrameHdf5FrameProvider(
-                                    frame_files,
-                                    ckey,
-                                    compressed=(cm.get("codec") == "jpeg"),
-                                    width=int(cm.get("width") or 0),
-                                    height=int(cm.get("height") or 0),
-                                )
-                        episodes_loaded.append({
-                            "episode_index": ep_idx,
-                            "task": str(em.get("task") or f"episode_{ep_name}"),
-                            "state": s_slice,
-                            "action": a_slice,
-                            "timestamps": t_slice,
-                            "frame_indices": np.arange(s_slice.shape[0], dtype=np.int64),
-                            "frame_providers": providers,
-                            "camera_meta": cam_meta_ep,
-                        })
-                    if len(episodes_loaded) == len(episode_groups):
-                        cache_hit = True
-        except Exception:
-            episodes_loaded = []
-            cache_hit = False
-
-    if not cache_hit:
-        def _extract_one_episode(args: tuple[int, str, list[Path]]) -> dict[str, Any]:
-            ep_idx, ep_name, frame_files = args
-            states: list[np.ndarray] = []
-            actions: list[np.ndarray] = []
-            ts_raw: list[float] = []
-            has_ts = bool(timestamp_key)
-            cam_meta_ep: dict[str, dict[str, Any]] = {}
-            providers: dict[str, PerFrameHdf5FrameProvider] = {}
-            task_text = f"episode_{ep_name}"
-
-            for f_i, fpath in enumerate(frame_files):
-                try:
-                    with h5py.File(fpath, "r") as hf:
-                        if state_key not in hf:
-                            raise ValueError(f"帧文件 {ep_name}/{fpath.name} 中缺少状态字段 {state_key}")
-                        s_vec = np.asarray(hf[state_key][()], dtype=np.float32).reshape(-1)
-                        if action_key in hf:
-                            a_vec = np.asarray(hf[action_key][()], dtype=np.float32).reshape(-1)
-                        else:
-                            a_vec = s_vec.copy()
-                        if states and s_vec.shape != states[0].shape:
-                            raise ValueError(
-                                f"帧文件 {ep_name}/{fpath.name} 状态维度 ({s_vec.shape[0]}) 与首帧 ({states[0].shape[0]}) 不一致"
-                            )
-                        states.append(s_vec)
-                        actions.append(a_vec)
-
-                        if has_ts:
-                            if timestamp_key in hf:
-                                t_val = np.asarray(hf[timestamp_key][()], dtype=np.float64).reshape(-1)
-                                ts_raw.append(float(t_val[0]) if t_val.size > 0 else float("nan"))
-                            else:
-                                has_ts = False
-
-                        if f_i == 0:
-                            t_attr = hf.attrs.get("task")
-                            if t_attr is not None:
-                                task_text = (
-                                    t_attr.decode("utf-8", errors="ignore")
-                                    if isinstance(t_attr, bytes)
-                                    else str(t_attr)
-                                ).strip() or task_text
-                            for ckey in camera_keys:
-                                cname = cam_key_to_name[ckey]
-                                if ckey not in hf:
-                                    cam_meta_ep[cname] = {
-                                        "width": 0, "height": 0, "fps": fps, "codec": "missing", "missing": True,
-                                    }
-                                    continue
-                                is_img, compressed, w, h = _classify_single_frame_image_dataset(hf[ckey])
-                                if not is_img:
-                                    cam_meta_ep[cname] = {
-                                        "width": 0, "height": 0, "fps": fps, "codec": "missing", "missing": True,
-                                    }
-                                    continue
-                                providers[cname] = PerFrameHdf5FrameProvider(
-                                    frame_files,
-                                    ckey,
-                                    compressed=compressed,
-                                    width=w,
-                                    height=h,
-                                )
-                                cam_meta_ep[cname] = {
-                                    "width": w,
-                                    "height": h,
-                                    "fps": fps,
-                                    "codec": "jpeg" if compressed else "raw_rgb",
-                                    "missing": False,
-                                }
-                except ValueError:
-                    raise
-                except Exception as exc:
-                    raise ValueError(f"无法读取逐帧 HDF5 文件 {ep_name}/{fpath.name}：{exc}") from exc
-
-            state_mat = np.stack(states, axis=0) if states else np.zeros((0, 0), dtype=np.float32)
-            action_mat = np.stack(actions, axis=0) if actions else np.zeros((0, 0), dtype=np.float32)
-            n_frames = min(state_mat.shape[0], action_mat.shape[0])
-            state_mat = state_mat[:n_frames]
-            action_mat = action_mat[:n_frames]
-            ts_arr = (
-                _normalize_per_frame_timestamps(ts_raw[:n_frames], fps)
-                if (has_ts and len(ts_raw) >= n_frames)
-                else np.arange(n_frames, dtype=np.float64) / max(fps, 1.0)
-            )
-            return {
-                "episode_index": ep_idx,
-                "task": task_text,
-                "state": state_mat,
-                "action": action_mat,
-                "timestamps": ts_arr,
-                "frame_indices": np.arange(n_frames, dtype=np.int64),
-                "frame_providers": providers,
-                "camera_meta": cam_meta_ep,
-            }
-
-        work_items = [(idx, ep_name, files) for idx, (ep_name, files) in enumerate(episode_groups)]
-        total_work = len(work_items)
-        if progress_cb and total_work > 0:
-            progress_cb(0, total_work, episode_groups[0][0])
-        done_lock = threading.Lock()
-        done_count = 0
-
-        def _extract_with_progress(item: tuple[int, str, list[Path]]) -> dict[str, Any]:
-            nonlocal done_count
-            res = _extract_one_episode(item)
-            if progress_cb:
-                with done_lock:
-                    done_count += 1
-                    cur_done = done_count
-                progress_cb(cur_done, total_work, item[1])
-            return res
-
-        workers = min(8, max(1, os.cpu_count() or 4), len(work_items))
-        if workers > 1 and len(work_items) > 1:
-            with ThreadPoolExecutor(max_workers=workers) as pool:
-                episodes_loaded = list(pool.map(_extract_with_progress, work_items))
-        else:
-            episodes_loaded = [_extract_with_progress(item) for item in work_items]
-
-        # Persist numeric index cache atomically using zero-.tolist() FixedSizeList arrays when dims are uniform
-        tmp_pq: Path | None = None
-        tmp_meta: Path | None = None
-        try:
-            meta_eps: list[dict[str, Any]] = []
-            ep_idx_parts: list[np.ndarray] = []
-            fr_idx_parts: list[np.ndarray] = []
-            ts_parts: list[np.ndarray] = []
-            state_parts: list[np.ndarray] = []
-            action_parts: list[np.ndarray] = []
-            s_dims: set[int] = set()
-            a_dims: set[int] = set()
-
-            for ep in episodes_loaded:
-                n_f = int(ep["state"].shape[0])
-                ep_idx_parts.append(np.full(n_f, int(ep["episode_index"]), dtype=np.int64))
-                fr_idx_parts.append(np.arange(n_f, dtype=np.int64))
-                ts_parts.append(np.asarray(ep["timestamps"], dtype=np.float64))
-                state_parts.append(np.asarray(ep["state"], dtype=np.float32))
-                action_parts.append(np.asarray(ep["action"], dtype=np.float32))
-                if ep["state"].ndim == 2:
-                    s_dims.add(int(ep["state"].shape[1]))
-                if ep["action"].ndim == 2:
-                    a_dims.add(int(ep["action"].shape[1]))
-                meta_eps.append({"task": ep["task"], "n_frames": n_f, "camera_meta": ep["camera_meta"]})
-
-            all_ep_arr = np.concatenate(ep_idx_parts) if ep_idx_parts else np.zeros(0, dtype=np.int64)
-            all_fr_arr = np.concatenate(fr_idx_parts) if fr_idx_parts else np.zeros(0, dtype=np.int64)
-            all_ts_arr = np.concatenate(ts_parts) if ts_parts else np.zeros(0, dtype=np.float64)
-
-            uniform_s = len(s_dims) == 1 and next(iter(s_dims)) > 0
-            uniform_a = len(a_dims) == 1 and next(iter(a_dims)) > 0
-            def _to_arrow_vec_col(parts: list[np.ndarray], dims: set[int], uniform: bool) -> tuple[int, pa.Array]:
-                if uniform:
-                    dim = next(iter(dims))
-                    cat = np.ascontiguousarray(np.concatenate(parts, axis=0), dtype=np.float32)
-                    return dim, pa.FixedSizeListArray.from_arrays(pa.array(cat.reshape(-1), type=pa.float32()), dim)
-                return 0, pa.array([r for p in parts for r in p.tolist()], type=pa.list_(pa.float32()))
-
-            s_dim, state_col_pa = _to_arrow_vec_col(state_parts, s_dims, uniform_s)
-            a_dim, action_col_pa = _to_arrow_vec_col(action_parts, a_dims, uniform_a)
-
-            tbl = pa.table({
-                "episode_index": pa.array(all_ep_arr, type=pa.int64()),
-                "frame_index": pa.array(all_fr_arr, type=pa.int64()),
-                "timestamp": pa.array(all_ts_arr, type=pa.float64()),
-                "state": state_col_pa,
-                "action": action_col_pa,
-            })
-            tag = uuid.uuid4().hex[:8]
-            tmp_pq = cache_dir / f"{digest}.{tag}.parquet.tmp"
-            tmp_meta = cache_dir / f"{digest}.{tag}.meta.tmp"
-            pq.write_table(tbl, tmp_pq)
-            tmp_meta.write_text(
-                json.dumps({"state_dim": s_dim, "action_dim": a_dim, "episodes": meta_eps}, ensure_ascii=False),
-                encoding="utf-8",
-            )
-            tmp_pq.replace(cache_pq)
-            tmp_meta.replace(cache_meta)
-        except Exception:
-            pass
-        finally:
-            if tmp_pq is not None and tmp_pq.exists():
-                tmp_pq.unlink(missing_ok=True)
-            if tmp_meta is not None and tmp_meta.exists():
-                tmp_meta.unlink(missing_ok=True)
+    cached = _try_load_per_frame_cache(
+        cache_pq, cache_meta, episode_groups, camera_keys, cam_key_to_name, PerFrameHdf5FrameProvider,
+    )
+    cache_hit = cached is not None
+    if cached is not None:
+        episodes_loaded = cached
+    else:
+        episodes_loaded = _run_per_frame_extraction(
+            episode_groups,
+            lambda item: _extract_per_frame_episode(
+                item[0],
+                item[1],
+                item[2],
+                h5py_mod=h5py,
+                state_key=state_key,
+                action_key=action_key,
+                timestamp_key=timestamp_key,
+                camera_keys=camera_keys,
+                cam_key_to_name=cam_key_to_name,
+                fps=fps,
+                classify_image_fn=_classify_single_frame_image_dataset,
+                provider_cls=PerFrameHdf5FrameProvider,
+            ),
+            progress_cb,
+        )
+        _persist_per_frame_cache(cache_dir, digest, cache_pq, cache_meta, episodes_loaded)
 
     state_dim = episodes_loaded[0]["state"].shape[1] if episodes_loaded else 0
     prefix_name = "puppet_joint" if state_key == "puppet/joint_position" else "dim"

@@ -364,22 +364,22 @@ export function subscribeSessionEvents(
   source.addEventListener('sync', (evt) => {
     try {
       handlers.onSync?.(JSON.parse((evt as MessageEvent).data));
-    } catch {
-      // ignore malformed SSE chunk
+    } catch (err) {
+      console.warn('[SSE] Malformed sync payload ignored:', err);
     }
   });
   source.addEventListener('episode_update', (evt) => {
     try {
       handlers.onEpisodeUpdate(JSON.parse((evt as MessageEvent).data));
-    } catch {
-      // ignore malformed SSE chunk
+    } catch (err) {
+      console.warn('[SSE] Malformed episode_update payload ignored:', err);
     }
   });
   source.addEventListener('scan_complete', (evt) => {
     try {
       handlers.onScanComplete(JSON.parse((evt as MessageEvent).data));
-    } catch {
-      // ignore malformed SSE chunk
+    } catch (err) {
+      console.warn('[SSE] Malformed scan_complete payload ignored:', err);
     }
     source.close();
   });

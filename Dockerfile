@@ -15,11 +15,10 @@ ENV UV_COMPILE_BYTECODE=1 \
     PYTHONUNBUFFERED=1
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
-RUN uv sync --locked --no-dev --extra web --no-install-project
+RUN uv sync --locked --no-dev --extra all --no-install-project
 COPY robodata ./robodata
-COPY robodata_business ./robodata_business
 COPY fixtures ./fixtures
-RUN uv sync --locked --no-dev --extra web
+RUN uv sync --locked --no-dev --extra all
 COPY --from=frontend /build/dist ./frontend/dist
 RUN mkdir -p work data reports \
     && useradd --create-home --uid 10001 robodata \

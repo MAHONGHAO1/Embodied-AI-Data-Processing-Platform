@@ -17,9 +17,11 @@ jobs:
       - name: Set up Python 3.12
         run: uv python install 3.12
       - name: Install locked dependencies
-        run: uv sync --locked --extra web
-      - name: Ruff
-        run: uv run --locked --extra web ruff check .
+        run: uv sync --locked --extra all
+      - name: Ruff (pyflakes + McCabe C901 <= 20)
+        run: uv run --locked --extra all ruff check .
+      - name: Vulture dead-code check
+        run: uv run --locked --extra all vulture robodata/studio --min-confidence 80
 
   frontend-tests:
     runs-on: ubuntu-latest
@@ -33,9 +35,11 @@ jobs:
       - name: Install frontend dependencies
         working-directory: frontend
         run: npm ci
-      - name: Run frontend unit tests and production build
+      - name: Run frontend typecheck, Knip dead-code check, unit tests, and build
         working-directory: frontend
         run: |
+          npx tsc --noEmit
+          npm run check:dead
           npm test
           npm run build
       - name: Install Chromium for browser tests
@@ -67,7 +71,7 @@ jobs:
         if: failure()
         shell: bash
         run: |
-          python -c "
+          uv run --locked --no-sync python -c "
           import xml.etree.ElementTree as ET, pathlib
           p = pathlib.Path('pytest-results.xml')
           if p.is_file():

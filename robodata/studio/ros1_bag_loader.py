@@ -21,8 +21,13 @@ import numpy as np
 from .formats_common import (
     _bytes_to_rgb,
     _natural_sort_key,
-    _normalize_rgb_frame,
     _rgb_to_jpeg,
+)
+from .ros1_bag_codec import (
+    _decode_ros1_image_msg,
+    _decode_ros1_numeric_msg,
+    _parse_bag_header_fields,
+    _skip_std_header,
 )
 
 _ROSBAG_V2_MAGIC = b"#ROSBAG V2.0\n"
@@ -40,149 +45,13 @@ def discover_rosbag_files(root: Path) -> list[Path]:
     return sorted(files, key=lambda p: _natural_sort_key(p.name))
 
 
-# ---------- ROS 1 Bag V2.0 Record & Genpy Binary Helpers ----------
-
-def _parse_bag_header_fields(raw: bytes | memoryview) -> dict[str, bytes]:
-    mv = raw if isinstance(raw, memoryview) else memoryview(raw)
-    pos = 0
-    end = len(mv)
-    fields: dict[str, bytes] = {}
-    while pos + 4 <= end:
-        flen = struct.unpack_from("<I", mv, pos)[0]
-        pos += 4
-        fend = pos + flen
-        if fend > end:
-            break
-        chunk = bytes(mv[pos:fend])
-        eq = chunk.find(b"=")
-        if eq > 0:
-            fields[chunk[:eq].decode("ascii", errors="ignore")] = chunk[eq + 1 :]
-        pos = fend
-    return fields
-
-
-def _skip_std_header(mv: memoryview, pos: int) -> tuple[int, int]:
-    """Skip `std_msgs/Header` (seq u32, secs u32, nsecs u32, frame_id str) -> (next_pos, stamp_ns)."""
-    if pos + 16 > len(mv):
-        raise ValueError("Truncated ROS 1 std_msgs/Header")
-    _seq, secs, nsecs, fid_len = struct.unpack_from("<IIII", mv, pos)
-    pos += 16 + fid_len
-    return pos, int(secs) * 1_000_000_000 + int(nsecs)
-
-
-def _decode_ros1_numeric_msg(payload: bytes | memoryview, msg_type: str) -> tuple[np.ndarray | None, list[str]]:
-    mv = payload if isinstance(payload, memoryview) else memoryview(payload)
-    end = len(mv)
-    try:
-        if "JointState" in msg_type:
-            pos, _ = _skip_std_header(mv, 0)
-            name_cnt = struct.unpack_from("<I", mv, pos)[0]
-            pos += 4
-            names: list[str] = []
-            for _ in range(name_cnt):
-                slen = struct.unpack_from("<I", mv, pos)[0]
-                pos += 4
-                names.append(bytes(mv[pos : pos + slen]).decode("utf-8", errors="ignore"))
-                pos += slen
-            pos_cnt = struct.unpack_from("<I", mv, pos)[0]
-            pos += 4
-            if pos_cnt > 0 and pos + pos_cnt * 8 <= end:
-                vec = np.frombuffer(mv[pos : pos + pos_cnt * 8], dtype="<f8").astype(np.float32)
-                return vec, names[:pos_cnt]
-            pos += pos_cnt * 8
-            vel_cnt = struct.unpack_from("<I", mv, pos)[0]
-            pos += 4
-            if vel_cnt > 0 and pos + vel_cnt * 8 <= end:
-                vec = np.frombuffer(mv[pos : pos + vel_cnt * 8], dtype="<f8").astype(np.float32)
-                return vec, names[:vel_cnt]
-            return None, []
-
-        if "MultiArray" in msg_type:
-            dim_cnt = struct.unpack_from("<I", mv, 0)[0]
-            pos = 4
-            for _ in range(dim_cnt):
-                lbl_len = struct.unpack_from("<I", mv, pos)[0]
-                pos += 4 + lbl_len + 8  # label + size(u32) + stride(u32)
-            pos += 4  # data_offset(u32)
-            data_cnt = struct.unpack_from("<I", mv, pos)[0]
-            pos += 4
-            if data_cnt <= 0:
-                return None, []
-            dt = "<f4" if "Float32" in msg_type else "<f8"
-            item_sz = 4 if dt == "<f4" else 8
-            if pos + data_cnt * item_sz > end:
-                return None, []
-            vec = np.frombuffer(mv[pos : pos + data_cnt * item_sz], dtype=dt).astype(np.float32)
-            return vec, []
-
-        if "PoseStamped" in msg_type or msg_type.endswith("/Pose"):
-            pos = _skip_std_header(mv, 0)[0] if "Stamped" in msg_type else 0
-            if pos + 56 <= end:
-                vals = np.frombuffer(mv[pos : pos + 56], dtype="<f8").astype(np.float32)
-                return vals.copy(), ["px", "py", "pz", "qx", "qy", "qz", "qw"]
-
-        if "TwistStamped" in msg_type or msg_type.endswith("/Twist"):
-            pos = _skip_std_header(mv, 0)[0] if "Stamped" in msg_type else 0
-            if pos + 48 <= end:
-                vals = np.frombuffer(mv[pos : pos + 48], dtype="<f8").astype(np.float32)
-                return vals.copy(), ["vx", "vy", "vz", "wx", "wy", "wz"]
-    except Exception:
-        return None, []
-    return None, []
-
-
-def _decode_ros1_image_msg(payload: bytes | memoryview, msg_type: str) -> tuple[np.ndarray | None, bytes | None]:
-    """Decode `sensor_msgs/CompressedImage` or `sensor_msgs/Image` into `(rgb_or_None, jpeg_or_None)`."""
-    mv = payload if isinstance(payload, memoryview) else memoryview(payload)
-    pos, _ = _skip_std_header(mv, 0)
-    if "CompressedImage" in msg_type:
-        fmt_len = struct.unpack_from("<I", mv, pos)[0]
-        pos += 4 + fmt_len
-        data_len = struct.unpack_from("<I", mv, pos)[0]
-        pos += 4
-        raw = bytes(mv[pos : pos + data_len])
-        if raw[:2] == b"\xff\xd8":
-            return None, raw
-        return _bytes_to_rgb(raw), None
-
-    # sensor_msgs/Image
-    height, width, enc_len = struct.unpack_from("<III", mv, pos)
-    pos += 12
-    enc = bytes(mv[pos : pos + enc_len]).decode("ascii", errors="ignore").lower()
-    pos += enc_len
-    _big_endian, step, data_len = struct.unpack_from("<BII", mv, pos)
-    pos += 9
-    raw_pix = mv[pos : pos + data_len]
-    if height <= 0 or width <= 0:
-        raise ValueError("ROS 1 Image 分辨率无效")
-    if enc in ("16uc1", "mono16"):
-        arr16 = np.frombuffer(raw_pix, dtype=">u2" if _big_endian else "<u2")[: height * width].reshape(height, width)
-        return _normalize_rgb_frame(arr16), None
-    channels = 3 if enc in ("rgb8", "bgr8") else 4 if enc in ("rgba8", "bgra8") else 1 if enc == "mono8" else 0
-    if channels == 0:
-        raise ValueError(f"暂不支持的 ROS 1 Image 编码：{enc}")
-    buf = np.frombuffer(raw_pix, dtype=np.uint8)
-    row_stride = max(int(step) if step else width * channels, width * channels)
-    needed = (height - 1) * row_stride + width * channels
-    if buf.size < needed:
-        raise ValueError(f"ROS 1 Image 像素字节不足（期望 {needed}，实际 {buf.size}）")
-    if row_stride == width * channels:
-        img = buf[: height * width * channels].reshape(height, width, channels)
-    else:
-        padded = buf[: height * row_stride]
-        if padded.size < height * row_stride:
-            padded = np.pad(padded, (0, height * row_stride - padded.size))
-        img = padded.reshape(height, row_stride)[:, : width * channels].reshape(height, width, channels)
-    if enc == "bgr8":
-        return img[:, :, ::-1].copy(), None
-    if enc == "rgb8":
-        return img.copy(), None
-    if enc == "rgba8":
-        return img[:, :, :3].copy(), None
-    if enc == "bgra8":
-        return img[:, :, :3][:, :, ::-1].copy(), None
-    gray = img[:, :, 0]
-    return np.stack([gray, gray, gray], axis=-1), None
+# Re-exported codec helpers for backward compatibility
+_ROS1_CODEC_EXPORTS = (
+    _parse_bag_header_fields,
+    _skip_std_header,
+    _decode_ros1_numeric_msg,
+    _decode_ros1_image_msg,
+)
 
 
 class Ros1BagFrameProvider:
@@ -256,6 +125,126 @@ class Ros1BagFrameProvider:
         return out
 
 
+def _read_bag_record_header(fh: Any) -> tuple[dict[str, bytes], int] | None:
+    hlb = fh.read(4)
+    if len(hlb) < 4:
+        return None
+    hdr = _parse_bag_header_fields(fh.read(struct.unpack("<I", hlb)[0]))
+    dlb = fh.read(4)
+    if len(dlb) < 4:
+        return None
+    return hdr, struct.unpack("<I", dlb)[0]
+
+
+def _register_bag_conn(conns: dict[int, tuple[str, str]], hdr: dict[str, bytes], data: bytes | memoryview) -> None:
+    if "conn" not in hdr:
+        return
+    cid = struct.unpack_from("<I", hdr["conn"], 0)[0]
+    c_fields = _parse_bag_header_fields(data)
+    topic = (hdr.get("topic") or c_fields.get("topic") or b"").decode("utf-8", errors="ignore")
+    mtype = (c_fields.get("type") or b"").decode("utf-8", errors="ignore")
+    if topic:
+        conns[cid] = (topic, mtype)
+
+
+def _scan_bag_tail_index(fh: Any, pos0: int, conns: dict[int, tuple[str, str]]) -> dict[str, Any] | None:
+    first = _read_bag_record_header(fh)
+    if first is None:
+        return None
+    hdr0, d_len = first
+    fh.seek(d_len, 1)
+    if hdr0.get("op") != b"\x03" or "index_pos" not in hdr0:
+        return None
+    idx_pos = struct.unpack("<Q", hdr0["index_pos"])[0]
+    if idx_pos <= pos0:
+        return None
+
+    fh.seek(idx_pos)
+    idx_counts: dict[int, int] = {}
+    t_min_ns: int | None = None
+    t_max_ns: int | None = None
+    while (rec := _read_bag_record_header(fh)) is not None:
+        hdr, dl = rec
+        op = hdr.get("op", b"")
+        if op == b"\x07":
+            _register_bag_conn(conns, hdr, fh.read(dl))
+        elif op == b"\x06":
+            data = fh.read(dl)
+            if "start_time" in hdr and len(hdr["start_time"]) >= 8:
+                s, ns = struct.unpack_from("<II", hdr["start_time"], 0)
+                ts = int(s) * 1_000_000_000 + int(ns)
+                t_min_ns = ts if t_min_ns is None else min(t_min_ns, ts)
+            if "end_time" in hdr and len(hdr["end_time"]) >= 8:
+                s, ns = struct.unpack_from("<II", hdr["end_time"], 0)
+                ts = int(s) * 1_000_000_000 + int(ns)
+                t_max_ns = ts if t_max_ns is None else max(t_max_ns, ts)
+            cnt_n = struct.unpack_from("<I", hdr["count"], 0)[0] if "count" in hdr else 0
+            for i in range(min(cnt_n, len(data) // 8)):
+                cid, mcnt = struct.unpack_from("<II", data, i * 8)
+                idx_counts[cid] = idx_counts.get(cid, 0) + int(mcnt)
+        else:
+            fh.seek(dl, 1)
+
+    if not (conns and idx_counts):
+        return None
+    counts: dict[str, int] = {}
+    for cid, (topic, _mt) in conns.items():
+        counts[topic] = counts.get(topic, 0) + idx_counts.get(cid, 0)
+    dur = ((t_max_ns - t_min_ns) * 1e-9) if (t_min_ns and t_max_ns and t_max_ns > t_min_ns) else 0.0
+    return {"conns": conns, "counts": counts, "duration_s": dur}
+
+
+def _scan_bag_chunk_payload(
+    cbuf: memoryview,
+    *,
+    comp: str,
+    chunk_file_off: int,
+    chunk_len: int,
+    conns: dict[int, tuple[str, str]],
+    counts: dict[str, int],
+    t_bounds: list[int | None],
+    summary_only: bool,
+    numeric_topics: set[str] | None,
+    camera_topics: set[str] | None,
+    num_msgs: dict[str, list[tuple[int, np.ndarray, list[str]]]],
+    cam_ptrs: dict[str, list[tuple[int, tuple[str, int, int, int, int]]]],
+) -> None:
+    cpos, cend = 0, len(cbuf)
+    while cpos + 4 <= cend:
+        ihl = struct.unpack_from("<I", cbuf, cpos)[0]
+        cpos += 4
+        ihdr = _parse_bag_header_fields(cbuf[cpos : cpos + ihl])
+        cpos += ihl
+        if cpos + 4 > cend:
+            break
+        idl = struct.unpack_from("<I", cbuf, cpos)[0]
+        cpos += 4
+        idata_off = cpos
+        idata = cbuf[cpos : cpos + idl]
+        cpos += idl
+        iop = ihdr.get("op", b"")
+        if iop == b"\x07":
+            _register_bag_conn(conns, ihdr, idata)
+        elif iop == b"\x02" and "conn" in ihdr and "time" in ihdr:
+            cid = struct.unpack_from("<I", ihdr["conn"], 0)[0]
+            secs, nsecs = struct.unpack_from("<II", ihdr["time"], 0)
+            ts_ns = int(secs) * 1_000_000_000 + int(nsecs)
+            t_bounds[0] = ts_ns if t_bounds[0] is None else min(t_bounds[0], ts_ns)
+            t_bounds[1] = ts_ns if t_bounds[1] is None else max(t_bounds[1], ts_ns)
+            topic, mtype = conns.get(cid, ("", ""))
+            if not topic:
+                continue
+            counts[topic] = counts.get(topic, 0) + 1
+            if summary_only:
+                continue
+            if numeric_topics and topic in numeric_topics:
+                vec, names = _decode_ros1_numeric_msg(idata, mtype)
+                if vec is not None:
+                    num_msgs[topic].append((ts_ns, vec, names))
+            if camera_topics and topic in camera_topics:
+                cam_ptrs[topic].append((ts_ns, (comp, chunk_file_off, chunk_len, idata_off, idl)))
+
+
 def _scan_bag_structure(
     bag_path: Path,
     *,
@@ -264,96 +253,28 @@ def _scan_bag_structure(
     camera_topics: set[str] | None = None,
 ) -> dict[str, Any]:
     """Parse ROS 1 Bag v2.0 connections, counts, numeric vectors, and lazy camera pointers."""
-    conns: dict[int, tuple[str, str]] = {}  # conn_id -> (topic, msg_type)
+    conns: dict[int, tuple[str, str]] = {}
     counts: dict[str, int] = {}
-    t_min_ns: int | None = None
-    t_max_ns: int | None = None
+    t_bounds: list[int | None] = [None, None]
     num_msgs: dict[str, list[tuple[int, np.ndarray, list[str]]]] = {t: [] for t in (numeric_topics or set())}
     cam_ptrs: dict[str, list[tuple[int, tuple[str, int, int, int, int]]]] = {t: [] for t in (camera_topics or set())}
 
-    def _register_conn(hdr: dict[str, bytes], data: bytes | memoryview) -> None:
-        if "conn" not in hdr:
-            return
-        cid = struct.unpack_from("<I", hdr["conn"], 0)[0]
-        c_fields = _parse_bag_header_fields(data)
-        topic = (hdr.get("topic") or c_fields.get("topic") or b"").decode("utf-8", errors="ignore")
-        mtype = (c_fields.get("type") or b"").decode("utf-8", errors="ignore")
-        if topic:
-            conns[cid] = (topic, mtype)
-
     with open(bag_path, "rb") as fh:
-        magic = fh.read(len(_ROSBAG_V2_MAGIC))
-        if magic != _ROSBAG_V2_MAGIC:
+        if fh.read(len(_ROSBAG_V2_MAGIC)) != _ROSBAG_V2_MAGIC:
             raise ValueError(f"{bag_path.name} 不是标准 ROS 1 Bag V2.0 文件")
 
-        # Fast path for summary_only when bag has a clean tail index (`index_pos > 0`)
         if summary_only:
-            pos0 = fh.tell()
-            h_len_b = fh.read(4)
-            if len(h_len_b) == 4:
-                h_len = struct.unpack("<I", h_len_b)[0]
-                hdr0 = _parse_bag_header_fields(fh.read(h_len))
-                d_len = struct.unpack("<I", fh.read(4))[0]
-                fh.seek(d_len, 1)
-                if hdr0.get("op") == b"\x03" and "index_pos" in hdr0:
-                    idx_pos = struct.unpack("<Q", hdr0["index_pos"])[0]
-                    if idx_pos > pos0:
-                        fh.seek(idx_pos)
-                        idx_counts: dict[int, int] = {}
-                        while True:
-                            hlb = fh.read(4)
-                            if len(hlb) < 4:
-                                break
-                            hl = struct.unpack("<I", hlb)[0]
-                            hdr = _parse_bag_header_fields(fh.read(hl))
-                            dlb = fh.read(4)
-                            if len(dlb) < 4:
-                                break
-                            dl = struct.unpack("<I", dlb)[0]
-                            op = hdr.get("op", b"")
-                            if op == b"\x07":
-                                _register_conn(hdr, fh.read(dl))
-                            elif op == b"\x06":  # ChunkInfo
-                                data = fh.read(dl)
-                                if "start_time" in hdr and len(hdr["start_time"]) >= 8:
-                                    s, ns = struct.unpack_from("<II", hdr["start_time"], 0)
-                                    ts = int(s) * 1_000_000_000 + int(ns)
-                                    t_min_ns = ts if t_min_ns is None else min(t_min_ns, ts)
-                                if "end_time" in hdr and len(hdr["end_time"]) >= 8:
-                                    s, ns = struct.unpack_from("<II", hdr["end_time"], 0)
-                                    ts = int(s) * 1_000_000_000 + int(ns)
-                                    t_max_ns = ts if t_max_ns is None else max(t_max_ns, ts)
-                                cnt_n = struct.unpack_from("<I", hdr["count"], 0)[0] if "count" in hdr else 0
-                                for i in range(min(cnt_n, len(data) // 8)):
-                                    cid, mcnt = struct.unpack_from("<II", data, i * 8)
-                                    idx_counts[cid] = idx_counts.get(cid, 0) + int(mcnt)
-                            else:
-                                fh.seek(dl, 1)
-                        if conns and idx_counts:
-                            for cid, (topic, _mt) in conns.items():
-                                counts[topic] = counts.get(topic, 0) + idx_counts.get(cid, 0)
-                            return {
-                                "conns": conns,
-                                "counts": counts,
-                                "duration_s": ((t_max_ns - t_min_ns) * 1e-9) if (t_min_ns and t_max_ns and t_max_ns > t_min_ns) else 0.0,
-                            }
+            fast_res = _scan_bag_tail_index(fh, fh.tell(), conns)
+            if fast_res is not None:
+                return fast_res
             fh.seek(len(_ROSBAG_V2_MAGIC))
 
-        # Full chunk scan (also recovers unindexed Ctrl+C crashed .bag files!)
-        while True:
-            hlb = fh.read(4)
-            if len(hlb) < 4:
-                break
-            hl = struct.unpack("<I", hlb)[0]
-            hdr = _parse_bag_header_fields(fh.read(hl))
-            dlb = fh.read(4)
-            if len(dlb) < 4:
-                break
-            dl = struct.unpack("<I", dlb)[0]
+        while (rec := _read_bag_record_header(fh)) is not None:
+            hdr, dl = rec
             op = hdr.get("op", b"")
             if op == b"\x07":
-                _register_conn(hdr, fh.read(dl))
-            elif op == b"\x05":  # Chunk
+                _register_bag_conn(conns, hdr, fh.read(dl))
+            elif op == b"\x05":
                 comp = (hdr.get("compression") or b"none").decode("ascii", errors="ignore").lower()
                 chunk_file_off = fh.tell()
                 raw_chunk = fh.read(dl)
@@ -365,43 +286,24 @@ def _scan_bag_structure(
                     cbuf = memoryview(bz2.decompress(raw_chunk))
                 else:
                     raise ValueError(f"暂不支持压缩格式为 {comp} 的 ROS 1 Bag chunk")
-                cpos = 0
-                cend = len(cbuf)
-                while cpos + 4 <= cend:
-                    ihl = struct.unpack_from("<I", cbuf, cpos)[0]
-                    cpos += 4
-                    ihdr = _parse_bag_header_fields(cbuf[cpos : cpos + ihl])
-                    cpos += ihl
-                    if cpos + 4 > cend:
-                        break
-                    idl = struct.unpack_from("<I", cbuf, cpos)[0]
-                    cpos += 4
-                    idata_off = cpos
-                    idata = cbuf[cpos : cpos + idl]
-                    cpos += idl
-                    iop = ihdr.get("op", b"")
-                    if iop == b"\x07":
-                        _register_conn(ihdr, idata)
-                    elif iop == b"\x02" and "conn" in ihdr and "time" in ihdr:
-                        cid = struct.unpack_from("<I", ihdr["conn"], 0)[0]
-                        secs, nsecs = struct.unpack_from("<II", ihdr["time"], 0)
-                        ts_ns = int(secs) * 1_000_000_000 + int(nsecs)
-                        t_min_ns = ts_ns if t_min_ns is None else min(t_min_ns, ts_ns)
-                        t_max_ns = ts_ns if t_max_ns is None else max(t_max_ns, ts_ns)
-                        topic, mtype = conns.get(cid, ("", ""))
-                        if not topic:
-                            continue
-                        counts[topic] = counts.get(topic, 0) + 1
-                        if not summary_only:
-                            if numeric_topics and topic in numeric_topics:
-                                vec, names = _decode_ros1_numeric_msg(idata, mtype)
-                                if vec is not None:
-                                    num_msgs[topic].append((ts_ns, vec, names))
-                            if camera_topics and topic in camera_topics:
-                                cam_ptrs[topic].append((ts_ns, (comp, chunk_file_off, dl, idata_off, idl)))
+                _scan_bag_chunk_payload(
+                    cbuf,
+                    comp=comp,
+                    chunk_file_off=chunk_file_off,
+                    chunk_len=dl,
+                    conns=conns,
+                    counts=counts,
+                    t_bounds=t_bounds,
+                    summary_only=summary_only,
+                    numeric_topics=numeric_topics,
+                    camera_topics=camera_topics,
+                    num_msgs=num_msgs,
+                    cam_ptrs=cam_ptrs,
+                )
             else:
                 fh.seek(dl, 1)
 
+    t_min_ns, t_max_ns = t_bounds
     dur = ((t_max_ns - t_min_ns) * 1e-9) if (t_min_ns is not None and t_max_ns is not None and t_max_ns > t_min_ns) else 0.0
     return {"conns": conns, "counts": counts, "duration_s": dur, "num_msgs": num_msgs, "cam_ptrs": cam_ptrs}
 

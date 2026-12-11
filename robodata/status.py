@@ -32,20 +32,16 @@ def _run_summary(runs: Path) -> dict:
 
 def status(business_root=None, runs_root=None) -> dict:
     from .gc import scan
-    from .jobs import JobStore
 
     layout = Layout.current(business_root, runs_root).ensure()
-    queue = JobStore(layout.business).summary()
     usage = shutil.disk_usage(layout.runs)
     gc_plan = scan(layout)
     return {
         "app": "RoboData Workbench",
         "version": APP_VERSION,
         "layout": {
-            "home": str(layout.home), "business": str(layout.business), "runs": str(layout.runs),
-            "queue": str(layout.queue), "registry": str(layout.registry),
+            "home": str(layout.home), "runs": str(layout.runs),
         },
-        "queue": queue,
         "runs": _run_summary(layout.runs),
         "disk": {"free_bytes": usage.free, "total_bytes": usage.total,
                  "used_bytes": usage.used, "free_gib": round(usage.free / 1024 ** 3, 2)},

@@ -4,6 +4,7 @@ import { Button } from '../../components/ui/button';
 import { studioApi } from '../api';
 import { useI18n } from '../i18n';
 import type { Trajectory3DResponse } from '../types';
+import { LatestFrameImage } from './LatestFrameImage';
 
 interface SpatialTrajectory3DProps {
   sessionId: string;
@@ -30,10 +31,26 @@ export function SpatialTrajectory3D({
   const [depthCam, setDepthCam] = useState<string>('');
   const [colormap, setColormap] = useState<'turbo' | 'inferno'>('turbo');
   const [throttledFrame, setThrottledFrame] = useState<number>(currentFrame);
+  const depthContextKey = `${sessionId}-${episodeIndex}-${depthCam}-${colormap}`;
+  const [prevDepthContextKey, setPrevDepthContextKey] = useState<string>(depthContextKey);
   const [trajError, setTrajError] = useState<string>('');
   const [depthError, setDepthError] = useState<boolean>(false);
+
+  // Synchronously align depth frame & clear stale error on context switch before child LatestFrameImage mounts
+  if (prevDepthContextKey !== depthContextKey) {
+    setPrevDepthContextKey(depthContextKey);
+    setDepthError(false);
+    setThrottledFrame(currentFrame);
+  }
+
   const lastDepthTickRef = useRef<number>(0);
   const dragRef = useRef<{ x: number; y: number; yaw: number; pitch: number } | null>(null);
+  const backdropRef = useRef<{
+    canvas: HTMLCanvasElement;
+    projected: Array<[number, number, number]>;
+    w: number;
+    h: number;
+  } | null>(null);
 
   useEffect(() => {
     if (depthCam && !cameras.includes(depthCam)) {
@@ -41,14 +58,12 @@ export function SpatialTrajectory3D({
     }
   }, [cameras, depthCam]);
 
-  // Immediately sync frame & clear error whenever depth camera / episode / colormap changes
+  // Reset throttle timestamp whenever depth stream context changes
   useEffect(() => {
-    setDepthError(false);
     if (depthCam) {
       lastDepthTickRef.current = Date.now();
-      setThrottledFrame(currentFrame);
     }
-  }, [depthCam, episodeIndex, colormap]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [depthContextKey, depthCam]);
 
   // Throttle depth colormap requests to ~6-7 fps during playback to avoid connection/thread starvation
   useEffect(() => {
@@ -98,29 +113,28 @@ export function SpatialTrajectory3D({
     };
   }, [sessionId, episodeIndex, source, t]);
 
+  // Pre-render static 3D axes + trajectory polyline into an offscreen canvas only when view/data changes
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
+    if (!canvas || typeof document === 'undefined') return;
     const dpr = typeof window !== 'undefined' ? Math.min(2, window.devicePixelRatio || 1) : 1;
     const w = canvas.clientWidth || 260;
     const h = canvas.clientHeight || 190;
-    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
-      canvas.width = Math.round(w * dpr);
-      canvas.height = Math.round(h * dpr);
-    }
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, w, h);
+    const off = document.createElement('canvas');
+    off.width = Math.round(w * dpr);
+    off.height = Math.round(h * dpr);
+    const ctx = off.getContext('2d');
+    if (!ctx) return;
 
-    // Subtle dark viewport backdrop
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = '#0b1220';
     ctx.fillRect(0, 0, w, h);
+
     if (!data || data.points.length === 0) {
       ctx.fillStyle = '#94a3b8';
       ctx.font = '11px sans-serif';
       ctx.fillText(trajError || t('暂无 3D 轨迹点', 'No 3D trajectory points'), 14, h * 0.5);
+      backdropRef.current = { canvas: off, projected: [], w, h };
       return;
     }
 
@@ -139,7 +153,6 @@ export function SpatialTrajectory3D({
       return [w * 0.5 + x1 * scale * persp, h * 0.52 - y2 * scale * persp, z2];
     };
 
-    // Draw reference XYZ axes
     const origin = project([0, 0, 0]);
     const axes: Array<[[number, number, number], string, string]> = [
       [[0.9, 0, 0], '#f87171', 'X'],
@@ -159,10 +172,8 @@ export function SpatialTrajectory3D({
       ctx.fillText(label, end[0] + 2, end[1] - 2);
     }
 
-    // Draw 3D trajectory segments colored by gripper aperture (sky=open -> amber=closed)
-    const pts = data.points;
+    const projected = data.points.map(project);
     const grip = data.gripper;
-    const projected = pts.map(project);
     ctx.lineWidth = 2;
     for (let i = 1; i < projected.length; i++) {
       const g = grip[i] ?? 0.5;
@@ -176,7 +187,6 @@ export function SpatialTrajectory3D({
       ctx.stroke();
     }
 
-    // Jump / spike markers
     const jumpSet = new Set(data.jump_frames);
     ctx.fillStyle = '#ef4444';
     for (let i = 0; i < data.frame_indices.length; i++) {
@@ -188,17 +198,42 @@ export function SpatialTrajectory3D({
       }
     }
 
-    // Active playhead marker synced to currentFrame
-    let nearestIdx = 0;
-    let bestDist = Infinity;
-    for (let i = 0; i < data.frame_indices.length; i++) {
-      const d = Math.abs(data.frame_indices[i] - currentFrame);
-      if (d < bestDist) {
-        bestDist = d;
-        nearestIdx = i;
-      }
+    backdropRef.current = { canvas: off, projected, w, h };
+  }, [data, yaw, pitch, zoom, trajError, t]);
+
+  // Fast O(log N) playhead overlay blit on every currentFrame tick (avoids O(N) trig/stroke redraws)
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const cached = backdropRef.current;
+    if (!canvas || !cached) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const dpr = typeof window !== 'undefined' ? Math.min(2, window.devicePixelRatio || 1) : 1;
+    const { w, h, projected } = cached;
+    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
     }
-    const [hx, hy] = projected[nearestIdx];
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.drawImage(cached.canvas, 0, 0, w, h);
+
+    if (!data || projected.length === 0 || data.frame_indices.length === 0) return;
+
+    const indices = data.frame_indices;
+    const maxIdx = Math.min(indices.length, projected.length) - 1;
+    let lo = 0;
+    let hi = maxIdx;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (indices[mid] < currentFrame) lo = mid + 1;
+      else hi = mid;
+    }
+    let nearestIdx = lo;
+    if (lo > 0 && Math.abs(indices[lo - 1] - currentFrame) < Math.abs(indices[lo] - currentFrame)) {
+      nearestIdx = lo - 1;
+    }
+    const [hx, hy] = projected[Math.min(nearestIdx, projected.length - 1)];
     ctx.fillStyle = '#22d3ee';
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 1.8;
@@ -317,10 +352,11 @@ export function SpatialTrajectory3D({
                 {t('伪彩深度帧渲染失败，该相机流可能缺失或无法解码', 'Failed to render colormap frame for this camera')}
               </div>
             ) : (
-              <img
+              <LatestFrameImage
                 src={studioApi.colormapFrameUrl(sessionId, episodeIndex, depthCam, throttledFrame, colormap)}
                 alt={`${depthCam} ${colormap}`}
-                onError={() => setDepthError(true)}
+                resetKey={`${sessionId}-${episodeIndex}-${depthCam}-${colormap}`}
+                onErrorUrl={() => setDepthError(true)}
                 className="w-full rounded border border-[var(--border-subtle)] object-contain max-h-36 bg-black"
               />
             )

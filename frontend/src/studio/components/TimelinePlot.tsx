@@ -3,6 +3,7 @@ import uPlot from 'uplot';
 import { AlertCircle, RotateCcw, Scissors } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { cn } from '../../lib/utils';
+import { useI18n } from '../i18n';
 import type { StudioEpisodeDetail } from '../types';
 
 interface TimelinePlotProps {
@@ -24,6 +25,7 @@ export function TimelinePlot({
   onSeekFrame,
   onTrimChange,
 }: TimelinePlotProps) {
+  const { t } = useI18n();
   const [seriesMode, setSeriesMode] = useState<'action' | 'state'>('action');
   const containerRef = useRef<HTMLDivElement>(null);
   const plotRef = useRef<uPlot | null>(null);
@@ -341,7 +343,7 @@ export function TimelinePlot({
                   ? 'bg-[var(--danger-soft)] text-[var(--danger)] hover:brightness-125'
                   : 'bg-[var(--warn-soft)] text-[var(--warn)] hover:brightness-125',
               )}
-              title={`点击秒跳至第 ${mk.frame} 帧：${mk.label}`}
+              title={t(`点击秒跳至第 ${mk.frame} 帧：${mk.label}`, `Click to jump to frame ${mk.frame}: ${mk.label}`)}
             >
               <AlertCircle className="h-2.5 w-2.5" />
               <span>@{mk.frame}f</span>
@@ -357,11 +359,11 @@ export function TimelinePlot({
       <div className="flex h-9 shrink-0 items-center gap-3 border-t border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 px-3 text-[11px]">
         <div className="flex items-center gap-1.5 text-[var(--fg-muted)] shrink-0">
           <Scissors className="h-3.5 w-3.5 text-amber-400" />
-          <span>裁剪范围</span>
+          <span>{t('裁剪范围', 'Trim Range')}</span>
         </div>
 
         <label className="flex items-center gap-1 font-mono text-[var(--fg-secondary)]">
-          <span>入点</span>
+          <span>{t('入点', 'In')}</span>
           <input
             type="number"
             min={0}
@@ -380,7 +382,7 @@ export function TimelinePlot({
         <div className="relative flex flex-1 items-center">
           <input
             type="range"
-            aria-label="播放时间轴"
+            aria-label={t('播放时间轴', 'Playback timeline')}
             min={0}
             max={maxFrame}
             value={currentFrame}
@@ -391,7 +393,7 @@ export function TimelinePlot({
         </div>
 
         <label className="flex items-center gap-1 font-mono text-[var(--fg-secondary)]">
-          <span>出点</span>
+          <span>{t('出点', 'Out')}</span>
           <input
             type="number"
             min={trimIn}
@@ -411,10 +413,10 @@ export function TimelinePlot({
             variant="ghost"
             size="xs"
             onClick={() => onTrimChange(null)}
-            title="恢复整条未裁剪"
+            title={t('恢复整条未裁剪', 'Reset trim to full episode')}
           >
             <RotateCcw className="h-3 w-3" />
-            <span>恢复</span>
+            <span>{t('恢复', 'Reset')}</span>
           </Button>
         )}
       </div>

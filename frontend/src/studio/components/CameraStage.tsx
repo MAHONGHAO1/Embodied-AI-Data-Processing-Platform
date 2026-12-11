@@ -16,7 +16,10 @@ import {
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { cn } from '../../lib/utils';
+import { useI18n } from '../i18n';
 import type { DecisionState, StudioEpisodeDetail } from '../types';
+import { useStudioPlayback, safeSeekVideo } from '../useStudioPlayback';
+import { LatestFrameImage } from './LatestFrameImage';
 
 interface CameraStageProps {
   episode: StudioEpisodeDetail;
@@ -63,12 +66,15 @@ export function CameraStage({
   onSetTrimOut,
   onAdoptSuggestedTrim,
 }: CameraStageProps) {
+  const { t } = useI18n();
   const [soloCamera, setSoloCamera] = useState<string | null>(null);
   const [editingTask, setEditingTask] = useState(false);
   const [draftTask, setDraftTask] = useState(taskText);
   const [fallbackCams, setFallbackCams] = useState<Record<string, boolean>>({});
   const [camErrors, setCamErrors] = useState<Record<string, string>>({});
   const videoRefs = useRef<Record<string, HTMLVideoElement | null>>({});
+  const episodeIdxRef = useRef(episode.episode_index);
+  episodeIdxRef.current = episode.episode_index;
 
   useEffect(() => {
     setEditingTask(false);
@@ -79,134 +85,21 @@ export function CameraStage({
     setFallbackCams({});
     setCamErrors({});
   }, [episode.episode_index]);
-  const lastFrameRef = useRef(currentFrame);
-  lastFrameRef.current = currentFrame;
 
-  const maxFrame = Math.max(0, episode.row_count - 1);
-  const effectiveIn = trim ? trim[0] : 0;
-  const effectiveOut = trim ? trim[1] : maxFrame;
+  const { maxFrame, effectiveIn, effectiveOut, lastFrameRef, playingRef, targetTimeForFrame, clampCameraTime } = useStudioPlayback({
+    episode,
+    fps,
+    currentFrame,
+    playing,
+    playbackRate,
+    trim,
+    fallbackCams,
+    camErrors,
+    videoRefs,
+    onFrameChange,
+  });
   const hasSuggestedTrim =
     episode.metrics?.suggested_trim_in != null && episode.metrics?.suggested_trim_out != null;
-
-  const targetTimeForFrame = (frame: number) => {
-    const clamped = Math.max(0, Math.min(maxFrame, frame));
-    const t0 = episode.timestamps[0] ?? 0;
-    const raw = episode.timestamps[clamped];
-    const rel = Number.isFinite(raw) ? Math.max(0, raw - t0) : clamped / Math.max(fps, 1);
-    return rel;
-  };
-
-  const clampCameraTime = (cam: { segment_start: number; segment_end: number | null }, relTime: number) => {
-    const rawTarget = cam.segment_start + relTime;
-    if (cam.segment_end != null && Number.isFinite(cam.segment_end)) {
-      const upper = Math.max(cam.segment_start, cam.segment_end - 0.5 / Math.max(fps, 1));
-      return Math.min(upper, rawTarget);
-    }
-    return rawTarget;
-  };
-
-  // Preload next frames for smooth HDF5 / MCAP lazy frames OR PyAV software-fallback video decoding
-  useEffect(() => {
-    for (const cam of episode.cameras) {
-      if (cam.missing || camErrors[cam.name]) continue;
-      const baseFrameUrl =
-        cam.media_kind === 'frames'
-          ? cam.url
-          : fallbackCams[cam.name] && cam.fallback_frame_url
-            ? cam.fallback_frame_url
-            : null;
-      if (!baseFrameUrl) continue;
-      const lookahead = cam.media_kind === 'frames' ? 4 : 2;
-      for (let delta = 1; delta <= lookahead; delta++) {
-        const nextF = currentFrame + delta;
-        if (nextF > maxFrame) break;
-        const img = new Image();
-        img.src = `${baseFrameUrl}/${nextF}`;
-      }
-    }
-  }, [currentFrame, maxFrame, episode.cameras, fallbackCams, camErrors]);
-
-  // Sync all <video> elements to currentFrame when paused or scrubbed
-  useEffect(() => {
-    const relTime = targetTimeForFrame(currentFrame);
-    for (const cam of episode.cameras) {
-      if (cam.media_kind === 'frames') continue;
-      const el = videoRefs.current[cam.name];
-      if (!el || cam.missing) continue;
-      el.playbackRate = playbackRate;
-      const desired = clampCameraTime(cam, relTime);
-      if (!playing || Math.abs(el.currentTime - desired) > Math.max(0.12, 2.5 / Math.max(fps, 1))) {
-        try {
-          if (el.readyState >= 1) {
-            el.currentTime = desired;
-          }
-        } catch {
-          // ignore seek error before metadata loads
-        }
-      }
-    }
-  }, [currentFrame, episode.episode_index, episode.cameras, fps, playbackRate, playing]);
-
-  // Smooth 60fps playback clock driving frame index + syncing videos
-  useEffect(() => {
-    // If user starts playing outside active trim bounds, snap immediately to effectiveIn
-    let startFrame = lastFrameRef.current;
-    if (playing && (startFrame < effectiveIn || startFrame > effectiveOut)) {
-      startFrame = effectiveIn;
-      onFrameChange(effectiveIn);
-    }
-    for (const cam of episode.cameras) {
-      if (cam.media_kind === 'frames') continue;
-      const el = videoRefs.current[cam.name];
-      if (!el || cam.missing) continue;
-      el.playbackRate = playbackRate;
-      if (playing) {
-        const relTime = targetTimeForFrame(startFrame);
-        const desired = clampCameraTime(cam, relTime);
-        if (Math.abs(el.currentTime - desired) > 0.15 && el.readyState >= 1) {
-          el.currentTime = desired;
-        }
-        el.play().catch(() => {});
-      } else {
-        el.pause();
-      }
-    }
-
-    if (!playing || maxFrame <= 0) return;
-
-    let rafId = 0;
-    let lastTs = performance.now();
-    let accFrame = startFrame;
-
-    const tick = (now: number) => {
-      const dt = Math.min(0.1, (now - lastTs) / 1000);
-      lastTs = now;
-      accFrame += dt * fps * playbackRate;
-      if (accFrame > effectiveOut) {
-        accFrame = effectiveIn;
-        // Loop videos back to trim in-point cleanly (and resume if browser hit EOF!)
-        const loopRel = targetTimeForFrame(effectiveIn);
-        for (const cam of episode.cameras) {
-          if (cam.media_kind === 'frames') continue;
-          const el = videoRefs.current[cam.name];
-          if (el && !cam.missing && el.readyState >= 1) {
-            el.currentTime = clampCameraTime(cam, loopRel);
-            if (el.paused || el.ended) {
-              el.play().catch(() => {});
-            }
-          }
-        }
-      }
-      const nextInt = Math.max(effectiveIn, Math.min(effectiveOut, Math.floor(accFrame)));
-      if (nextInt !== lastFrameRef.current) {
-        onFrameChange(nextInt);
-      }
-      rafId = requestAnimationFrame(tick);
-    };
-
-    rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
-  }, [playing, playbackRate, fps, effectiveIn, effectiveOut, maxFrame, episode.episode_index, episode.cameras]);
 
   // Reset solo camera if switching to a dataset without that camera
   useEffect(() => {
@@ -261,7 +154,7 @@ export function CameraStage({
                     setEditingTask(false);
                   }
                 }}
-                aria-label="编辑当前轨迹任务指令"
+                aria-label={t('编辑当前轨迹任务指令', 'Edit episode task instruction')}
                 className="w-56 rounded border border-sky-500/60 bg-[var(--bg-elevated)] px-2 py-0.5 text-xs text-[var(--fg-primary)] outline-none"
               />
             </form>
@@ -272,25 +165,25 @@ export function CameraStage({
                 setDraftTask(taskText);
                 setEditingTask(true);
               }}
-              title="点击修改当前轨迹的任务语言指令"
+              title={t('点击修改当前轨迹的任务语言指令', 'Click to edit episode task instruction')}
               className="group inline-flex min-w-0 items-center gap-1 rounded px-1.5 py-0.5 text-xs text-[var(--fg-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--fg-primary)] cursor-pointer"
             >
               <span className="truncate max-w-[260px]">{taskText}</span>
               <Pencil className="h-3 w-3 shrink-0 opacity-60 group-hover:opacity-100 text-sky-400" />
-              {taskOverridden && <Badge variant="accent">已重标</Badge>}
+              {taskOverridden && <Badge variant="accent">{t('已重标', 'Relabeled')}</Badge>}
             </button>
           )}
-          {decision === 'keep' && <Badge variant="good">已保留</Badge>}
-          {decision === 'drop' && <Badge variant="error">已剔除</Badge>}
+          {decision === 'keep' && <Badge variant="good">{t('已保留', 'Kept')}</Badge>}
+          {decision === 'drop' && <Badge variant="error">{t('已剔除', 'Dropped')}</Badge>}
           {segmentCount > 0 ? (
             <Badge variant="accent">
               <Layers className="h-2.5 w-2.5" />
-              {segmentCount} 段子任务
+              {t(`${segmentCount} 段子任务`, `${segmentCount} subtasks`)}
             </Badge>
           ) : trim ? (
             <Badge variant="warn">
               <Scissors className="h-2.5 w-2.5" />
-              裁剪 [{trim[0]}–{trim[1]}] ({trim[1] - trim[0] + 1}f)
+              {t(`裁剪 [${trim[0]}–${trim[1]}] (${trim[1] - trim[0] + 1}f)`, `Trim [${trim[0]}–${trim[1]}] (${trim[1] - trim[0] + 1}f)`)}
             </Badge>
           ) : null}
         </div>
@@ -301,11 +194,11 @@ export function CameraStage({
               variant="warning"
               size="xs"
               onClick={onAdoptSuggestedTrim}
-              title="采纳自动识别的首尾死区裁剪范围 (快捷键 A)"
+              title={t('采纳自动识别的首尾死区裁剪范围 (快捷键 A)', 'Adopt auto-detected head/tail idle trim (Shortcut A)')}
             >
               <Sparkles className="h-3 w-3" />
               <span>
-                采纳裁剪 [{episode.metrics.suggested_trim_in}–{episode.metrics.suggested_trim_out}] (A)
+                {t(`采纳裁剪 [${episode.metrics.suggested_trim_in}–${episode.metrics.suggested_trim_out}] (A)`, `Adopt Trim [${episode.metrics.suggested_trim_in}–${episode.metrics.suggested_trim_out}] (A)`)}
               </span>
             </Button>
           )}
@@ -313,19 +206,19 @@ export function CameraStage({
             variant={decision === 'keep' ? 'success' : 'secondary'}
             size="xs"
             onClick={() => onSetDecision(decision === 'keep' ? 'unreviewed' : 'keep')}
-            title="保留当前轨迹（快捷键 K 保留并自动跳下一条）"
+            title={t('保留当前轨迹（快捷键 K 保留并自动跳下一条）', 'Keep episode (Shortcut K keeps & jumps next)')}
           >
             <Check className="h-3 w-3" />
-            <span>保留 (K)</span>
+            <span>{t('保留 (K)', 'Keep (K)')}</span>
           </Button>
           <Button
             variant={decision === 'drop' ? 'danger' : 'secondary'}
             size="xs"
             onClick={() => onSetDecision(decision === 'drop' ? 'unreviewed' : 'drop')}
-            title="剔除当前坏片（快捷键 X 剔除并自动跳下一条）"
+            title={t('剔除当前坏片（快捷键 X 剔除并自动跳下一条）', 'Drop bad episode (Shortcut X drops & jumps next)')}
           >
             <X className="h-3 w-3" />
-            <span>剔除 (X)</span>
+            <span>{t('剔除 (X)', 'Drop (X)')}</span>
           </Button>
         </div>
       </div>
@@ -334,8 +227,8 @@ export function CameraStage({
       <div className={cn('grid min-h-0 flex-1 gap-2 p-2.5', gridCols)}>
         {visibleCameras.length === 0 ? (
           <div className="flex flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed border-[var(--border-strong)] bg-[var(--bg-panel)]/50 text-xs text-[var(--fg-muted)]">
-            <span className="font-semibold text-[var(--fg-secondary)]">纯关节时序模式</span>
-            <span>当前数据集未包含相机图像流，可直接通过下方 uPlot 多轨波形审片与裁剪。</span>
+            <span className="font-semibold text-[var(--fg-secondary)]">{t('纯关节时序模式', 'Joint-Only Telemetry Mode')}</span>
+            <span>{t('当前数据集未包含相机图像流，可直接通过下方 uPlot 多轨波形审片与裁剪。', 'No camera streams in this dataset; inspect and trim using the uPlot multi-track waveform below.')}</span>
           </div>
         ) : visibleCameras.map((cam) => {
           const isFallback = Boolean(fallbackCams[cam.name] && cam.fallback_frame_url);
@@ -348,34 +241,39 @@ export function CameraStage({
             {cam.missing ? (
               <div className="flex flex-col items-center gap-1.5 px-4 text-center text-xs text-[var(--danger)]">
                 <X className="h-5 w-5" />
-                <span>相机文件缺失：{cam.short_name}</span>
+                <span>{t(`相机文件缺失：${cam.short_name}`, `Missing camera file: ${cam.short_name}`)}</span>
               </div>
             ) : camErr ? (
               <div className="flex flex-col items-center gap-1.5 px-4 text-center text-xs text-[var(--danger)]">
                 <X className="h-5 w-5" />
-                <span className="font-semibold">相机画面无法解码：{cam.short_name}</span>
+                <span className="font-semibold">{t(`相机画面无法解码：${cam.short_name}`, `Cannot decode camera: ${cam.short_name}`)}</span>
                 <span className="max-w-xs text-[11px] text-slate-300">{camErr}</span>
               </div>
             ) : cam.media_kind === 'frames' || isFallback ? (
-              <img
+              <LatestFrameImage
                 src={`${isFallback ? cam.fallback_frame_url : cam.url}/${currentFrame}`}
                 alt={cam.short_name}
-                onError={() => {
-                  const errUrl = `${isFallback ? cam.fallback_frame_url : cam.url}/${currentFrame}`;
+                resetKey={`${episode.episode_index}-${cam.name}-${isFallback ? 'fb' : 'raw'}`}
+                onErrorUrl={(errUrl) => {
+                  const reqEp = episode.episode_index;
                   fetch(errUrl)
                     .then(async (r) => {
-                      if (r.ok) return;
-                      let msg = `解码失败 (HTTP ${r.status})`;
+                      if (r.ok || episodeIdxRef.current !== reqEp) return;
+                      let msg = t(`解码失败 (HTTP ${r.status})`, `Decode failed (HTTP ${r.status})`);
                       try {
                         const j = (await r.json()) as { detail?: string };
                         if (typeof j.detail === 'string' && j.detail) msg = j.detail;
                       } catch {
                         // non-JSON response
                       }
-                      setCamErrors((prev) => ({ ...prev, [cam.name]: msg }));
+                      if (episodeIdxRef.current === reqEp) {
+                        setCamErrors((prev) => ({ ...prev, [cam.name]: msg }));
+                      }
                     })
                     .catch(() => {
-                      setCamErrors((prev) => ({ ...prev, [cam.name]: '无法连接后端视频帧流接口' }));
+                      if (episodeIdxRef.current === reqEp) {
+                        setCamErrors((prev) => ({ ...prev, [cam.name]: t('无法连接后端视频帧流接口', 'Unable to reach backend frame stream API') }));
+                      }
                     });
                 }}
                 className="h-full w-full object-contain select-none"
@@ -392,8 +290,11 @@ export function CameraStage({
                 preload="auto"
                 onLoadedMetadata={(e) => {
                   const el = e.currentTarget;
-                  el.playbackRate = playbackRate;
-                  el.currentTime = clampCameraTime(cam, targetTimeForFrame(lastFrameRef.current));
+                  el.playbackRate = Math.max(0.25, Math.min(16, playbackRate));
+                  safeSeekVideo(el, clampCameraTime(cam, targetTimeForFrame(lastFrameRef.current)));
+                  if (playingRef.current && effectiveOut > effectiveIn) {
+                    el.play().catch(() => {});
+                  }
                 }}
                 onError={() => {
                   if (cam.fallback_frame_url) {
@@ -401,7 +302,7 @@ export function CameraStage({
                   } else {
                     setCamErrors((prev) => ({
                       ...prev,
-                      [cam.name]: `浏览器无法解码该路视频（编码：${cam.codec}）`,
+                      [cam.name]: t(`浏览器无法解码该路视频（编码：${cam.codec}）`, `Browser cannot decode this video stream (codec: ${cam.codec})`),
                     }));
                   }
                 }}
@@ -420,15 +321,15 @@ export function CameraStage({
               )}
               {cam.media_kind === 'frames' && (
                 <span className="rounded bg-sky-500/25 px-1 text-[9px] font-mono text-sky-300">
-                  {cam.codec === 'jpeg' ? 'JPEG 懒流' : 'RAW 懒流'}
+                  {cam.codec === 'jpeg' ? t('JPEG 懒流', 'JPEG Stream') : t('RAW 懒流', 'RAW Stream')}
                 </span>
               )}
               {isFallback && (
                 <span
                   className="rounded bg-amber-500/25 px-1 text-[9px] font-mono text-amber-300"
-                  title="浏览器原生解码器不支持该编码，已自动降级为后端 PyAV 逐帧解码流"
+                  title={t('浏览器原生解码器不支持该编码，已自动降级为后端 PyAV 逐帧解码流', 'Browser decoder does not support this codec; automatically fell back to backend PyAV frame streaming')}
                 >
-                  兼容解码 (PyAV)
+                  {t('兼容解码 (PyAV)', 'Compat Decode (PyAV)')}
                 </span>
               )}
             </div>
@@ -437,7 +338,7 @@ export function CameraStage({
               <button
                 type="button"
                 onClick={() => setSoloCamera((prev) => (prev === cam.name ? null : cam.name))}
-                title={soloCamera === cam.name ? '恢复多路视角' : '独显该路相机'}
+                title={soloCamera === cam.name ? t('恢复多路视角', 'Restore multi-camera grid') : t('独显该路相机', 'Solo this camera')}
                 className="absolute right-2 top-2 rounded bg-black/65 p-1 text-slate-300 opacity-0 transition-opacity hover:bg-black/90 hover:text-white group-hover:opacity-100 cursor-pointer"
               >
                 {soloCamera === cam.name ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
@@ -454,9 +355,12 @@ export function CameraStage({
           <Button
             variant="ghost"
             size="icon"
-            onClick={() => onFrameChange(Math.max(0, currentFrame - 1))}
-            title="上一帧 (←)"
-            aria-label="上一帧"
+            onClick={() => {
+              if (playing) onTogglePlay();
+              onFrameChange(Math.max(0, currentFrame - 1));
+            }}
+            title={t('上一帧 (←)', 'Previous frame (←)')}
+            aria-label={t('上一帧', 'Previous frame')}
           >
             <ChevronLeft className="h-4 w-4" />
           </Button>
@@ -465,17 +369,20 @@ export function CameraStage({
             size="sm"
             onClick={onTogglePlay}
             className="w-16"
-            title="播放 / 暂停 (Space)"
+            title={t('播放 / 暂停 (Space)', 'Play / Pause (Space)')}
           >
             {playing ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-            <span>{playing ? '暂停' : '播放'}</span>
+            <span>{playing ? t('暂停', 'Pause') : t('播放', 'Play')}</span>
           </Button>
           <Button
             variant="ghost"
             size="icon"
-            onClick={() => onFrameChange(Math.min(maxFrame, currentFrame + 1))}
-            title="下一帧 (→)"
-            aria-label="下一帧"
+            onClick={() => {
+              if (playing) onTogglePlay();
+              onFrameChange(Math.min(maxFrame, currentFrame + 1));
+            }}
+            title={t('下一帧 (→)', 'Next frame (→)')}
+            aria-label={t('下一帧', 'Next frame')}
           >
             <ChevronRight className="h-4 w-4" />
           </Button>
@@ -518,16 +425,16 @@ export function CameraStage({
             variant="secondary"
             size="xs"
             onClick={onSplitSubtask}
-            title="在当前播放头按帧切分子任务 (快捷键 C)"
+            title={t('在当前播放头按帧切分子任务 (快捷键 C)', 'Split subtask at playhead frame (Shortcut C)')}
           >
             <Layers className="h-3 w-3 text-sky-400" />
-            <span>切子任务 (C)</span>
+            <span>{t('切子任务 (C)', 'Split Subtask (C)')}</span>
           </Button>
-          <Button variant="secondary" size="xs" onClick={onSetTrimIn} title="将当前帧设为裁剪起点 ([)">
-            <span>设入点 [</span>
+          <Button variant="secondary" size="xs" onClick={onSetTrimIn} title={t('将当前帧设为裁剪起点 ([)', 'Set current frame as trim start ([)')}>
+            <span>{t('设入点 [', 'Set In [')}</span>
           </Button>
-          <Button variant="secondary" size="xs" onClick={onSetTrimOut} title="将当前帧设为裁剪终点 (])">
-            <span>设出点 ]</span>
+          <Button variant="secondary" size="xs" onClick={onSetTrimOut} title={t('将当前帧设为裁剪终点 (])', 'Set current frame as trim end (])')}>
+            <span>{t('设出点 ]', 'Set Out ]')}</span>
           </Button>
         </div>
       </div>

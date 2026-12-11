@@ -14,6 +14,7 @@ import {
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { cn } from '../../lib/utils';
+import { useI18n } from '../i18n';
 import { getEffectiveEpisodeStatus } from '../quality';
 import type { DecisionState, StudioEpisodeSummary, StudioRecipe } from '../types';
 
@@ -43,6 +44,7 @@ export function EpisodeListRail({
   busyBatch = false,
   filteredEpisodesRef,
 }: EpisodeListRailProps) {
+  const { t } = useI18n();
   const [filter, setFilter] = useState<FilterMode>('all');
   const [sortMode, setSortMode] = useState<SortMode>('bad_first');
   const scrollParentRef = useRef<HTMLDivElement>(null);
@@ -93,27 +95,27 @@ export function EpisodeListRail({
       <div className="space-y-2 border-b border-[var(--border-subtle)] p-2.5">
         <div className="flex items-center justify-between">
           <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--fg-muted)]">
-            轨迹列表 ({visibleEpisodes.length}/{episodes.length})
+            {t(`轨迹列表 (${visibleEpisodes.length}/${episodes.length})`, `Episodes (${visibleEpisodes.length}/${episodes.length})`)}
           </span>
           <Button
             variant="ghost"
             size="xs"
             onClick={() => setSortMode((m) => (m === 'bad_first' ? 'index' : 'bad_first'))}
-            title="切换排序方式"
+            title={t('切换排序方式', 'Toggle sort order')}
           >
             <ArrowDownUp className="h-3 w-3" />
-            <span>{sortMode === 'bad_first' ? '烂片置顶' : '编号正序'}</span>
+            <span>{sortMode === 'bad_first' ? t('烂片置顶', 'Worst First') : t('编号正序', 'By Index')}</span>
           </Button>
         </div>
 
         <div className="flex flex-wrap gap-1">
           {(
             [
-              ['all', `全部 ${episodes.length}`],
-              ['issues', `异常 ${issueCount}`],
-              ['low', '<80分'],
-              ['kept', '保留'],
-              ['dropped', '剔除'],
+              ['all', t(`全部 ${episodes.length}`, `All ${episodes.length}`)],
+              ['issues', t(`异常 ${issueCount}`, `Issues ${issueCount}`)],
+              ['low', t('<80分', '<80')],
+              ['kept', t('保留', 'Kept')],
+              ['dropped', t('剔除', 'Dropped')],
             ] as Array<[FilterMode, string]>
           ).map(([key, label]) => (
             <button
@@ -139,20 +141,20 @@ export function EpisodeListRail({
             size="xs"
             disabled={busyBatch}
             onClick={() => onBatchAction('drop_below_score', 70)}
-            title="一键将所有质量分低于 70 的轨迹标为剔除"
+            title={t('一键将所有质量分低于 70 的轨迹标为剔除', 'Mark all episodes with score below 70 as dropped')}
           >
             <Trash2 className="h-3 w-3" />
-            <span>剔除 &lt;70 分</span>
+            <span>{t('剔除 <70 分', 'Drop <70')}</span>
           </Button>
           <Button
             variant="warning"
             size="xs"
             disabled={busyBatch || suggestTrimCount === 0}
             onClick={() => onBatchAction('adopt_all_trims')}
-            title="对所有检测到首尾静止死区的未剔除轨迹一键应用自动裁剪"
+            title={t('对所有检测到首尾静止死区的未剔除轨迹一键应用自动裁剪', 'Auto-trim head/tail idle dead zones on all kept episodes')}
           >
             <Scissors className="h-3 w-3" />
-            <span>全集掐头去尾 ({suggestTrimCount})</span>
+            <span>{t(`全集掐头去尾 (${suggestTrimCount})`, `Auto-Trim All (${suggestTrimCount})`)}</span>
           </Button>
           <Button
             variant="secondary"
@@ -160,10 +162,10 @@ export function EpisodeListRail({
             disabled={busyBatch}
             onClick={onOpenRelabelClick}
             className="col-span-2"
-            title="批量统一修改或查找替换任务语言指令"
+            title={t('批量统一修改或查找替换任务语言指令', 'Batch overwrite or find-and-replace task instructions')}
           >
             <Tags className="h-3 w-3 text-sky-400" />
-            <span>批量改任务指令</span>
+            <span>{t('批量改任务指令', 'Batch Relabel Tasks')}</span>
           </Button>
         </div>
       </div>
@@ -172,7 +174,7 @@ export function EpisodeListRail({
       <div ref={scrollParentRef} className="flex-1 overflow-y-auto px-1.5 py-1.5">
         {visibleEpisodes.length === 0 ? (
           <div className="flex h-32 items-center justify-center text-xs text-[var(--fg-muted)]">
-            当前筛选条件下无轨迹
+            {t('当前筛选条件下无轨迹', 'No episodes match current filter')}
           </div>
         ) : (
           <div
@@ -222,15 +224,15 @@ export function EpisodeListRail({
                           #{String(ep.episode_index).padStart(3, '0')}
                         </span>
                         {decision === 'keep' && (
-                          <CheckCircle2 className="h-3.5 w-3.5 text-[var(--ok)] shrink-0" aria-label="已保留" />
+                          <CheckCircle2 className="h-3.5 w-3.5 text-[var(--ok)] shrink-0" aria-label={t('已保留', 'Kept')} />
                         )}
                         {decision === 'drop' && (
-                          <XCircle className="h-3.5 w-3.5 text-[var(--danger)] shrink-0" aria-label="已剔除" />
+                          <XCircle className="h-3.5 w-3.5 text-[var(--danger)] shrink-0" aria-label={t('已剔除', 'Dropped')} />
                         )}
                         {segs && segs.length > 0 ? (
                           <span className="inline-flex items-center gap-0.5 rounded bg-sky-500/15 px-1 py-0.5 text-[10px] font-mono text-sky-400">
                             <Layers className="h-2.5 w-2.5" />
-                            {segs.length}段
+                            {t(`${segs.length}段`, `${segs.length} seg`)}
                           </span>
                         ) : trim ? (
                           <span className="inline-flex items-center gap-0.5 rounded bg-amber-500/15 px-1 py-0.5 text-[10px] font-mono text-amber-400">
@@ -258,7 +260,7 @@ export function EpisodeListRail({
                             <span className="truncate">{primaryIssue.label}</span>
                           </span>
                         ) : (
-                          <span className="text-[var(--ok)]">信号平滑正常</span>
+                          <span className="text-[var(--ok)]">{t('信号平滑正常', 'Smooth & healthy')}</span>
                         )}
                       </span>
                       <span className="shrink-0 font-mono text-[10px] text-[var(--fg-muted)]">
@@ -288,7 +290,7 @@ export function EpisodeListRail({
             onClick={() => onBatchAction('reset_all')}
           >
             <RotateCcw className="h-3 w-3" />
-            <span>重置全部筛选与裁剪标记</span>
+            <span>{t('重置全部筛选与裁剪标记', 'Reset All Curation & Trim Marks')}</span>
           </Button>
         </div>
       )}

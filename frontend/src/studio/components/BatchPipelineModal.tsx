@@ -53,7 +53,9 @@ export function BatchPipelineModal({
       .then((res) => {
         if (alive) setTemplate((prev) => prev ?? res.template);
       })
-      .catch(() => {});
+      .catch((err) => {
+        if (alive) setError(err instanceof Error ? err.message : String(err));
+      });
     studioApi
       .listBatchQueue()
       .then((res) => {
@@ -61,7 +63,9 @@ export function BatchPipelineModal({
           setActiveJob((prev) => prev ?? res.jobs[0]);
         }
       })
-      .catch(() => {});
+      .catch((err) => {
+        if (alive) console.warn('[BatchPipeline] Failed to load batch queue:', err);
+      });
     return () => {
       alive = false;
     };
@@ -78,7 +82,9 @@ export function BatchPipelineModal({
         .then((job) => {
           if (alive) setActiveJob(job);
         })
-        .catch(() => {});
+        .catch((err) => {
+          if (alive) console.warn('[BatchPipeline] Job poll failed:', err);
+        });
     }, 600);
     return () => {
       alive = false;

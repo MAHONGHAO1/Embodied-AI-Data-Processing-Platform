@@ -291,17 +291,7 @@ def probe_mcap(root: Path) -> dict[str, Any]:
     }
 
 
-def load_mcap_dataset(root: Path, mapping: dict[str, Any]) -> dict[str, Any]:
-    """Decode numeric topics & build lazy chunk-indexed McapFrameProviders for every .mcap file."""
-    make_reader, DecoderFactory = _get_mcap()
-    files = _discover_mcap_files(root)
-    state_topic = str(mapping.get("state_key") or "").strip()
-    action_topic = str(mapping.get("action_key") or state_topic).strip()
-    cam_topics: list[str] = [str(k) for k in (mapping.get("camera_keys") or []) if str(k).strip()]
-    fps = float(mapping.get("fps") or 20.0)
-    if not state_topic:
-        raise ValueError("请指定状态 Topic (state_key)")
-
+def _build_mcap_camera_map(cam_topics: list[str]) -> dict[str, str]:
     cam_topic_to_name: dict[str, str] = {}
     used: set[str] = set()
     for topic in cam_topics:
@@ -314,144 +304,198 @@ def load_mcap_dataset(root: Path, mapping: dict[str, Any]) -> dict[str, Any]:
             idx += 1
         used.add(cand)
         cam_topic_to_name[topic] = cand
+    return cam_topic_to_name
 
+
+def _nearest_ts_indices(src_ts: np.ndarray, target_ts: np.ndarray) -> np.ndarray:
+    pos = np.clip(np.searchsorted(src_ts, target_ts), 0, len(src_ts) - 1)
+    prev_pos = np.clip(pos - 1, 0, len(src_ts) - 1)
+    choose_prev = np.abs(src_ts[prev_pos] - target_ts) < np.abs(src_ts[pos] - target_ts)
+    return np.where(choose_prev, prev_pos, pos)
+
+
+def _read_mcap_episode_streams(
+    mcap_file: Path,
+    *,
+    numeric_topics: list[str],
+    state_topic: str,
+    action_topic: str,
+    cam_topics: list[str],
+    make_reader: Any,
+    decoder_factory: Any,
+) -> tuple[dict[str, Any], list[str]]:
+    state_ts: list[int] = []
+    state_vecs: list[np.ndarray] = []
+    action_ts: list[int] = []
+    action_vecs: list[np.ndarray] = []
+    cam_log_times: dict[str, list[int]] = {t: [] for t in cam_topics}
+    cam_schemas: dict[str, str] = {}
+    cam_dims: dict[str, tuple[int, int]] = {}
+    discovered_names: list[str] = []
+
+    try:
+        with mcap_file.open("rb") as stream:
+            reader = make_reader(stream, decoder_factories=[decoder_factory()])
+            for schema, channel, message, ros_msg in reader.iter_decoded_messages(topics=numeric_topics):
+                vec, names = _extract_ros_vector(ros_msg, schema.name if schema else "")
+                if vec is None:
+                    continue
+                if names and not discovered_names:
+                    discovered_names = names
+                if channel.topic == state_topic:
+                    state_ts.append(int(message.log_time))
+                    state_vecs.append(vec)
+                if channel.topic == action_topic:
+                    action_ts.append(int(message.log_time))
+                    action_vecs.append(vec)
+
+        if cam_topics:
+            with mcap_file.open("rb") as stream:
+                reader = make_reader(stream)
+                for schema, channel, message in reader.iter_messages(topics=cam_topics):
+                    cam_log_times[channel.topic].append(int(message.log_time))
+                    if channel.topic not in cam_schemas and schema is not None:
+                        cam_schemas[channel.topic] = schema.name
+    except Exception as exc:
+        raise ValueError(f"读取 MCAP 文件失败（{mcap_file.name}）：{exc}") from exc
+
+    for topic in cam_topics:
+        if not cam_log_times[topic]:
+            continue
+        cam_log_times[topic].sort()
+        prov_tmp = McapFrameProvider(
+            mcap_file, topic, cam_schemas.get(topic, ""), cam_log_times[topic], width=0, height=0,
+        )
+        try:
+            rgb0 = prov_tmp.get_rgb(0)
+            cam_dims[topic] = (int(rgb0.shape[1]), int(rgb0.shape[0]))
+        except Exception:
+            cam_dims[topic] = (0, 0)
+
+    return {
+        "state_ts": state_ts,
+        "state_vecs": state_vecs,
+        "action_ts": action_ts,
+        "action_vecs": action_vecs,
+        "cam_log_times": cam_log_times,
+        "cam_schemas": cam_schemas,
+        "cam_dims": cam_dims,
+    }, discovered_names
+
+
+def _build_mcap_episode(
+    ep_idx: int,
+    mcap_file: Path,
+    streams: dict[str, Any],
+    *,
+    state_topic: str,
+    action_topic: str,
+    cam_topics: list[str],
+    cam_topic_to_name: dict[str, str],
+    fps: float,
+) -> dict[str, Any]:
+    state_vecs: list[np.ndarray] = streams["state_vecs"]
+    if not state_vecs:
+        raise ValueError(f"{mcap_file.name} 中 Topic {state_topic} 没有可解码数值消息")
+
+    primary_dim = int(state_vecs[0].size)
+    paired_state = sorted(
+        [(t, v) for t, v in zip(streams["state_ts"], state_vecs) if int(v.size) == primary_dim],
+        key=lambda x: x[0],
+    )
+    state_ts = [p[0] for p in paired_state]
+    state_mat = np.vstack([p[1] for p in paired_state]).astype(np.float32)
+    n_frames = len(paired_state)
+    t0_ns = state_ts[0]
+    ts_arr = np.asarray([(t - t0_ns) * 1e-9 for t in state_ts], dtype=np.float64)
+    s_ts_np = np.asarray(state_ts, dtype=np.int64)
+
+    action_vecs: list[np.ndarray] = streams["action_vecs"]
+    if action_topic == state_topic or not action_vecs:
+        action_mat = state_mat.copy()
+    else:
+        act_dim = int(action_vecs[0].size)
+        paired_act = sorted(
+            [(t, v) for t, v in zip(streams["action_ts"], action_vecs) if int(v.size) == act_dim],
+            key=lambda x: x[0],
+        )
+        a_ts_np = np.asarray([p[0] for p in paired_act], dtype=np.int64)
+        aligned_idx = _nearest_ts_indices(a_ts_np, s_ts_np)
+        action_mat = np.vstack([paired_act[int(i)][1] for i in aligned_idx]).astype(np.float32)
+
+    providers: dict[str, McapFrameProvider] = {}
+    cam_meta: dict[str, dict[str, Any]] = {}
+    for topic in cam_topics:
+        cname = cam_topic_to_name[topic]
+        raw_cam_ts = streams["cam_log_times"][topic]
+        if not raw_cam_ts:
+            cam_meta[cname] = {"width": 0, "height": 0, "fps": fps, "codec": "missing", "missing": True}
+            continue
+        aligned_idx = _nearest_ts_indices(np.asarray(raw_cam_ts, dtype=np.int64), s_ts_np)
+        aligned_cam_ts = [raw_cam_ts[int(i)] for i in aligned_idx]
+        w, h = streams["cam_dims"].get(topic, (0, 0))
+        schema_name = streams["cam_schemas"].get(topic, "")
+        providers[cname] = McapFrameProvider(mcap_file, topic, schema_name, aligned_cam_ts, width=w, height=h)
+        cam_meta[cname] = {
+            "width": w,
+            "height": h,
+            "fps": fps,
+            "codec": "jpeg" if "CompressedImage" in schema_name else "raw_rgb",
+            "missing": False,
+        }
+
+    return {
+        "episode_index": ep_idx,
+        "task": mcap_file.stem,
+        "state": state_mat,
+        "action": action_mat,
+        "timestamps": ts_arr,
+        "frame_indices": np.arange(n_frames, dtype=np.int64),
+        "frame_providers": providers,
+        "camera_meta": cam_meta,
+    }
+
+
+def load_mcap_dataset(root: Path, mapping: dict[str, Any]) -> dict[str, Any]:
+    """Decode numeric topics & build lazy chunk-indexed McapFrameProviders for every .mcap file."""
+    make_reader, DecoderFactory = _get_mcap()
+    files = _discover_mcap_files(root)
+    state_topic = str(mapping.get("state_key") or "").strip()
+    action_topic = str(mapping.get("action_key") or state_topic).strip()
+    cam_topics: list[str] = [str(k) for k in (mapping.get("camera_keys") or []) if str(k).strip()]
+    fps = float(mapping.get("fps") or 20.0)
+    if not state_topic:
+        raise ValueError("请指定状态 Topic (state_key)")
+
+    cam_topic_to_name = _build_mcap_camera_map(cam_topics)
     cameras = [cam_topic_to_name[t] for t in cam_topics]
     numeric_topics = sorted({state_topic, action_topic})
     episodes_loaded: list[dict[str, Any]] = []
     discovered_names: list[str] = []
 
     for ep_idx, mcap_file in enumerate(files):
-        state_ts: list[int] = []
-        state_vecs: list[np.ndarray] = []
-        action_ts: list[int] = []
-        action_vecs: list[np.ndarray] = []
-        cam_log_times: dict[str, list[int]] = {t: [] for t in cam_topics}
-        cam_schemas: dict[str, str] = {}
-        cam_dims: dict[str, tuple[int, int]] = {}
-
-        try:
-            with mcap_file.open("rb") as stream:
-                reader = make_reader(stream, decoder_factories=[DecoderFactory()])
-                # 1. Decode only numeric topics (lightweight!)
-                for schema, channel, message, ros_msg in reader.iter_decoded_messages(topics=numeric_topics):
-                    sname = schema.name if schema else ""
-                    vec, names = _extract_ros_vector(ros_msg, sname)
-                    if vec is None:
-                        continue
-                    if names and not discovered_names:
-                        discovered_names = names
-                    if channel.topic == state_topic:
-                        state_ts.append(int(message.log_time))
-                        state_vecs.append(vec)
-                    if channel.topic == action_topic:
-                        action_ts.append(int(message.log_time))
-                        action_vecs.append(vec)
-
-            if cam_topics:
-                # 2. Scan camera topic log_times WITHOUT decoding all image payloads!
-                with mcap_file.open("rb") as stream:
-                    reader = make_reader(stream)
-                    for schema, channel, message in reader.iter_messages(topics=cam_topics):
-                        cam_log_times[channel.topic].append(int(message.log_time))
-                        if channel.topic not in cam_schemas and schema is not None:
-                            cam_schemas[channel.topic] = schema.name
-        except Exception as exc:
-            raise ValueError(f"读取 MCAP 文件失败（{mcap_file.name}）：{exc}") from exc
-
-        if cam_topics:
-            # Decode ONLY 1st frame per camera to inspect width/height
-            for topic in cam_topics:
-                if not cam_log_times[topic]:
-                    continue
-                cam_log_times[topic].sort()
-                prov_tmp = McapFrameProvider(
-                    mcap_file, topic, cam_schemas.get(topic, ""), cam_log_times[topic], width=0, height=0,
-                )
-                try:
-                    rgb0 = prov_tmp.get_rgb(0)
-                    cam_dims[topic] = (int(rgb0.shape[1]), int(rgb0.shape[0]))
-                except Exception:
-                    cam_dims[topic] = (0, 0)
-
-        if not state_vecs:
-            raise ValueError(f"{mcap_file.name} 中 Topic {state_topic} 没有可解码数值消息")
-
-        # Keep consistent vector dimension (handles multi-publisher /joint_states mixes safely)
-        primary_dim = int(state_vecs[0].size)
-        paired_state = sorted(
-            [(t, v) for t, v in zip(state_ts, state_vecs) if int(v.size) == primary_dim],
-            key=lambda x: x[0],
+        streams, ep_names = _read_mcap_episode_streams(
+            mcap_file,
+            numeric_topics=numeric_topics,
+            state_topic=state_topic,
+            action_topic=action_topic,
+            cam_topics=cam_topics,
+            make_reader=make_reader,
+            decoder_factory=DecoderFactory,
         )
-        state_ts = [p[0] for p in paired_state]
-        state_vecs = [p[1] for p in paired_state]
-        n_frames = len(state_vecs)
-        state_mat = np.vstack(state_vecs).astype(np.float32)
-        t0_ns = state_ts[0]
-        ts_arr = np.asarray([(t - t0_ns) * 1e-9 for t in state_ts], dtype=np.float64)
+        if ep_names and not discovered_names:
+            discovered_names = ep_names
+        episodes_loaded.append(_build_mcap_episode(
+            ep_idx,
+            mcap_file,
+            streams,
+            state_topic=state_topic,
+            action_topic=action_topic,
+            cam_topics=cam_topics,
+            cam_topic_to_name=cam_topic_to_name,
+            fps=fps,
+        ))
 
-        # Sort & nearest-neighbor align action topic onto state timeline
-        if action_topic == state_topic or not action_vecs:
-            action_mat = state_mat.copy()
-        else:
-            act_dim = int(action_vecs[0].size)
-            paired_act = sorted(
-                [(t, v) for t, v in zip(action_ts, action_vecs) if int(v.size) == act_dim],
-                key=lambda x: x[0],
-            )
-            a_ts_np = np.asarray([p[0] for p in paired_act], dtype=np.int64)
-            a_vecs_sorted = [p[1] for p in paired_act]
-            s_ts_np = np.asarray(state_ts, dtype=np.int64)
-            pos = np.searchsorted(a_ts_np, s_ts_np)
-            pos = np.clip(pos, 0, len(a_vecs_sorted) - 1)
-            prev_pos = np.clip(pos - 1, 0, len(a_vecs_sorted) - 1)
-            choose_prev = np.abs(a_ts_np[prev_pos] - s_ts_np) < np.abs(a_ts_np[pos] - s_ts_np)
-            aligned_idx = np.where(choose_prev, prev_pos, pos)
-            action_mat = np.vstack([a_vecs_sorted[int(i)] for i in aligned_idx]).astype(np.float32)
-
-        # Nearest-neighbor align each camera's log_times onto the state timeline
-        providers: dict[str, McapFrameProvider] = {}
-        cam_meta: dict[str, dict[str, Any]] = {}
-        for topic in cam_topics:
-            cname = cam_topic_to_name[topic]
-            raw_cam_ts = cam_log_times[topic]
-            if not raw_cam_ts:
-                cam_meta[cname] = {"width": 0, "height": 0, "fps": fps, "codec": "missing", "missing": True}
-                continue
-            c_ts_np = np.asarray(raw_cam_ts, dtype=np.int64)
-            s_ts_np = np.asarray(state_ts, dtype=np.int64)
-            pos = np.clip(np.searchsorted(c_ts_np, s_ts_np), 0, len(raw_cam_ts) - 1)
-            prev_pos = np.clip(pos - 1, 0, len(raw_cam_ts) - 1)
-            choose_prev = np.abs(c_ts_np[prev_pos] - s_ts_np) < np.abs(c_ts_np[pos] - s_ts_np)
-            aligned_cam_ts = [raw_cam_ts[int(i)] for i in np.where(choose_prev, prev_pos, pos)]
-            w, h = cam_dims.get(topic, (0, 0))
-            providers[cname] = McapFrameProvider(
-                mcap_file,
-                topic,
-                cam_schemas.get(topic, ""),
-                aligned_cam_ts,
-                width=w,
-                height=h,
-            )
-            cam_meta[cname] = {
-                "width": w,
-                "height": h,
-                "fps": fps,
-                "codec": "jpeg" if "CompressedImage" in cam_schemas.get(topic, "") else "raw_rgb",
-                "missing": False,
-            }
-
-        episodes_loaded.append({
-            "episode_index": ep_idx,
-            "task": mcap_file.stem,
-            "state": state_mat,
-            "action": action_mat,
-            "timestamps": ts_arr,
-            "frame_indices": np.arange(n_frames, dtype=np.int64),
-            "frame_providers": providers,
-            "camera_meta": cam_meta,
-        })
-
-    # Only estimate FPS when caller didn't explicitly supply a valid positive FPS; clamp to [1, 120]
     if not mapping.get("fps") and episodes_loaded and len(episodes_loaded[0]["timestamps"]) >= 2:
         dt = np.diff(episodes_loaded[0]["timestamps"])
         pos_dt = dt[dt > 1e-4]

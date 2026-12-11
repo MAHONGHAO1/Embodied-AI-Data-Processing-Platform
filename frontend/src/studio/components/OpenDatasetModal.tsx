@@ -6,6 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from '../../components/ui/input';
 import { cn } from '../../lib/utils';
 import { studioApi } from '../api';
+import { useI18n } from '../i18n';
 import type { RecentDatasetEntry } from '../types';
 import { DirectoryBrowserModal } from './DirectoryBrowserModal';
 
@@ -36,6 +37,7 @@ export function OpenDatasetModal({
   osFamily = 'linux',
   onOpenDataset,
 }: OpenDatasetModalProps) {
+  const { lang, t } = useI18n();
   const [tab, setTab] = useState<'demo' | 'local' | 'hf_repo'>('demo');
   const [localPath, setLocalPath] = useState('');
   const [hfRepo, setHfRepo] = useState('lerobot/aloha_static_coffee');
@@ -59,19 +61,22 @@ export function OpenDatasetModal({
 
   const localPlaceholder =
     osFamily === 'windows'
-      ? '例如：C:\\data\\aloha_hdf5 或 C:\\bags\\demo.mcap 或 C:\\data\\so100'
+      ? t('例如：C:\\data\\aloha_hdf5 或 C:\\bags\\demo.mcap 或 C:\\data\\so100', 'e.g. C:\\data\\aloha_hdf5 or C:\\bags\\demo.mcap or C:\\data\\so100')
       : osFamily === 'macos'
-        ? '例如：~/datasets/aloha_hdf5 或 /Users/you/bags/demo.mcap'
-        : '例如：~/datasets/aloha_hdf5 或 /data/bags/demo.mcap 或 /data/so100';
+        ? t('例如：~/datasets/aloha_hdf5 或 /Users/you/bags/demo.mcap', 'e.g. ~/datasets/aloha_hdf5 or /Users/you/bags/demo.mcap')
+        : t('例如：~/datasets/aloha_hdf5 或 /data/bags/demo.mcap 或 /data/so100', 'e.g. ~/datasets/aloha_hdf5 or /data/bags/demo.mcap or /data/so100');
 
   return (
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
         <DialogContent className="max-w-lg">
           <DialogHeader>
-            <DialogTitle>零拷贝秒开具身数据集</DialogTitle>
+            <DialogTitle>{t('零拷贝秒开具身数据集', 'Zero-Copy Open Robotics Dataset')}</DialogTitle>
             <DialogDescription>
-              原目录 100% 只读不复制文件，首屏毫秒级出 17 项体检评分与首尾死区裁剪建议。
+              {t(
+                '原目录 100% 只读不复制文件，首屏毫秒级出 17 项体检评分与首尾死区裁剪建议。',
+                'Source directory is 100% read-only with zero file copying; 17-point quality scores and dead-zone trim suggestions appear in milliseconds.',
+              )}
             </DialogDescription>
           </DialogHeader>
 
@@ -79,8 +84,8 @@ export function OpenDatasetModal({
           <div className="mb-4 grid grid-cols-3 gap-1.5 rounded-lg bg-[var(--bg-muted)] p-1 text-xs">
             {(
               [
-                ['demo', '内置坏片 Demo', Sparkles],
-                ['local', '本地目录', FolderOpen],
+                ['demo', t('内置坏片 Demo', 'Built-in Demo'), Sparkles],
+                ['local', t('本地目录', 'Local Path'), FolderOpen],
                 ['hf_repo', 'HuggingFace', CloudDownload],
               ] as const
             ).map(([key, label, Icon]) => (
@@ -104,10 +109,21 @@ export function OpenDatasetModal({
           {tab === 'demo' && (
             <div className="space-y-3">
               <div className="rounded-lg border border-sky-500/25 bg-sky-500/8 p-3 text-xs leading-relaxed text-[var(--fg-secondary)]">
-                <div className="font-semibold text-[var(--fg-primary)]">SO-100 双相机内置坏片演示集（12 条轨迹）</div>
+                <div className="font-semibold text-[var(--fg-primary)]">
+                  {t('SO-100 双相机内置坏片演示集（12 条轨迹）', 'SO-100 Dual-Camera Built-in Demo (12 Episodes)')}
+                </div>
                 <p className="mt-1">
-                  包含真实构造的 <strong>相机黑屏</strong>、<strong>关节单帧毛刺</strong>、<strong>死锁不动</strong>、
-                  <strong>首尾超长发呆死区</strong>、<strong>遥操作高频手抖 Jerk</strong>、<strong>夹爪反复抽搐</strong> 以及 5 条干净演示，打开即可体验坏片置顶与快捷键裁剪。
+                  {lang === 'en' ? (
+                    <>
+                      Includes realistic <strong>camera blackouts</strong>, <strong>joint spikes</strong>, <strong>motion deadlocks</strong>,{' '}
+                      <strong>head/tail idle dead zones</strong>, <strong>teleop high-frequency jerk</strong>, <strong>gripper chatter</strong>, and 5 clean demos so you can try worst-first triage and shortcut trimming right away.
+                    </>
+                  ) : (
+                    <>
+                      包含真实构造的 <strong>相机黑屏</strong>、<strong>关节单帧毛刺</strong>、<strong>死锁不动</strong>、
+                      <strong>首尾超长发呆死区</strong>、<strong>遥操作高频手抖 Jerk</strong>、<strong>夹爪反复抽搐</strong> 以及 5 条干净演示，打开即可体验坏片置顶与快捷键裁剪。
+                    </>
+                  )}
                 </p>
               </div>
               <Button
@@ -118,7 +134,7 @@ export function OpenDatasetModal({
                 onClick={() => onOpenDataset({ kind: 'demo' })}
               >
                 {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
-                <span>{loading ? '正在秒开演示集…' : '一键秒开内置坏片 Demo'}</span>
+                <span>{loading ? t('正在秒开演示集…', 'Opening demo dataset…') : t('一键秒开内置坏片 Demo', 'Open Built-in Demo')}</span>
               </Button>
             </div>
           )}
@@ -134,7 +150,7 @@ export function OpenDatasetModal({
             >
               <div className="space-y-1.5">
                 <label className="text-xs font-medium text-[var(--fg-secondary)]">
-                  本地路径（支持 LeRobot v2/v3 目录、ALOHA/Robomimic .hdf5、ROS 2 .mcap）
+                  {t('本地路径（支持 LeRobot v2/v3 目录、ALOHA/Robomimic .hdf5、ROS 2 .mcap）', 'Local path (LeRobot v2/v3 directory, ALOHA/Robomimic .hdf5, ROS 2 .mcap)')}
                 </label>
                 <div className="flex items-center gap-1.5">
                   <Input
@@ -151,22 +167,22 @@ export function OpenDatasetModal({
                     onClick={() => setBrowseOpen(true)}
                     title={
                       browseEnabled
-                        ? '可视化浏览目录或 .hdf5 / .mcap 文件'
-                        : '远程监听默认关闭目录浏览，点击查看安全提示'
+                        ? t('可视化浏览目录或 .hdf5 / .mcap 文件', 'Browse directories or .hdf5 / .mcap files')
+                        : t('远程监听默认关闭目录浏览，点击查看安全提示', 'Directory browsing is disabled on remote hosts; click for security details')
                     }
                   >
                     <FolderSearch className="h-4 w-4 text-sky-400" />
-                    <span>浏览…</span>
+                    <span>{t('浏览…', 'Browse…')}</span>
                   </Button>
                 </div>
                 <p className="text-[11px] text-[var(--fg-muted)]">
-                  可直接粘贴 Windows「复制文件地址」带引号路径或 ~/ 路径；源目录 100% 只读。
+                  {t('可直接粘贴 Windows「复制文件地址」带引号路径或 ~/ 路径；源目录 100% 只读。', 'Supports quoted Windows "Copy as path" or ~/ paths; source directory stays 100% read-only.')}
                 </p>
               </div>
               <div className="flex gap-2">
                 <Button type="submit" variant="default" size="md" className="flex-1" disabled={loading || !localPath.trim()}>
                   {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <FolderOpen className="h-4 w-4" />}
-                  <span>{loading ? '正在嗅探与读取…' : '零拷贝秒开本地数据'}</span>
+                  <span>{loading ? t('正在嗅探与读取…', 'Probing & loading…') : t('零拷贝秒开本地数据', 'Zero-Copy Open Local Data')}</span>
                 </Button>
                 <Button
                   type="button"
@@ -174,9 +190,9 @@ export function OpenDatasetModal({
                   size="md"
                   disabled={loading || !localPath.trim()}
                   onClick={() => onOpenDataset({ kind: 'local', path: localPath.trim(), force_probe: true })}
-                  title="强制弹出字段/Topic 映射指认卡"
+                  title={t('强制弹出字段/Topic 映射指认卡', 'Force open field/topic mapping dialog')}
                 >
-                  手动映射
+                  {t('手动映射', 'Manual Map')}
                 </Button>
               </div>
             </form>
@@ -193,7 +209,9 @@ export function OpenDatasetModal({
               }}
             >
               <div className="space-y-1.5">
-                <label className="text-xs font-medium text-[var(--fg-secondary)]">HuggingFace 数据集仓库 ID</label>
+                <label className="text-xs font-medium text-[var(--fg-secondary)]">
+                  {t('HuggingFace 数据集仓库 ID', 'HuggingFace Dataset Repo ID')}
+                </label>
                 <Input
                   value={hfRepo}
                   onChange={(e) => setHfRepo(e.target.value)}
@@ -201,7 +219,9 @@ export function OpenDatasetModal({
                 />
               </div>
               <div className="space-y-1.5">
-                <label className="text-xs font-medium text-[var(--fg-secondary)]">抽检前 N 条轨迹（快速预览）</label>
+                <label className="text-xs font-medium text-[var(--fg-secondary)]">
+                  {t('抽检前 N 条轨迹（快速预览）', 'Sample first N episodes (quick preview)')}
+                </label>
                 <Input
                   type="number"
                   min={1}
@@ -212,7 +232,7 @@ export function OpenDatasetModal({
               </div>
               <Button type="submit" variant="default" size="md" className="w-full" disabled={loading || !hfRepo.trim()}>
                 {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <CloudDownload className="h-4 w-4" />}
-                <span>{loading ? '正在拉取并体检…' : '在线拉取并秒开'}</span>
+                <span>{loading ? t('正在拉取并体检…', 'Fetching & inspecting…') : t('在线拉取并秒开', 'Fetch & Open Online')}</span>
               </Button>
             </form>
           )}
@@ -222,7 +242,7 @@ export function OpenDatasetModal({
             <div className="mt-4 space-y-1.5 border-t border-[var(--border-subtle)] pt-3">
               <div className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--fg-muted)]">
                 <Clock className="h-3 w-3" />
-                <span>最近打开</span>
+                <span>{t('最近打开', 'Recently Opened')}</span>
               </div>
               <div className="max-h-28 space-y-1 overflow-y-auto">
                 {recent.slice(0, 5).map((item) => (
@@ -245,7 +265,7 @@ export function OpenDatasetModal({
                     </div>
                     <div className="flex shrink-0 items-center gap-1">
                       {item.format_version && <Badge variant="default">{item.format_version}</Badge>}
-                      {item.exists === false && <Badge variant="error">已移动</Badge>}
+                      {item.exists === false && <Badge variant="error">{t('已移动', 'Moved')}</Badge>}
                     </div>
                   </button>
                 ))}

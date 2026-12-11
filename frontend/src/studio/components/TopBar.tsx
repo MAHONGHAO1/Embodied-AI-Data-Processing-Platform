@@ -1,10 +1,6 @@
 import {
-  Bot,
-  Database,
   Download,
-  FolderGit2,
   FolderOpen,
-  Layers,
   Loader2,
   Moon,
   PanelRightClose,
@@ -21,6 +17,7 @@ import { Button } from '../../components/ui/button';
 import { useI18n } from '../i18n';
 import { formatSessionLabel } from '../quality';
 import type { StudioSessionSnapshot } from '../types';
+import { ToolboxDropdown } from './ToolboxDropdown';
 
 interface TopBarProps {
   session: StudioSessionSnapshot | null;
@@ -67,7 +64,6 @@ export function TopBar({
 
   return (
     <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)] px-3">
-      {/* Brand + Dataset Selector */}
       <div className="flex min-w-0 items-center gap-2.5">
         <div className="flex items-center gap-1.5 font-semibold tracking-tight text-sm text-[var(--fg-primary)]">
           <span className="flex h-6 w-6 items-center justify-center rounded-md bg-sky-500/15 text-sky-400 border border-sky-500/30">
@@ -85,52 +81,6 @@ export function TopBar({
           <FolderOpen className="h-3.5 w-3.5 text-sky-400 shrink-0" />
           <span className="truncate">{session ? formatSessionLabel(session, lang) : t('打开数据集 / 体验 Demo', 'Open Dataset / Demo')}</span>
         </Button>
-
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={onOpenMergeClick}
-          title={t('多批次安全合并多个 LeRobot 数据集（支持相机重映射、规避 FrameTimestampError）', 'Safely merge multiple LeRobot datasets')}
-        >
-          <FolderGit2 className="h-3.5 w-3.5 text-sky-400" />
-          <span className="hidden sm:inline">{t('合并批次', 'Merge')}</span>
-        </Button>
-
-        {onOpenVlmClick && (
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={onOpenVlmClick}
-            title={t('VLM AI 数据助手（语义检索、视觉复核、自动切分子任务）', 'VLM AI Assistant')}
-          >
-            <Bot className="h-3.5 w-3.5 text-sky-400" />
-            <span className="hidden sm:inline">{t('AI 助手', 'AI')}</span>
-          </Button>
-        )}
-
-        {onOpenCatalogClick && (
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={onOpenCatalogClick}
-            title={t('多数据集资产库与数据血缘追踪', 'Dataset Asset Library & Lineage')}
-          >
-            <Database className="h-3.5 w-3.5 text-sky-400" />
-            <span className="hidden sm:inline">{t('资产库', 'Catalog')}</span>
-          </Button>
-        )}
-
-        {onOpenBatchClick && (
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={onOpenBatchClick}
-            title={t('多目录批处理队列与共享清洗模板', 'Batch Queue Pipeline & Templates')}
-          >
-            <Layers className="h-3.5 w-3.5 text-sky-400" />
-            <span className="hidden sm:inline">{t('批处理', 'Batch')}</span>
-          </Button>
-        )}
 
         {session?.media_kind === 'frames' && onEditMappingClick && (
           <Button variant="ghost" size="xs" onClick={onEditMappingClick} title={t('修改 HDF5 / ROS 2 MCAP 字段与相机映射', 'Edit HDF5 / MCAP field mapping')}>
@@ -151,7 +101,6 @@ export function TopBar({
         )}
       </div>
 
-      {/* Live SSE Deep Scan Status + Before/After Summary */}
       <div className="flex items-center gap-2">
         {session && deepScan && (
           deepScan.status === 'running' ? (
@@ -160,6 +109,10 @@ export function TopBar({
               <span>
                 {t(`视频深检 ${deepScan.completed}/${deepScan.total}`, `Deep Scan ${deepScan.completed}/${deepScan.total}`)}
               </span>
+            </Badge>
+          ) : deepScan.status === 'error' ? (
+            <Badge variant="warn" className="hidden md:inline-flex gap-1 py-1 px-2" title={t('Stage 2 视频深检连接中断，可刷新页面重试', 'Stage 2 deep scan interrupted; refresh to retry')}>
+              <span>{t('深检中断', 'Scan Interrupted')}</span>
             </Badge>
           ) : (
             <Badge variant="good" className="hidden md:inline-flex gap-1 py-1 px-2" title={t('Stage 2 视频拆包 PTS 与黑屏/冻帧抽检已完成', 'Stage 2 PTS & blackout/freeze deep scan complete')}>
@@ -201,6 +154,14 @@ export function TopBar({
             <span>{t('导出干净数据集', 'Export Clean')}</span>
           </Button>
         )}
+
+        <ToolboxDropdown
+          accent="sky"
+          onOpenCatalogClick={onOpenCatalogClick}
+          onOpenMergeClick={onOpenMergeClick}
+          onOpenBatchClick={onOpenBatchClick}
+          onOpenVlmClick={onOpenVlmClick}
+        />
 
         {onSwitchToSimple && (
           <Button

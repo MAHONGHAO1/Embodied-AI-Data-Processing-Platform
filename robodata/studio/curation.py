@@ -210,6 +210,139 @@ def save_recipe(recipe: dict[str, Any], cache_root: Path | None = None) -> Path:
     return path
 
 
+def _clamp_segments_to_trim(
+    segs: list[dict[str, Any]],
+    trim: list[int] | None,
+    n_frames: int,
+) -> list[dict[str, Any]]:
+    if not (segs and trim and n_frames > 0):
+        return segs
+    t_in = max(0, min(n_frames - 1, int(trim[0])))
+    t_out = max(t_in, min(n_frames - 1, int(trim[1])))
+    clamped = []
+    for s in segs:
+        ns, ne = max(s["start"], t_in), min(s["end"], t_out)
+        if ns <= ne:
+            clamped.append({"start": ns, "end": ne, "task": s["task"]})
+    return clamped
+
+
+def _resolve_active_repairs(
+    ep_repairs: list[dict[str, Any]],
+    segs: list[dict[str, Any]],
+    trim: list[int] | None,
+    n_frames: int,
+) -> list[dict[str, Any]]:
+    if not (ep_repairs and n_frames > 0):
+        return []
+    if segs:
+        return [
+            r for r in ep_repairs
+            if isinstance(r, dict) and any(s["start"] <= int(r.get("frame", -1)) <= s["end"] for s in segs)
+        ]
+    if trim:
+        t_in_r = max(0, min(n_frames - 1, int(trim[0])))
+        t_out_r = max(t_in_r, min(n_frames - 1, int(trim[1])))
+        return [
+            r for r in ep_repairs
+            if isinstance(r, dict) and t_in_r <= int(r.get("frame", -1)) <= t_out_r
+        ]
+    return ep_repairs
+
+
+def _apply_hard_error_resolution(
+    ep: dict[str, Any],
+    ep_score: int,
+    spikes_resolved: bool,
+    tail_resolved: bool,
+) -> tuple[int, bool]:
+    remaining_hard = {
+        str(it.get("rule"))
+        for it in (ep.get("issues") or [])
+        if it.get("severity") == "error"
+    }
+    if spikes_resolved and "signal_step_spike" in remaining_hard:
+        ep_score = min(100, ep_score + (35 if len(remaining_hard) == 1 else 15))
+        remaining_hard.discard("signal_step_spike")
+    if tail_resolved and "video_frame_count" in remaining_hard:
+        ep_score = min(100, ep_score + (35 if len(remaining_hard) == 1 else 15))
+        remaining_hard.discard("video_frame_count")
+    return ep_score, bool(ep.get("grade") == "error" and remaining_hard)
+
+
+def _summarize_kept_episode(
+    ep: dict[str, Any],
+    key: str,
+    *,
+    trims: dict[str, Any],
+    task_overrides: dict[str, Any],
+    segments_map: dict[str, Any],
+    spike_repairs_map: dict[str, Any],
+    min_frames_warn: int,
+) -> dict[str, Any]:
+    n_frames = int(ep.get("row_count", 0))
+    ep_score = int(ep.get("score", 100))
+    relabeled = bool(key in task_overrides and task_overrides[key])
+    trim = trims.get(key)
+    raw_segs = normalize_segments(segments_map.get(key), n_frames, str(ep.get("task") or "robot demonstration"))
+    segs = _clamp_segments_to_trim(raw_segs, trim, n_frames)
+
+    trimmed_ep = 0
+    trimmed_frames = 0
+    is_short = False
+    if segs:
+        split_count = len(segs)
+        kept_len = sum(s["end"] - s["start"] + 1 for s in segs)
+        cut = max(0, n_frames - kept_len)
+        if cut > 0:
+            trimmed_ep, trimmed_frames = 1, cut
+        is_short = any((s["end"] - s["start"] + 1) < min_frames_warn for s in segs)
+        eff_out = max(s["end"] for s in segs)
+        eff_trim: list[int] | None = [min(s["start"] for s in segs), eff_out]
+    else:
+        split_count = 1
+        if trim and n_frames > 0:
+            t_in = max(0, min(n_frames - 1, int(trim[0])))
+            t_out = max(t_in, min(n_frames - 1, int(trim[1])))
+            kept_len = t_out - t_in + 1
+            cut = max(0, n_frames - kept_len)
+            if cut > 0:
+                trimmed_ep, trimmed_frames = 1, cut
+                if ep.get("metrics", {}).get("head_tail_idle_flagged"):
+                    ep_score = min(100, ep_score + min(18, int(round((cut / max(1, n_frames)) * 40))))
+            is_short = kept_len < min_frames_warn
+            eff_out, eff_trim = t_out, [t_in, t_out]
+        else:
+            kept_len = n_frames
+            is_short = n_frames < min_frames_warn
+            eff_out, eff_trim = max(0, n_frames - 1), None
+
+    min_sf = episode_min_stream_frames(ep)
+    ep_repairs = spike_repairs_map.get(key) or []
+    active_repairs = _resolve_active_repairs(ep_repairs, segs, trim, n_frames)
+    ep_score, has_hard_error = _apply_hard_error_resolution(
+        ep,
+        ep_score,
+        are_episode_spikes_resolved(ep, ep_repairs),
+        is_episode_tail_mismatch_resolved(ep, eff_trim),
+    )
+    return {
+        "relabeled": int(relabeled),
+        "segmented": int(bool(segs)),
+        "subtask_segments": len(segs),
+        "split_count": split_count,
+        "trimmed_ep": trimmed_ep,
+        "trimmed_frames": trimmed_frames,
+        "is_short": is_short,
+        "kept_len": kept_len,
+        "tail_unaligned": int(min_sf is not None and eff_out >= min_sf),
+        "repaired_ep": int(bool(active_repairs)),
+        "repaired_count": len(active_repairs),
+        "ep_score": ep_score,
+        "has_hard_error": int(has_hard_error),
+    }
+
+
 def compute_before_after_summary(
     episodes: list[dict[str, Any]],
     recipe: dict[str, Any],
@@ -228,138 +361,47 @@ def compute_before_after_summary(
     total_frames_before = sum(int(ep.get("row_count", 0)) for ep in episodes)
     scores_before = [int(ep.get("score", 100)) for ep in episodes]
     avg_score_before = round(sum(scores_before) / max(1, len(scores_before)), 1)
-
-    kept_eps = 0
-    exported_episodes_split = 0
-    dropped_indices: list[int] = []
-    trimmed_episodes = 0
-    trimmed_frames = 0
-    repaired_spike_episodes = 0
-    repaired_spike_count = 0
-    tail_mismatch_unaligned = 0
-    relabeled_episodes = 0
-    segmented_episodes = 0
-    subtask_segments_total = 0
-    short_episodes_count = 0
-    short_episode_indices: list[int] = []
-    total_frames_after = 0
-    scores_after: list[int] = []
     hard_errors_before = sum(1 for ep in episodes if ep.get("grade") == "error")
-    hard_errors_after = 0
+
+    kept_eps = exported_episodes_split = trimmed_episodes = trimmed_frames = 0
+    repaired_spike_episodes = repaired_spike_count = tail_mismatch_unaligned = 0
+    relabeled_episodes = segmented_episodes = subtask_segments_total = 0
+    short_episodes_count = total_frames_after = hard_errors_after = 0
+    dropped_indices: list[int] = []
+    short_episode_indices: list[int] = []
+    scores_after: list[int] = []
 
     for ep in episodes:
         ep_idx = int(ep["episode_index"])
         key = str(ep_idx)
-        decision = decisions.get(key, "unreviewed")
-        n_frames = int(ep.get("row_count", 0))
-        if decision == "drop":
+        if decisions.get(key, "unreviewed") == "drop":
             dropped_indices.append(ep_idx)
             continue
         kept_eps += 1
-        ep_score = int(ep.get("score", 100))
-        if key in task_overrides and task_overrides[key]:
-            relabeled_episodes += 1
-
-        segs = normalize_segments(segments_map.get(key), n_frames, str(ep.get("task") or "robot demonstration"))
-        trim = trims.get(key)
-        if segs and trim and n_frames > 0:
-            t_in = max(0, min(n_frames - 1, int(trim[0])))
-            t_out = max(t_in, min(n_frames - 1, int(trim[1])))
-            clamped = []
-            for s in segs:
-                ns, ne = max(s["start"], t_in), min(s["end"], t_out)
-                if ns <= ne:
-                    clamped.append({"start": ns, "end": ne, "task": s["task"]})
-            segs = clamped
-        if segs:
-            segmented_episodes += 1
-            subtask_segments_total += len(segs)
-            exported_episodes_split += len(segs)
-            kept_len = sum(s["end"] - s["start"] + 1 for s in segs)
-            cut = max(0, n_frames - kept_len)
-            if cut > 0:
-                trimmed_episodes += 1
-                trimmed_frames += cut
-            if any((s["end"] - s["start"] + 1) < min_frames_warn for s in segs):
-                short_episodes_count += 1
-                short_episode_indices.append(ep_idx)
-            total_frames_after += kept_len
-            eff_out = max(s["end"] for s in segs)
-            eff_in = min(s["start"] for s in segs)
-            eff_trim: list[int] | None = [eff_in, eff_out]
-        else:
-            exported_episodes_split += 1
-            if trim and n_frames > 0:
-                t_in = max(0, min(n_frames - 1, int(trim[0])))
-                t_out = max(t_in, min(n_frames - 1, int(trim[1])))
-                kept_len = t_out - t_in + 1
-                cut = max(0, n_frames - kept_len)
-                if cut > 0:
-                    trimmed_episodes += 1
-                    trimmed_frames += cut
-                    if ep.get("metrics", {}).get("head_tail_idle_flagged"):
-                        ep_score = min(100, ep_score + min(18, int(round((cut / max(1, n_frames)) * 40))))
-                if kept_len < min_frames_warn:
-                    short_episodes_count += 1
-                    short_episode_indices.append(ep_idx)
-                total_frames_after += kept_len
-                eff_out = t_out
-                eff_trim = [t_in, t_out]
-            else:
-                if n_frames < min_frames_warn:
-                    short_episodes_count += 1
-                    short_episode_indices.append(ep_idx)
-                total_frames_after += n_frames
-                eff_out = max(0, n_frames - 1)
-                eff_trim = None
-
-        min_sf = episode_min_stream_frames(ep)
-        if min_sf is not None and eff_out >= min_sf:
-            tail_mismatch_unaligned += 1
-
-        ep_repairs = spike_repairs_map.get(key) or []
-        if ep_repairs and n_frames > 0:
-            if segs:
-                active_repairs = [
-                    r for r in ep_repairs
-                    if isinstance(r, dict) and any(s["start"] <= int(r.get("frame", -1)) <= s["end"] for s in segs)
-                ]
-            elif trim:
-                t_in_r = max(0, min(n_frames - 1, int(trim[0])))
-                t_out_r = max(t_in_r, min(n_frames - 1, int(trim[1])))
-                active_repairs = [
-                    r for r in ep_repairs
-                    if isinstance(r, dict) and t_in_r <= int(r.get("frame", -1)) <= t_out_r
-                ]
-            else:
-                active_repairs = ep_repairs
-        else:
-            active_repairs = []
-
-        spikes_resolved = are_episode_spikes_resolved(ep, ep_repairs)
-        tail_resolved = is_episode_tail_mismatch_resolved(ep, eff_trim)
-        if active_repairs:
-            repaired_spike_episodes += 1
-            repaired_spike_count += len(active_repairs)
-
-        hard_rules = {
-            str(it.get("rule"))
-            for it in (ep.get("issues") or [])
-            if it.get("severity") == "error"
-        }
-        remaining_hard = set(hard_rules)
-        if spikes_resolved and "signal_step_spike" in remaining_hard:
-            bonus = 35 if len(remaining_hard) == 1 else 15
-            ep_score = min(100, ep_score + bonus)
-            remaining_hard.discard("signal_step_spike")
-        if tail_resolved and "video_frame_count" in remaining_hard:
-            bonus = 35 if len(remaining_hard) == 1 else 15
-            ep_score = min(100, ep_score + bonus)
-            remaining_hard.discard("video_frame_count")
-
-        scores_after.append(ep_score)
-        if ep.get("grade") == "error" and remaining_hard:
-            hard_errors_after += 1
+        st = _summarize_kept_episode(
+            ep,
+            key,
+            trims=trims,
+            task_overrides=task_overrides,
+            segments_map=segments_map,
+            spike_repairs_map=spike_repairs_map,
+            min_frames_warn=min_frames_warn,
+        )
+        relabeled_episodes += st["relabeled"]
+        segmented_episodes += st["segmented"]
+        subtask_segments_total += st["subtask_segments"]
+        exported_episodes_split += st["split_count"]
+        trimmed_episodes += st["trimmed_ep"]
+        trimmed_frames += st["trimmed_frames"]
+        if st["is_short"]:
+            short_episodes_count += 1
+            short_episode_indices.append(ep_idx)
+        total_frames_after += st["kept_len"]
+        tail_mismatch_unaligned += st["tail_unaligned"]
+        repaired_spike_episodes += st["repaired_ep"]
+        repaired_spike_count += st["repaired_count"]
+        scores_after.append(st["ep_score"])
+        hard_errors_after += st["has_hard_error"]
 
     avg_score_after = round(sum(scores_after) / max(1, len(scores_after)), 1) if scores_after else 0.0
     removed_frames = max(0, total_frames_before - total_frames_after)

@@ -2,34 +2,28 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
-  BarChart3,
-  Check,
-  Clock,
   Film,
-  Layers,
   Loader2,
   RotateCcw,
   Scissors,
-  ShieldCheck,
   Sparkles,
   Undo2,
-  Video,
 } from 'lucide-react';
 import { Button } from '../../components/ui/button';
-import { cn } from '../../lib/utils';
 import { useI18n } from '../i18n';
 import {
   computeDatasetOverviewStats,
   computeDimensionScores,
   computeRuleBoard,
   computeScoreHistogram,
-  formatDurationCN,
   getPlainRuleLabel,
   isEpisodeBadCandidate,
-  isEpisodeTrimCandidate,
 } from '../quality';
 import type { DatasetInsights, StudioSessionSnapshot } from '../types';
 import { DatasetInsightsPanel } from './DatasetInsightsPanel';
+import { StepInspectBottomPanels } from './StepInspectBottomPanels';
+import { StepInspectEpisodeMatrix } from './StepInspectEpisodeMatrix';
+import { StepInspectScoreCard } from './StepInspectScoreCard';
 
 export type ReviewPresetFilter = 'issues' | 'all' | 'bad' | 'trim' | 'good';
 
@@ -108,20 +102,6 @@ export function StepInspectOverview({
     prevBadUndroppedRef.current = stats.badUndroppedCount;
   }, [didAutoDrop, stats.badUndroppedCount, session.deep_scan.completed]);
 
-  const s = session.summary;
-  const scoreDisplay = s.avg_score_after;
-  const scoreImproved = s.score_delta > 0.4;
-  const ringStroke =
-    scoreDisplay >= 85
-      ? 'stroke-indigo-700 dark:stroke-indigo-400'
-      : scoreDisplay >= 70
-        ? 'stroke-amber-600 dark:stroke-amber-400'
-        : 'stroke-rose-700 dark:stroke-rose-400';
-
-  const ringRadius = 52;
-  const ringCircumference = 2 * Math.PI * ringRadius;
-  const ringDashOffset = ringCircumference * (1 - Math.max(0, Math.min(100, scoreDisplay)) / 100);
-
   const projectedDropCount = useMemo(() => {
     if (!dropBad) return 0;
     const dec = session.recipe.decisions || {};
@@ -178,8 +158,6 @@ export function StepInspectOverview({
     await onAutoClean({ dropBad: true, trimIdle: false, repairSpikes: false });
   };
 
-  const decisions = session.recipe.decisions || {};
-  const trims = session.recipe.trims || {};
   const deepScan = session.deep_scan;
 
   return (
@@ -268,256 +246,20 @@ export function StepInspectOverview({
         {/* 16:9 Widescreen 2-Column Architecture (Stacks cleanly to 1 column on 9:16 mobile) */}
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-stretch">
           {/* LEFT COLUMN (5 cols): Health Score Ring + 3 Minimal Quality Dimension Bars */}
-          <section className="lg:col-span-5 flex flex-col justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-5 shadow-2xs">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-bold text-[var(--fg-primary)]">{t('三项核心质检评分', 'Core Quality Dimensions')}</h2>
-              <span className="rounded-md bg-[var(--bg-muted)] px-2 py-0.5 font-mono text-[11px] text-[var(--fg-secondary)]">
-                {session.format_version}
-              </span>
-            </div>
-
-            {/* Score Ring */}
-            <div className="my-5 flex flex-col items-center justify-center">
-              <div className="relative flex h-32 w-32 items-center justify-center">
-                <svg className="h-32 w-32 -rotate-90" viewBox="0 0 124 124" aria-hidden="true">
-                  <circle
-                    cx="62"
-                    cy="62"
-                    r={ringRadius}
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="8"
-                    className="text-slate-100 dark:text-slate-800"
-                  />
-                  <circle
-                    cx="62"
-                    cy="62"
-                    r={ringRadius}
-                    fill="none"
-                    strokeWidth="8"
-                    strokeLinecap="round"
-                    strokeDasharray={ringCircumference}
-                    strokeDashoffset={ringDashOffset}
-                    className={cn('transition-all duration-500 ease-out', ringStroke)}
-                  />
-                </svg>
-                <div className="absolute inset-0 flex flex-col items-center justify-center">
-                  <span className="font-mono text-4xl font-extrabold tracking-tight leading-none text-[var(--fg-primary)]">
-                    {Math.round(scoreDisplay)}
-                  </span>
-                  <span className="mt-1 text-[11px] font-medium text-[var(--fg-muted)]">{t('综合评分', 'Overall')}</span>
-                </div>
-              </div>
-
-              {scoreImproved && (
-                <div className="mt-2 inline-flex items-center gap-1 rounded-md bg-[var(--ok-soft)] px-2 py-0.5 font-mono text-xs font-semibold text-[var(--ok)]">
-                  <span>{Math.round(s.avg_score_before)} → {Math.round(scoreDisplay)}</span>
-                  <span>(+{Math.round(s.score_delta)})</span>
-                </div>
-              )}
-            </div>
-
-            {/* 3 Minimalist Dimension Bars (Zero Filler Subtitles; Details on Hover) */}
-            <div className="space-y-3">
-              {dimensions.map((dim) => {
-                const barColor =
-                  dim.after >= 85
-                    ? 'bg-indigo-700 dark:bg-indigo-400'
-                    : dim.after >= 70
-                      ? 'bg-amber-600 dark:bg-amber-400'
-                      : 'bg-rose-700 dark:bg-rose-400';
-                return (
-                  <div key={dim.key} title={dim.subtitle} className="space-y-1.5">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-medium text-[var(--fg-primary)]">{dim.title}</span>
-                      <span className="font-mono font-semibold text-[var(--fg-primary)]">
-                        {dim.after > dim.before && (
-                          <span className="mr-1.5 font-normal text-[var(--fg-muted)] line-through">{dim.before}</span>
-                        )}
-                        {dim.after}
-                      </span>
-                    </div>
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-muted)]">
-                      <div
-                        className={cn('h-full rounded-full transition-all duration-500', barColor)}
-                        style={{ width: `${dim.after}%` }}
-                      />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* Compact Icon Facts Footer */}
-            <div className="mt-5 grid grid-cols-3 gap-2 border-t border-[var(--border-subtle)] pt-3.5 text-xs text-[var(--fg-secondary)]">
-              <div className="flex items-center gap-1.5" title={t('保留轨迹 / 总轨迹数', 'Kept / total episodes')}>
-                <Layers className="h-3.5 w-3.5 text-[var(--fg-muted)] shrink-0" />
-                <span className="font-mono font-semibold text-[var(--fg-primary)]">
-                  {stats.keptEpisodes}/{stats.totalEpisodes}
-                </span>
-              </div>
-              <div className="flex items-center gap-1.5" title={t('总时长', 'Total duration')}>
-                <Clock className="h-3.5 w-3.5 text-[var(--fg-muted)] shrink-0" />
-                <span className="font-mono">{formatDurationCN(stats.totalDurationS, lang)}</span>
-              </div>
-              <div className="flex items-center gap-1.5 justify-end" title={t('相机数与任务数', 'Cameras & tasks')}>
-                <Video className="h-3.5 w-3.5 text-[var(--fg-muted)] shrink-0" />
-                <span className="font-mono">{t(`${stats.cameraCount}机·${stats.uniqueTasksCount}任务`, `${stats.cameraCount} cam · ${stats.uniqueTasksCount} task`)}</span>
-              </div>
-            </div>
-          </section>
+          <StepInspectScoreCard
+            formatVersion={session.format_version}
+            summary={session.summary}
+            dimensions={dimensions}
+            stats={stats}
+          />
 
           {/* RIGHT COLUMN (7 cols): 3 Hairline KPIs + Refined Episode Matrix + Auto-Clean Action */}
           <div className="lg:col-span-7 flex flex-col gap-4">
-            {/* 3 Restrained Hairline KPI Cards (Zero Candy Pastel Borders) */}
-            <section className="grid grid-cols-3 gap-3">
-              <button
-                type="button"
-                onClick={() => onOpenVideoReview('good')}
-                title={t('点击抽查健康数据', 'Inspect healthy episodes')}
-                className="flex flex-col justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3.5 sm:p-4 text-left transition-colors hover:border-indigo-300 dark:hover:border-indigo-500/40 cursor-pointer"
-              >
-                <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--fg-secondary)]">
-                  <span className="h-2 w-2 rounded-full bg-emerald-600 dark:bg-emerald-400" />
-                  <span>{t('健康', 'Healthy')}</span>
-                </div>
-                <div className="mt-2 font-mono text-2xl sm:text-3xl font-bold text-[var(--fg-primary)]">
-                  {stats.healthyCount}
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onOpenVideoReview('trim')}
-                title={
-                  stats.trimSavingsSeconds > 0
-                    ? t(`首尾发呆可省约 ${stats.trimSavingsSeconds.toFixed(1)} 秒，点击抽查`, `Trimming idle ends saves ~${stats.trimSavingsSeconds.toFixed(1)}s`)
-                    : t('点击查看可裁剪轨迹', 'Inspect trimmable episodes')
-                }
-                className="flex flex-col justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3.5 sm:p-4 text-left transition-colors hover:border-indigo-300 dark:hover:border-indigo-500/40 cursor-pointer"
-              >
-                <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--fg-secondary)]">
-                  <span className="h-2 w-2 rounded-full bg-amber-600 dark:bg-amber-400" />
-                  <span>{t('可裁剪', 'Trimmable')}</span>
-                </div>
-                <div className="mt-2 flex items-baseline gap-1.5">
-                  <span className="font-mono text-2xl sm:text-3xl font-bold text-[var(--fg-primary)]">
-                    {stats.trimCandidateCount}
-                  </span>
-                  {s.trimmed_episodes > 0 && (
-                    <span className="text-[11px] font-medium text-[var(--ok)]">{t(`已剪 ${s.trimmed_episodes}`, `${s.trimmed_episodes} trimmed`)}</span>
-                  )}
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onOpenVideoReview('bad')}
-                title={t('含黑屏、飞点、不动或低分，点击抽查', 'Blackout, spikes, frozen, or low score')}
-                className="flex flex-col justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3.5 sm:p-4 text-left transition-colors hover:border-indigo-300 dark:hover:border-indigo-500/40 cursor-pointer"
-              >
-                <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--fg-secondary)]">
-                  <span className="h-2 w-2 rounded-full bg-rose-700 dark:bg-rose-400" />
-                  <span>{t('异常', 'Errors')}</span>
-                </div>
-                <div className="mt-2 flex items-baseline gap-1.5">
-                  <span className="font-mono text-2xl sm:text-3xl font-bold text-[var(--fg-primary)]">
-                    {stats.badCandidateCount}
-                  </span>
-                  {s.dropped_count > 0 && (
-                    <span className="text-[11px] font-medium text-[var(--fg-muted)]">{t(`已删 ${s.dropped_count}`, `${s.dropped_count} dropped`)}</span>
-                  )}
-                </div>
-              </button>
-            </section>
-
-            {/* Refined Engineering Matrix Grid (Crisp Hairline Cells + Restrained Dot, ZERO Toy Blocks!) */}
-            <section className="flex-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-4 shadow-2xs flex flex-col justify-between gap-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-sm font-bold text-[var(--fg-primary)]">{t('全集健康色块图', 'Episode Health Matrix')}</h3>
-                {stats.issueBreakdown.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {stats.issueBreakdown.slice(0, 3).map((item) => (
-                      <span
-                        key={item.rule}
-                        className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-0.5 text-[11px] text-[var(--fg-secondary)]"
-                      >
-                        <span
-                          className={cn(
-                            'h-1.5 w-1.5 rounded-full',
-                            item.severity === 'error' ? 'bg-rose-700' : 'bg-amber-600',
-                          )}
-                        />
-                        <span>{getPlainRuleLabel(item.rule, item.label, lang)} {item.count}</span>
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <div
-                className={cn(
-                  'grid gap-1.5',
-                  session.episodes.length > 60
-                    ? 'grid-cols-8 sm:grid-cols-12 max-h-36 overflow-y-auto pr-1'
-                    : 'grid-cols-4 sm:grid-cols-6',
-                )}
-              >
-                {session.episodes.map((ep) => {
-                  const key = String(ep.episode_index);
-                  const isDropped = decisions[key] === 'drop';
-                  const isTrimmed = Boolean(trims[key]);
-                  const isBad = isEpisodeBadCandidate(ep, session.recipe);
-                  const isTrim = isEpisodeTrimCandidate(ep);
-                  const primaryLabel = ep.issues[0]
-                    ? getPlainRuleLabel(ep.issues[0].rule, ep.issues[0].label, lang)
-                    : t('健康', 'Healthy');
-
-                  let dotClass = 'bg-emerald-600 dark:bg-emerald-400';
-                  let cellClass =
-                    'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--fg-primary)] hover:border-indigo-400';
-                  if (isDropped) {
-                    dotClass = 'bg-slate-300 dark:bg-slate-600';
-                    cellClass =
-                      'border-transparent bg-[var(--bg-muted)]/60 text-[var(--fg-muted)] line-through opacity-50 hover:opacity-80';
-                  } else if (isBad) {
-                    dotClass = 'bg-rose-700 dark:bg-rose-400';
-                    cellClass =
-                      'border-rose-200 bg-rose-50/50 text-[var(--fg-primary)] hover:border-rose-400 dark:border-rose-500/30 dark:bg-rose-500/10';
-                  } else if (isTrim && !isTrimmed) {
-                    dotClass = 'bg-amber-600 dark:bg-amber-400';
-                    cellClass =
-                      'border-amber-200 bg-amber-50/50 text-[var(--fg-primary)] hover:border-amber-400 dark:border-amber-500/30 dark:bg-amber-500/10';
-                  } else if (isTrimmed) {
-                    dotClass = 'bg-indigo-600 dark:bg-indigo-400';
-                    cellClass =
-                      'border-indigo-200 bg-indigo-50/40 text-[var(--fg-primary)] hover:border-indigo-400 dark:border-indigo-500/30 dark:bg-indigo-500/10';
-                  } else if (ep.grade === 'warn') {
-                    dotClass = 'bg-amber-600 dark:bg-amber-400';
-                  }
-
-                  return (
-                    <button
-                      key={ep.episode_index}
-                      type="button"
-                      onClick={() => onOpenVideoReview('all', ep.episode_index)}
-                      title={t(
-                        `#${ep.episode_index} · ${ep.score} 分 · ${isDropped ? '已剔除' : isTrimmed ? '已裁剪' : primaryLabel}（点击看视频）`,
-                        `#${ep.episode_index} · ${ep.score}/100 · ${isDropped ? 'Dropped' : isTrimmed ? 'Trimmed' : primaryLabel} (click to inspect)`,
-                      )}
-                      className={cn(
-                        'flex h-8 items-center justify-center gap-1.5 rounded-lg border font-mono text-xs font-medium transition-all cursor-pointer',
-                        cellClass,
-                      )}
-                    >
-                      <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', dotClass)} />
-                      <span>#{ep.episode_index}</span>
-                      {isTrimmed && !isDropped && <Scissors className="h-2.5 w-2.5 text-indigo-600 dark:text-indigo-400" />}
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
+            <StepInspectEpisodeMatrix
+              session={session}
+              stats={stats}
+              onOpenVideoReview={onOpenVideoReview}
+            />
 
             {/* Compact Auto-Clean + Navigation Footer */}
             <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-4 shadow-2xs space-y-3.5">
@@ -597,7 +339,7 @@ export function StepInspectOverview({
               {confirmMassDrop && (
                 <div
                   role="alertdialog"
-                  aria-label="高比例剔除二次确认"
+                  aria-label={t('高比例剔除二次确认', 'Confirm mass episode drop')}
                   className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-900 dark:border-rose-500/40 dark:bg-rose-500/15 dark:text-rose-100"
                 >
                   <div className="space-y-0.5">
@@ -641,147 +383,13 @@ export function StepInspectOverview({
         </div>
 
         {/* BOTTOM FULL-WIDTH ROW (Fills 16:9 Widescreen Cleanly): Score Histogram + 17-Rule Live Board */}
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-          {/* Score Distribution Histogram (5 cols) */}
-          <section className="lg:col-span-5 flex flex-col justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-4 shadow-2xs">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 text-sm font-bold text-[var(--fg-primary)]">
-                <BarChart3 className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
-                <span>{t('质量分分布', 'Score Distribution')}</span>
-              </div>
-              <div className="flex items-center gap-3 text-[11px] text-[var(--fg-muted)]">
-                <span className="inline-flex items-center gap-1">
-                  <span className="h-2 w-2 rounded-xs bg-slate-200 dark:bg-slate-700" />
-                  <span>{t('清洗前', 'Before')}</span>
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <span className="h-2 w-2 rounded-xs bg-indigo-700 dark:bg-indigo-400" />
-                  <span>{t('当前', 'Current')}</span>
-                </span>
-              </div>
-            </div>
-
-            <div className="mt-4 grid h-32 grid-cols-5 items-end gap-2.5 pt-2">
-              {histogram.map((bucket) => {
-                const hBefore = Math.max(bucket.before > 0 ? 10 : 0, Math.round((bucket.before / histMax) * 100));
-                const hAfter = Math.max(bucket.after > 0 ? 10 : 0, Math.round((bucket.after / histMax) * 100));
-                const afterBarColor =
-                  bucket.tone === 'bad'
-                    ? 'bg-rose-700/85 dark:bg-rose-400/85'
-                    : bucket.tone === 'warn'
-                      ? 'bg-amber-600/85 dark:bg-amber-400/85'
-                      : 'bg-indigo-700 dark:bg-indigo-400';
-
-                return (
-                  <div
-                    key={bucket.label}
-                    className="flex h-full flex-col items-center justify-end gap-1.5"
-                    title={`${bucket.label} 分：清洗前 ${bucket.before} 条 → 当前 ${bucket.after} 条`}
-                  >
-                    <div className="font-mono text-[11px] font-semibold text-[var(--fg-primary)]">
-                      {bucket.after}
-                    </div>
-                    <div className="flex h-20 w-full items-end justify-center gap-1">
-                      <div
-                        style={{ height: `${hBefore}%` }}
-                        className="w-3 rounded-t-sm bg-slate-200 dark:bg-slate-700 transition-all duration-300"
-                      />
-                      <div
-                        style={{ height: `${hAfter}%` }}
-                        className={cn('w-3.5 rounded-t-sm transition-all duration-300', afterBarColor)}
-                      />
-                    </div>
-                    <div className="font-mono text-[10px] text-[var(--fg-muted)]">{bucket.label}</div>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
-
-          {/* 17-Rule Live Inspection Dashboard (7 cols) */}
-          <section className="lg:col-span-7 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-4 shadow-2xs space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 text-sm font-bold text-[var(--fg-primary)]">
-                <ShieldCheck className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
-                <span>{t('17 项质检规则实时状态', '17 Quality Checks Live Board')}</span>
-              </div>
-              <span className="font-mono text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-                {t(`${passedRulesCount}/17 通过`, `${passedRulesCount}/17 pass`)}
-              </span>
-            </div>
-
-            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 xl:grid-cols-4">
-              {ruleBoard.map((item) => {
-                const activeHit = item.hitAfter > 0;
-                const resolvedHit = item.hitBefore > 0 && item.hitAfter === 0;
-                const clickable = item.firstEpisodeIndex !== null;
-
-                return (
-                  <button
-                    key={item.rule}
-                    type="button"
-                    disabled={!clickable}
-                    onClick={() =>
-                      clickable && onOpenVideoReview('all', item.firstEpisodeIndex!)
-                    }
-                    title={
-                      activeHit
-                        ? t(
-                            `${item.shortLabel}：当前命中 ${item.hitAfter} 条（原 ${item.hitBefore} 条），点击跳至对应轨迹`,
-                            `${item.shortLabel}: ${item.hitAfter} active hits (${item.hitBefore} before) — click to inspect`,
-                          )
-                        : resolvedHit
-                          ? t(
-                              `${item.shortLabel}：原命中 ${item.hitBefore} 条，已通过清洗解决`,
-                              `${item.shortLabel}: ${item.hitBefore} resolved by curation`,
-                            )
-                          : t(`${item.shortLabel}：全部通过`, `${item.shortLabel}: all pass`)
-                    }
-                    className={cn(
-                      'flex items-center justify-between gap-1.5 rounded-lg border px-2.5 py-1.5 text-left text-xs transition-colors',
-                      clickable ? 'cursor-pointer hover:border-indigo-400' : 'cursor-default',
-                      activeHit
-                        ? item.severity === 'error'
-                          ? 'border-rose-200 bg-rose-50/50 text-[var(--fg-primary)] dark:border-rose-500/30 dark:bg-rose-500/10'
-                          : 'border-amber-200 bg-amber-50/50 text-[var(--fg-primary)] dark:border-amber-500/30 dark:bg-amber-500/10'
-                        : resolvedHit
-                          ? 'border-indigo-200/70 bg-indigo-50/40 text-[var(--fg-secondary)] dark:border-indigo-500/30 dark:bg-indigo-500/10'
-                          : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 text-[var(--fg-secondary)]',
-                    )}
-                  >
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      {activeHit ? (
-                        <span
-                          className={cn(
-                            'h-1.5 w-1.5 shrink-0 rounded-full',
-                            item.severity === 'error' ? 'bg-rose-700' : 'bg-amber-600',
-                          )}
-                        />
-                      ) : (
-                        <Check className="h-3 w-3 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                      )}
-                      <span className="truncate font-medium">{item.shortLabel}</span>
-                    </div>
-                    <span
-                      className={cn(
-                        'shrink-0 font-mono text-[11px]',
-                        activeHit
-                          ? item.severity === 'error'
-                            ? 'font-bold text-[var(--danger)]'
-                            : 'font-bold text-[var(--warn)]'
-                          : resolvedHit
-                            ? 'text-indigo-700 dark:text-indigo-300'
-                            : 'text-[var(--fg-muted)]',
-                      )}
-                    >
-                      {activeHit ? item.hitAfter : resolvedHit ? t('已清', 'Fixed') : '0'}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-        </div>
+        <StepInspectBottomPanels
+          histogram={histogram}
+          histMax={histMax}
+          ruleBoard={ruleBoard}
+          passedRulesCount={passedRulesCount}
+          onOpenVideoReview={onOpenVideoReview}
+        />
 
         {/* Layer-4 Dataset Distribution Insights (Task Balance, Channel Coverage, Near-Duplicates) */}
         <DatasetInsightsPanel

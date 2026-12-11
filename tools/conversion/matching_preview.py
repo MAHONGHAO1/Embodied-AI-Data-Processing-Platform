@@ -329,7 +329,7 @@ def build_preview(source: Path, output: Path) -> dict:
 
     assert_lerobot_compatibility()
     from lerobot_stats import patch_running_quantile_stats
-    from robodata.journal import UnitJournal, artifact_record
+    from unit_journal import UnitJournal, artifact_record
     patch_running_quantile_stats()
     if output.exists():
         if not output.is_dir():

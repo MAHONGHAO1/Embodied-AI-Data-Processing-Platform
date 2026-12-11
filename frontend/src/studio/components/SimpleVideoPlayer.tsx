@@ -3,6 +3,8 @@ import { Loader2, Maximize2, Minimize2, X } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { useI18n } from '../i18n';
 import type { StudioEpisodeDetail } from '../types';
+import { useStudioPlayback, safeSeekVideo } from '../useStudioPlayback';
+import { LatestFrameImage } from './LatestFrameImage';
 
 interface SimpleVideoPlayerProps {
   episode: StudioEpisodeDetail;
@@ -35,12 +37,8 @@ export function SimpleVideoPlayer({
   const [camErrors, setCamErrors] = useState<Record<string, string>>({});
   const [loadedCams, setLoadedCams] = useState<Record<string, boolean>>({});
   const videoRefs = useRef<Record<string, HTMLVideoElement | null>>({});
-  const lastFrameRef = useRef(currentFrame);
-  lastFrameRef.current = currentFrame;
-
-  const maxFrame = Math.max(0, episode.row_count - 1);
-  const effectiveIn = trim ? trim[0] : 0;
-  const effectiveOut = trim ? trim[1] : maxFrame;
+  const episodeIdxRef = useRef(episode.episode_index);
+  episodeIdxRef.current = episode.episode_index;
 
   useEffect(() => {
     setFallbackCams({});
@@ -54,117 +52,18 @@ export function SimpleVideoPlayer({
     }
   }, [episode.cameras, soloCamera]);
 
-  const targetTimeForFrame = (frame: number) => {
-    const clamped = Math.max(0, Math.min(maxFrame, frame));
-    const t0 = episode.timestamps[0] ?? 0;
-    const raw = episode.timestamps[clamped];
-    return Number.isFinite(raw) ? Math.max(0, raw - t0) : clamped / Math.max(fps, 1);
-  };
-
-  const clampCameraTime = (cam: { segment_start: number; segment_end: number | null }, relTime: number) => {
-    const rawTarget = cam.segment_start + relTime;
-    if (cam.segment_end != null && Number.isFinite(cam.segment_end)) {
-      const upper = Math.max(cam.segment_start, cam.segment_end - 0.5 / Math.max(fps, 1));
-      return Math.min(upper, rawTarget);
-    }
-    return rawTarget;
-  };
-
-  // Preload lookahead frames for lazy frame streams or PyAV fallback
-  useEffect(() => {
-    for (const cam of episode.cameras) {
-      if (cam.missing || camErrors[cam.name]) continue;
-      const baseFrameUrl =
-        cam.media_kind === 'frames'
-          ? cam.url
-          : fallbackCams[cam.name] && cam.fallback_frame_url
-            ? cam.fallback_frame_url
-            : null;
-      if (!baseFrameUrl) continue;
-      const lookahead = cam.media_kind === 'frames' ? 4 : 2;
-      for (let delta = 1; delta <= lookahead; delta++) {
-        const nextF = currentFrame + delta;
-        if (nextF > maxFrame) break;
-        const img = new Image();
-        img.src = `${baseFrameUrl}/${nextF}`;
-      }
-    }
-  }, [currentFrame, maxFrame, episode.cameras, fallbackCams, camErrors]);
-
-  // Sync video elements to currentFrame
-  useEffect(() => {
-    const relTime = targetTimeForFrame(currentFrame);
-    for (const cam of episode.cameras) {
-      if (cam.media_kind === 'frames') continue;
-      const el = videoRefs.current[cam.name];
-      if (!el || cam.missing) continue;
-      el.playbackRate = playbackRate;
-      const desired = clampCameraTime(cam, relTime);
-      if (!playing || Math.abs(el.currentTime - desired) > Math.max(0.14, (2.5 * playbackRate) / Math.max(fps, 1))) {
-        try {
-          if (el.readyState >= 1) el.currentTime = desired;
-        } catch {
-          // ignore pre-metadata seek
-        }
-      }
-    }
-  }, [currentFrame, episode.episode_index, episode.cameras, fps, playbackRate, playing]);
-
-  // Playback clock supporting 0.5x ~ 5x cleanly
-  useEffect(() => {
-    let startFrame = lastFrameRef.current;
-    if (playing && (startFrame < effectiveIn || startFrame > effectiveOut)) {
-      startFrame = effectiveIn;
-      onFrameChange(effectiveIn);
-    }
-    for (const cam of episode.cameras) {
-      if (cam.media_kind === 'frames') continue;
-      const el = videoRefs.current[cam.name];
-      if (!el || cam.missing) continue;
-      el.playbackRate = playbackRate;
-      if (playing) {
-        const desired = clampCameraTime(cam, targetTimeForFrame(startFrame));
-        if (Math.abs(el.currentTime - desired) > 0.18 && el.readyState >= 1) {
-          el.currentTime = desired;
-        }
-        el.play().catch(() => {});
-      } else {
-        el.pause();
-      }
-    }
-
-    if (!playing || maxFrame <= 0) return;
-
-    let rafId = 0;
-    let lastTs = performance.now();
-    let accFrame = startFrame;
-
-    const tick = (now: number) => {
-      const dt = Math.min(0.1, (now - lastTs) / 1000);
-      lastTs = now;
-      accFrame += dt * fps * playbackRate;
-      if (accFrame > effectiveOut) {
-        accFrame = effectiveIn;
-        const loopRel = targetTimeForFrame(effectiveIn);
-        for (const cam of episode.cameras) {
-          if (cam.media_kind === 'frames') continue;
-          const el = videoRefs.current[cam.name];
-          if (el && !cam.missing && el.readyState >= 1) {
-            el.currentTime = clampCameraTime(cam, loopRel);
-            if (el.paused || el.ended) el.play().catch(() => {});
-          }
-        }
-      }
-      const nextInt = Math.max(effectiveIn, Math.min(effectiveOut, Math.floor(accFrame)));
-      if (nextInt !== lastFrameRef.current) {
-        onFrameChange(nextInt);
-      }
-      rafId = requestAnimationFrame(tick);
-    };
-
-    rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
-  }, [playing, playbackRate, fps, effectiveIn, effectiveOut, maxFrame, episode.episode_index, episode.cameras]);
+  const { lastFrameRef, playingRef, effectiveIn, effectiveOut, targetTimeForFrame, clampCameraTime } = useStudioPlayback({
+    episode,
+    fps,
+    currentFrame,
+    playing,
+    playbackRate,
+    trim,
+    fallbackCams,
+    camErrors,
+    videoRefs,
+    onFrameChange,
+  });
 
   const visibleCameras = soloCamera
     ? episode.cameras.filter((c) => c.name === soloCamera)
@@ -230,26 +129,34 @@ export function SimpleVideoPlayer({
                 <span className="max-w-xs text-[11px] text-slate-300">{camErr}</span>
               </div>
             ) : cam.media_kind === 'frames' || isFallback ? (
-              <img
+              <LatestFrameImage
                 src={`${isFallback ? cam.fallback_frame_url : cam.url}/${currentFrame}`}
                 alt={cam.short_name}
+                resetKey={`${episode.episode_index}-${cam.name}-${isFallback ? 'fb' : 'raw'}`}
                 onLoad={() => setLoadedCams((prev) => (prev[cam.name] ? prev : { ...prev, [cam.name]: true }))}
-                onError={() => {
-                  const errUrl = `${isFallback ? cam.fallback_frame_url : cam.url}/${currentFrame}`;
+                onErrorUrl={(errUrl) => {
+                  const reqEp = episode.episode_index;
                   fetch(errUrl)
                     .then(async (r) => {
-                      if (r.ok) return;
-                      let msg = `解码失败 (HTTP ${r.status})`;
+                      if (r.ok || episodeIdxRef.current !== reqEp) return;
+                      let msg = t(`解码失败 (HTTP ${r.status})`, `Decode failed (HTTP ${r.status})`);
                       try {
                         const j = (await r.json()) as { detail?: string };
                         if (typeof j.detail === 'string' && j.detail) msg = j.detail;
                       } catch {
                         // non-json
                       }
-                      setCamErrors((prev) => ({ ...prev, [cam.name]: msg }));
+                      if (episodeIdxRef.current === reqEp) {
+                        setCamErrors((prev) => ({ ...prev, [cam.name]: msg }));
+                      }
                     })
                     .catch(() => {
-                      setCamErrors((prev) => ({ ...prev, [cam.name]: '无法连接后端视频帧流接口' }));
+                      if (episodeIdxRef.current === reqEp) {
+                        setCamErrors((prev) => ({
+                          ...prev,
+                          [cam.name]: t('无法连接后端视频帧流接口', 'Unable to reach backend frame stream API'),
+                        }));
+                      }
                     });
                 }}
                 className="h-full w-full object-contain select-none"
@@ -266,8 +173,11 @@ export function SimpleVideoPlayer({
                 preload="auto"
                 onLoadedMetadata={(e) => {
                   const el = e.currentTarget;
-                  el.playbackRate = playbackRate;
-                  el.currentTime = clampCameraTime(cam, targetTimeForFrame(lastFrameRef.current));
+                  el.playbackRate = Math.max(0.25, Math.min(16, playbackRate));
+                  safeSeekVideo(el, clampCameraTime(cam, targetTimeForFrame(lastFrameRef.current)));
+                  if (playingRef.current && effectiveOut > effectiveIn) {
+                    el.play().catch(() => {});
+                  }
                 }}
                 onLoadedData={() => setLoadedCams((prev) => ({ ...prev, [cam.name]: true }))}
                 onCanPlay={() => setLoadedCams((prev) => (prev[cam.name] ? prev : { ...prev, [cam.name]: true }))}
@@ -277,7 +187,7 @@ export function SimpleVideoPlayer({
                   } else {
                     setCamErrors((prev) => ({
                       ...prev,
-                      [cam.name]: `浏览器无法解码该路视频（编码：${cam.codec}）`,
+                      [cam.name]: t(`浏览器无法解码该路视频（编码：${cam.codec}）`, `Browser cannot decode this video stream (codec: ${cam.codec})`),
                     }));
                   }
                 }}

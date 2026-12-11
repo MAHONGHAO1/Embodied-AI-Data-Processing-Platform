@@ -274,18 +274,15 @@ def _compute_channel_coverage(
     }
 
 
-def _compute_duplicate_clusters(
-    active_eps: list[dict[str, Any]],
+def _collect_duplicate_curves(
+    candidates: list[dict[str, Any]],
     episodes_cache: dict[int, dict[str, Any]],
     trims: dict[str, Any],
     spike_repairs: dict[str, Any],
-) -> dict[str, Any]:
-    """Detect exact & near-duplicate trajectories via resampled normalized curve signatures."""
+) -> tuple[list[int], list[int], list[np.ndarray]]:
     ep_indices: list[int] = []
     lengths: list[int] = []
     raw_curves: list[np.ndarray] = []
-
-    candidates = active_eps[:_MAX_PAIRWISE_EPISODES]
     for ep in candidates:
         idx = int(ep["episode_index"])
         cached = episodes_cache.get(idx)
@@ -296,72 +293,22 @@ def _compute_duplicate_clusters(
         action = _effective_slice(a_mat, trim)
         state = _effective_slice(s_mat, trim)
         mat = action if (action is not None and action.shape[0] >= 4 and action.shape[1] > 0) else state
-        if mat is None or mat.shape[0] < 4 or mat.shape[1] == 0:
-            continue
-        if not np.isfinite(mat).all():
+        if mat is None or mat.shape[0] < 4 or mat.shape[1] == 0 or not np.isfinite(mat).all():
             continue
         n_rows = mat.shape[0]
         sample_idx = np.linspace(0, n_rows - 1, _SIGNATURE_POINTS).round().astype(int)
-        curve = mat[sample_idx, : min(_MAX_CHANNELS, mat.shape[1])].astype(np.float64, copy=False)
         ep_indices.append(idx)
         lengths.append(n_rows)
-        raw_curves.append(curve)
+        raw_curves.append(mat[sample_idx, : min(_MAX_CHANNELS, mat.shape[1])].astype(np.float64, copy=False))
+    return ep_indices, lengths, raw_curves
 
-    m = len(raw_curves)
-    if m < 2:
-        return {
-            "checked_episodes": m,
-            "capped": len(active_eps) > _MAX_PAIRWISE_EPISODES,
-            "exact_cluster_count": 0,
-            "near_cluster_count": 0,
-            "duplicate_episode_count": 0,
-            "redundant_episode_indices": [],
-            "clusters": [],
-        }
 
-    # Align common dimension cleanly across episodes
-    common_d = min(c.shape[1] for c in raw_curves)
-    curves = np.stack([c[:, :common_d] for c in raw_curves], axis=0)  # (M, K, D)
-
-    # Channel-wise standardization using dataset-wide spread (scale & unit invariant)
-    flat_all = curves.reshape(-1, common_d)
-    ch_mean = np.mean(flat_all, axis=0)
-    ch_std = np.std(flat_all, axis=0)
-    active_mask = ch_std > 1e-6
-    if not active_mask.any():
-        # Every episode has identical constant vectors -> all are exact duplicates!
-        return {
-            "checked_episodes": m,
-            "capped": len(active_eps) > _MAX_PAIRWISE_EPISODES,
-            "exact_cluster_count": 1,
-            "near_cluster_count": 0,
-            "duplicate_episode_count": m - 1,
-            "redundant_episode_indices": ep_indices[1:],
-            "clusters": [
-                {
-                    "cluster_id": 1,
-                    "kind": "exact_duplicate",
-                    "episodes": ep_indices,
-                    "similarity_pct": 100.0,
-                    "mean_rms_dist": 0.0,
-                }
-            ],
-        }
-
-    normed = (curves[:, :, active_mask] - ch_mean[active_mask]) / ch_std[active_mask]
-    sigs = normed.reshape(m, -1)  # (M, K * D_active)
-    sig_dim = float(sigs.shape[1])
-
-    # Pairwise squared Euclidean distance -> normalized RMS distance
-    sq_norms = np.sum(sigs * sigs, axis=1, keepdims=True)
-    dist_sq = np.maximum(0.0, sq_norms + sq_norms.T - 2.0 * (sigs @ sigs.T))
-    rms_mat = np.sqrt(dist_sq / max(1.0, sig_dim))
-
-    # Pairwise cosine similarity on mean-centered signatures
-    norms = np.sqrt(np.maximum(1e-12, sq_norms))
-    cos_mat = (sigs @ sigs.T) / (norms @ norms.T)
-
-    # Union-find clustering on pairs meeting exact or near-duplicate criteria
+def _cluster_duplicate_pairs(
+    m: int,
+    lengths: list[int],
+    rms_mat: np.ndarray,
+    cos_mat: np.ndarray,
+) -> tuple[dict[int, list[int]], dict[tuple[int, int], tuple[str, float]]]:
     parent = list(range(m))
 
     def find(x: int) -> int:
@@ -373,17 +320,13 @@ def _compute_duplicate_clusters(
     def union(a: int, b: int) -> None:
         ra, rb = find(a), find(b)
         if ra != rb:
-            if ra < rb:
-                parent[rb] = ra
-            else:
-                parent[ra] = rb
+            parent[max(ra, rb)] = min(ra, rb)
 
     pair_records: dict[tuple[int, int], tuple[str, float]] = {}
     for i in range(m):
         for j in range(i + 1, m):
             len_ratio = min(lengths[i], lengths[j]) / max(1, max(lengths[i], lengths[j]))
-            rms = float(rms_mat[i, j])
-            cos = float(cos_mat[i, j])
+            rms, cos = float(rms_mat[i, j]), float(cos_mat[i, j])
             if rms < 0.03 and cos > 0.998 and len_ratio >= 0.95:
                 union(i, j)
                 pair_records[(i, j)] = ("exact_duplicate", rms)
@@ -394,12 +337,19 @@ def _compute_duplicate_clusters(
     groups: dict[int, list[int]] = {}
     for i in range(m):
         groups.setdefault(find(i), []).append(i)
+    return groups, pair_records
 
+
+def _summarize_duplicate_groups(
+    groups: dict[int, list[int]],
+    ep_indices: list[int],
+    pair_records: dict[tuple[int, int], tuple[str, float]],
+    rms_mat: np.ndarray,
+) -> tuple[list[dict[str, Any]], int, int, list[int]]:
     clusters: list[dict[str, Any]] = []
     exact_clusters = 0
     near_clusters = 0
     redundant: list[int] = []
-
     for members in groups.values():
         if len(members) < 2:
             continue
@@ -408,45 +358,96 @@ def _compute_duplicate_clusters(
         for idx_a in range(len(members)):
             for idx_b in range(idx_a + 1, len(members)):
                 a, b = members[idx_a], members[idx_b]
-                key = (min(a, b), max(a, b))
-                if key in pair_records:
-                    kind_p, r_val = pair_records[key]
-                    member_rms.append(r_val)
-                    if kind_p != "exact_duplicate":
-                        has_near = True
+                rec = pair_records.get((min(a, b), max(a, b)))
+                if rec is not None:
+                    member_rms.append(rec[1])
+                    has_near = has_near or (rec[0] != "exact_duplicate")
                 else:
-                    member_rms.append(float(rms_mat[a, b]))
-                    if rms_mat[a, b] >= 0.03:
-                        has_near = True
-
+                    r_val = float(rms_mat[a, b])
+                    member_rms.append(r_val)
+                    has_near = has_near or (r_val >= 0.03)
         mean_rms = float(np.mean(member_rms)) if member_rms else 0.0
         kind = "near_duplicate" if has_near else "exact_duplicate"
         if kind == "exact_duplicate":
             exact_clusters += 1
         else:
             near_clusters += 1
-
-        # Map back to original episode indices sorted ascending (keep first, mark rest redundant)
         ep_ids = sorted(ep_indices[idx] for idx in members)
         redundant.extend(ep_ids[1:])
         sim_pct = round(max(0.0, min(100.0, 100.0 * math.exp(-mean_rms * 1.5))), 1)
-        clusters.append(
-            {
-                "cluster_id": len(clusters) + 1,
-                "kind": kind,
-                "episodes": ep_ids,
-                "similarity_pct": sim_pct,
-                "mean_rms_dist": round(mean_rms, 4),
-            }
-        )
-
+        clusters.append({
+            "cluster_id": len(clusters) + 1,
+            "kind": kind,
+            "episodes": ep_ids,
+            "similarity_pct": sim_pct,
+            "mean_rms_dist": round(mean_rms, 4),
+        })
     clusters.sort(key=lambda c: (0 if c["kind"] == "exact_duplicate" else 1, -len(c["episodes"]), c["mean_rms_dist"]))
     for rank, item in enumerate(clusters, start=1):
         item["cluster_id"] = rank
+    return clusters, exact_clusters, near_clusters, redundant
 
+
+def _compute_duplicate_clusters(
+    active_eps: list[dict[str, Any]],
+    episodes_cache: dict[int, dict[str, Any]],
+    trims: dict[str, Any],
+    spike_repairs: dict[str, Any],
+) -> dict[str, Any]:
+    """Detect exact & near-duplicate trajectories via resampled normalized curve signatures."""
+    ep_indices, lengths, raw_curves = _collect_duplicate_curves(
+        active_eps[:_MAX_PAIRWISE_EPISODES], episodes_cache, trims, spike_repairs
+    )
+    m = len(raw_curves)
+    capped = len(active_eps) > _MAX_PAIRWISE_EPISODES
+    if m < 2:
+        return {
+            "checked_episodes": m,
+            "capped": capped,
+            "exact_cluster_count": 0,
+            "near_cluster_count": 0,
+            "duplicate_episode_count": 0,
+            "redundant_episode_indices": [],
+            "clusters": [],
+        }
+
+    common_d = min(c.shape[1] for c in raw_curves)
+    curves = np.stack([c[:, :common_d] for c in raw_curves], axis=0)
+    flat_all = curves.reshape(-1, common_d)
+    ch_mean, ch_std = np.mean(flat_all, axis=0), np.std(flat_all, axis=0)
+    active_mask = ch_std > 1e-6
+    if not active_mask.any():
+        return {
+            "checked_episodes": m,
+            "capped": capped,
+            "exact_cluster_count": 1,
+            "near_cluster_count": 0,
+            "duplicate_episode_count": m - 1,
+            "redundant_episode_indices": ep_indices[1:],
+            "clusters": [{
+                "cluster_id": 1,
+                "kind": "exact_duplicate",
+                "episodes": ep_indices,
+                "similarity_pct": 100.0,
+                "mean_rms_dist": 0.0,
+            }],
+        }
+
+    normed = (curves[:, :, active_mask] - ch_mean[active_mask]) / ch_std[active_mask]
+    sigs = normed.reshape(m, -1)
+    sq_norms = np.sum(sigs * sigs, axis=1, keepdims=True)
+    dist_sq = np.maximum(0.0, sq_norms + sq_norms.T - 2.0 * (sigs @ sigs.T))
+    rms_mat = np.sqrt(dist_sq / max(1.0, float(sigs.shape[1])))
+    norms = np.sqrt(np.maximum(1e-12, sq_norms))
+    cos_mat = (sigs @ sigs.T) / (norms @ norms.T)
+
+    groups, pair_records = _cluster_duplicate_pairs(m, lengths, rms_mat, cos_mat)
+    clusters, exact_clusters, near_clusters, redundant = _summarize_duplicate_groups(
+        groups, ep_indices, pair_records, rms_mat
+    )
     return {
         "checked_episodes": m,
-        "capped": len(active_eps) > _MAX_PAIRWISE_EPISODES,
+        "capped": capped,
         "exact_cluster_count": exact_clusters,
         "near_cluster_count": near_clusters,
         "duplicate_episode_count": len(redundant),

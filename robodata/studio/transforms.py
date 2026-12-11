@@ -222,6 +222,100 @@ def transform_rgb_frame(
     return np.ascontiguousarray(np.asarray(img, dtype=np.uint8))
 
 
+def _iter_provider_rgb_frames(
+    cached: dict[str, Any],
+    cam: str,
+    t_in: int,
+    pick_idx: np.ndarray,
+    spec: dict[str, Any],
+    target_dims: tuple[int, int] | None,
+) -> Iterator[np.ndarray]:
+    prov = (cached.get("frame_providers") or {}).get(cam)
+    if prov is None:
+        raise RuntimeError(f"缺少相机 {cam} 的帧数据源")
+    for rel_i in pick_idx.tolist():
+        rgb = prov.get_rgb(int(t_in + rel_i))
+        yield transform_rgb_frame(rgb, spec, force_dims=target_dims)
+
+
+def _resolve_video_segment_bounds(cached: dict[str, Any], cam: str) -> tuple[Path, float, float | None]:
+    src_mp4 = Path(cached["camera_paths"][cam]).resolve()
+    seg = (cached.get("camera_segments") or {}).get(cam) or {}
+    src_from = _finite_float_or(seg.get("from_timestamp"), 0.0)
+    raw_to = seg.get("to_timestamp")
+    src_to: float | None = None
+    if raw_to is not None:
+        parsed_to = _finite_float_or(raw_to, -1.0)
+        if parsed_to > src_from:
+            src_to = parsed_to
+    return src_mp4, src_from, src_to
+
+
+def _open_and_seek_video(container: Any, start_s: float, src_fps: float) -> float:
+    vstream = container.streams.video[0]
+    vstream.thread_type = "AUTO"
+    tb = float(vstream.time_base) if vstream.time_base else (1.0 / max(src_fps, 1.0))
+    if start_s > 0.25:
+        try:
+            container.seek(int(start_s * 1_000_000), any_frame=False, backward=True)
+        except av.error.FFmpegError:
+            pass
+    return tb
+
+
+def _decode_video_targets(
+    container: Any,
+    *,
+    src_mp4: Path,
+    tb: float,
+    src_from: float,
+    src_to: float | None,
+    t_in: int,
+    t_out: int,
+    targets: list[int],
+    src_fps: float,
+    spec: dict[str, Any],
+    target_dims: tuple[int, int] | None,
+) -> Iterator[np.ndarray]:
+    max_local = max(targets)
+    cursor, n_targets = 0, len(targets)
+    last_rgb: np.ndarray | None = None
+    last_local = -1
+    for frame in container.decode(video=0):
+        if frame.pts is None:
+            continue
+        ts = float(frame.pts) * tb
+        if src_to is not None and ts > src_to + (1.5 / max(src_fps, 1.0)):
+            break
+        local_f = int(round((ts - src_from) * src_fps))
+        if local_f < t_in - 1:
+            continue
+        if local_f > max_local + 2:
+            break
+        cur_rgb: np.ndarray | None = None
+        while cursor < n_targets and targets[cursor] <= local_f:
+            if cur_rgb is None:
+                cur_rgb = transform_rgb_frame(frame.to_ndarray(format="rgb24"), spec, force_dims=target_dims)
+            use_prev = last_rgb is not None and abs(targets[cursor] - last_local) < abs(local_f - targets[cursor])
+            yield last_rgb if use_prev else cur_rgb
+            cursor += 1
+        if cursor >= n_targets:
+            break
+        if cur_rgb is None and local_f >= t_in:
+            cur_rgb = transform_rgb_frame(frame.to_ndarray(format="rgb24"), spec, force_dims=target_dims)
+        if cur_rgb is not None:
+            last_rgb, last_local = cur_rgb, local_f
+
+    if cursor == 0 and last_rgb is None:
+        raise RuntimeError(f"无法从视频 {src_mp4.name} 解码目标区间 [{t_in}, {t_out}] 的帧")
+    if cursor < n_targets:
+        missing = n_targets - cursor
+        if last_rgb is None or missing > 2:
+            raise RuntimeError(f"视频 {src_mp4.name} 在区间 [{t_in}, {t_out}] 帧数不足（缺 {missing} 帧）")
+        for _ in range(missing):
+            yield last_rgb
+
+
 def iter_episode_rgb_frames(
     *,
     cached: dict[str, Any],
@@ -238,79 +332,27 @@ def iter_episode_rgb_frames(
     if pick_idx.size == 0:
         return
     if media_kind == "frames":
-        prov = (cached.get("frame_providers") or {}).get(cam)
-        if prov is None:
-            raise RuntimeError(f"缺少相机 {cam} 的帧数据源")
-        for rel_i in pick_idx.tolist():
-            rgb = prov.get_rgb(int(t_in + rel_i))
-            yield transform_rgb_frame(rgb, spec, force_dims=target_dims)
+        yield from _iter_provider_rgb_frames(cached, cam, t_in, pick_idx, spec, target_dims)
         return
 
-    src_mp4 = Path(cached["camera_paths"][cam]).resolve()
-    seg = (cached.get("camera_segments") or {}).get(cam) or {}
-    src_from = _finite_float_or(seg.get("from_timestamp"), 0.0)
-    raw_to = seg.get("to_timestamp")
-    src_to: float | None = None
-    if raw_to is not None:
-        parsed_to = _finite_float_or(raw_to, -1.0)
-        if parsed_to > src_from:
-            src_to = parsed_to
+    src_mp4, src_from, src_to = _resolve_video_segment_bounds(cached, cam)
     targets = [int(t_in + i) for i in pick_idx.tolist()]
-    max_local = max(targets)
     start_s = max(0.0, src_from + (t_in / max(src_fps, 1.0)) - 0.1)
-
     with av.open(str(src_mp4)) as container:
-        vstream = container.streams.video[0]
-        vstream.thread_type = "AUTO"
-        tb = float(vstream.time_base) if vstream.time_base else (1.0 / max(src_fps, 1.0))
-        if start_s > 0.25:
-            try:
-                container.seek(int(start_s * 1_000_000), any_frame=False, backward=True)
-            except av.error.FFmpegError:
-                pass
-
-        cursor = 0
-        n_targets = len(targets)
-        last_rgb: np.ndarray | None = None
-        last_local = -1
-        for frame in container.decode(video=0):
-            if frame.pts is None:
-                continue
-            ts = float(frame.pts) * tb
-            if src_to is not None and ts > src_to + (1.5 / max(src_fps, 1.0)):
-                break
-            local_f = int(round((ts - src_from) * src_fps))
-            if local_f < t_in - 1:
-                continue
-            if local_f > max_local + 2:
-                break
-            cur_rgb: np.ndarray | None = None
-            # Emit any targets at or before local_f using closest decoded frame
-            while cursor < n_targets and targets[cursor] <= local_f:
-                if cur_rgb is None:
-                    cur_rgb = transform_rgb_frame(frame.to_ndarray(format="rgb24"), spec, force_dims=target_dims)
-                if last_rgb is not None and abs(targets[cursor] - last_local) < abs(local_f - targets[cursor]):
-                    yield last_rgb
-                else:
-                    yield cur_rgb
-                cursor += 1
-            if cursor >= n_targets:
-                break
-            if cur_rgb is None and local_f >= t_in:
-                cur_rgb = transform_rgb_frame(frame.to_ndarray(format="rgb24"), spec, force_dims=target_dims)
-            if cur_rgb is not None:
-                last_rgb = cur_rgb
-                last_local = local_f
-
-        if cursor == 0 and last_rgb is None:
-            raise RuntimeError(f"无法从视频 {src_mp4.name} 解码目标区间 [{t_in}, {t_out}] 的帧")
-        if cursor < n_targets:
-            missing = n_targets - cursor
-            if last_rgb is None or missing > 2:
-                raise RuntimeError(f"视频 {src_mp4.name} 在区间 [{t_in}, {t_out}] 帧数不足（缺 {missing} 帧）")
-            while cursor < n_targets:
-                yield last_rgb
-                cursor += 1
+        tb = _open_and_seek_video(container, start_s, src_fps)
+        yield from _decode_video_targets(
+            container,
+            src_mp4=src_mp4,
+            tb=tb,
+            src_from=src_from,
+            src_to=src_to,
+            t_in=t_in,
+            t_out=t_out,
+            targets=targets,
+            src_fps=src_fps,
+            spec=spec,
+            target_dims=target_dims,
+        )
 
 
 def build_hf_upload_command(output_dir: Path, hf_endpoint: str = "") -> str:

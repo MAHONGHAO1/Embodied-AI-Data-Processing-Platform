@@ -1,32 +1,32 @@
 # RoboData
 
-开训前，先在本地把机器人遥操数据看一遍、修一修、裁干净，再安全导出。
+Inspect, repair, trim, and merge robot teleoperation datasets locally before burning GPU time on training.
 
-**中文（默认）** | [English](README.en.md)
+**English (Default)** | [简体中文](README.zh-CN.md)
 
 [![CI](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/actions/workflows/tests.yml/badge.svg)](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/actions/workflows/tests.yml)
 [![PyPI](https://img.shields.io/pypi/v/robodata-workbench.svg)](https://pypi.org/project/robodata-workbench/)
 [![Python 3.10–3.12](https://img.shields.io/badge/python-3.10--3.12-blue.svg)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![展示页](https://img.shields.io/badge/page-mahonghao1.github.io%2Frobodata-1677ff.svg)](https://mahonghao1.github.io/robodata/)
+[![Live Page](https://img.shields.io/badge/page-mahonghao1.github.io%2Frobodata-1677ff.svg)](https://mahonghao1.github.io/robodata/)
 
-- **策略收益（有公平删数据对照）**：3D 双臂 ALOHA 官方 `ACTPolicy` 3 随机种子实测，零标注自动修复把峰值成功率从 **`20.0%` 拉到 `48.0%`**（`2.40×`，`p = 9.61e-8`）；对比“有问题直接整条删”（`42.0%`），3 个种子**每次峰值都高 `+6.0 pp`**，全检查点均值高 **`+8.3 pp`**（`N = 600`，`p = 4.64e-4`）。
-- **底层零依赖与性能**：不改原文件，纯 Python 读取 **LeRobot v2/v3、HuggingFace、HDF5、RLDS（免装 TF）、ROS 2 `.mcap`、ROS 1 `.bag`（免装 ROS 1 且可救残包）**；9 个公开 HF 集首屏全部 **`< 500 ms`**，`1,000` 条 / 10 万帧加载 `1.43 s`、`+38.3 MB` 内存。
-- **开箱交付（`v2.0.1`）**：单条 `pip install` 内置编译好的中英双语工作台、3D 末端/PCA 轨迹、Turbo/Inferno 深度伪彩、资产库血缘与可选 VLM 助手（无 Key 完全离线）。
+- **Policy gain (tested against fair drop-only):** Across 3 seeds of official LeRobot `ACTPolicy` on 3D ALOHA, zero-label repair raised peak transfer from **`20.0%` to `48.0%`** (`2.40×`, `p = 9.61e-8`), beat dropping faulty episodes (`42.0%`) by **`+6.0 pp` on every seed** at peak, and led by **`+8.3 pp`** across all 5k–20k checkpoints (`N = 600`, `p = 4.64e-4`).
+- **Zero heavy runtimes, fast read-only open:** Pure-Python readers for **LeRobot v2/v3, HuggingFace repos, HDF5, RLDS (no TensorFlow), ROS 2 `.mcap`, and ROS 1 `.bag` (no ROS 1; recovers unindexed crashed bags)**. Opened 9 public HF sets in **`< 500 ms`** each; `1,000` episodes / 100k frames loaded in `1.43 s` (`+38.3 MB` RSS).
+- **Single-command local delivery (`v2.1.0`):** One `pip install` bundles the streamlined `EN / 中文` browser Studio (~890 KB dist, smooth 4×/5× multi-cam playback & scrubbing, 3D EEF/PCA trajectory canvas, Turbo/Inferno depth colormaps, local asset lineage catalog, and an optional OpenAI-compatible VLM helper that works offline without a key).
 
-![3D 双臂 ALOHA 同场景 2×2 闭环对比（保留位姿 #1042）](docs/assets/aloha-3d-2x2-eval1042.gif)
-*保留场景 `#1042` 同位姿闭环对比：上排原始脏数据（Arm A）与有问题直接删（Arm D）双双失败；下排 RoboData 自动修复（Arm B）与纯净上限（Arm C）顺利完成双臂交接。*
+![Same-seed 3D ALOHA 2x2 closed-loop comparison on held-out pose #1042](docs/assets/aloha-3d-2x2-eval1042.gif)
+*Held-out pose `#1042` rollout: top row raw dirty (Arm A) and drop-only (Arm D) both fail mid-task; bottom row RoboData auto-rescue (Arm B) and clean ceiling (Arm C) finish the full bimanual transfer.*
 
 ```bash
 pip install "robodata-workbench[all]"
-robodata open demo             # 离线打开内置 2.16 MB 真实 SO-101 双摄样本
-robodata open /path/to/data    # 只读打开你自己的目录，绝不改源文件
+robodata open demo             # opens a bundled 2.16 MB real SO-101 sample offline
+robodata open /path/to/data    # opens your local folder read-only (never edits source files)
 ```
 
 <details>
-<summary>多天合并命令、精简安装与干净升级</summary>
+<summary>Safe merge snippet, optional installs &amp; clean upgrade</summary>
 
-安全合并不同天采的 LeRobot 数据（规避 `lerobot#5576`、`#3177` 时间戳报错）：
+Merge multi-day LeRobot captures without hitting `lerobot#5576` / `#3177` timestamp errors:
 
 ```bash
 robodata merge ./day1_am ./day2_pm -o ./merged_v3 \
@@ -34,156 +34,144 @@ robodata merge ./day1_am ./day2_pm -o ./merged_v3 \
   --min-frames 16 --val-ratio 0.1
 ```
 
-- `pip install robodata-workbench` — 只装命令行质检
-- `pip install "robodata-workbench[web]"` — 命令行 + 网页工作台（无需 Node.js）
-- `pip install "robodata-workbench[formats]"` — 额外加上纯 Python `h5py`、`mcap`、`mcap-ros2-support`
-- `pip install --upgrade --force-reinstall --no-cache-dir "robodata-workbench[all]"` — 干净升级（自动清旧缓存，绝不动 `exports/`）
+- `pip install robodata-workbench` — CLI checks only
+- `pip install "robodata-workbench[web]"` — CLI + browser UI (no Node.js needed)
+- `pip install "robodata-workbench[formats]"` — adds pure-Python `h5py`, `mcap`, and `mcap-ros2-support`
+- `pip install --upgrade --force-reinstall --no-cache-dir "robodata-workbench[all]"` — clean upgrade (keeps `exports/` untouched and clears stale caches)
 
 </details>
 
 ---
 
-## 一、策略闭环实证：「能修则修」比「直接全删」强多少？
+## 1. Benchmarks: Does repairing actually beat dropping bad episodes?
 
-真干活时大家最常问的不是“洗数据有没有用”，而是：**把带毛刺、缺尾帧的轨迹直接删掉不省事吗，干嘛费劲修？**
+The fair engineering question isn't "is dirty data bad?" — it's **why repair spikes and tail-frame shortfalls instead of just deleting every noisy episode?**
 
-为了正面回答这个问题，我们在云端加了**公平删数据对照组（Arm D）**——和 RoboData 一样裁掉头尾发呆帧，但凡遇到单帧毛刺、相机尾差或硬故障，一律整条删掉不挽救。所有策略均为 **HuggingFace 官方原版 LeRobot**（`ACTPolicy` / `DiffusionPolicy`），清洗过程**零真值故障标签**（以下 3 赛道基于 `v1.6.1` 跑完，对应 17 条规则与修复逻辑与 `v2.0.1` 一致）。
+We included a **Fair Drop-Only baseline (Arm D)** that trims the exact same idle regions and simply drops every episode with a spike, camera tail mismatch, or hard fault. All models below are **unmodified official HuggingFace LeRobot** policies (`ACTPolicy` / `DiffusionPolicy`), curated with **zero ground-truth labels** (the 3 tracks below ran on `v1.6.1`, sharing the same 17 deterministic rules and batch rescue actions shipped in `v2.1.0`).
 
-### 1. 3D 双臂 ALOHA — 3 随机种子（`ACTPolicy`，`480×640`，NVIDIA L4）
+### 3D Bimanual ALOHA — 3 Seeds (`ACTPolicy`, `480×640`, NVIDIA L4)
 
-3 个独立种子（`42 / 102 / 202`）× 4 组 × `20,000` 步，每 `5k` 步在 **50 个固定 3D 位姿**上跑闭环（每组每节点 `150` 条、全 `5k–20k` 共 `600` 条评估）。零标注坏片检出 **`100% F1`**（`16/16`，`0` 误删），`36.8 秒` 救回 `8/8` 条毛刺和 `6/6` 条尾帧失配轨迹。
+3 seeds (`42, 102, 202`) × 4 arms × `20,000` steps, evaluated every 5k steps on **50 fixed 3D cube poses** (`N = 150` rollouts/arm/checkpoint; `N = 600` across 5k–20k). Zero-label unrecoverable fault detection hit **`100% F1`** (`16/16`, `0` false positives) and rescued `8/8` spikes + `6/6` tail shortfalls in `36.8 s`.
 
-| 对照组 | 训练轨迹 | 峰值完整成功率 (`5k–20k`) | 三个种子明细 (`42 / 102 / 202`) | 全节点均值 (`N=600`) | 10k 步对比 | 动作抖动 RMS ↓ |
-|---|---:|---:|:---:|---:|---:|---:|
-| **A · 原始脏数据** | 56 条 | 20.0% ± 3.5% | `22% / 22% / 16%` | 11.8% | 12.0% | 45.1 rad/s² |
-| **D · 有问题直接删** | 26 条 | 42.0% ± 10.0% | `42% / 32% / 52%` | 30.8% | 28.7% | 37.3 rad/s² |
-| **B · RoboData（能修则修）** | **40 条** | **48.0% ± 10.0%** | **`48% / 38% / 58%`** | **39.2%** | **42.0%** | **37.9 rad/s²** |
-| **C · 纯净上限** | 40 条 | 56.0% ± 12.0% | `56% / 44% / 68%` | 48.7% | 51.3% | 35.5 rad/s² |
+| Arm | Train Eps | Peak Full Transfer (5k–20k) | By Seed (`42 / 102 / 202`) | Avg 5k–20k (`N=600`) | Matched 10k | Action Accel RMS ↓ |
+| :--- | ---: | ---: | :---: | ---: | ---: | ---: |
+| **A · Raw dirty** | 56 | 20.0% ± 3.5% | `22% / 22% / 16%` | 11.8% | 12.0% | 45.1 rad/s² |
+| **D · Fair drop-only** | 26 | 42.0% ± 10.0% | `42% / 32% / 52%` | 30.8% | 28.7% | 37.3 rad/s² |
+| **B · RoboData (auto-rescue)** | **40** | **48.0% ± 10.0%** | **`48% / 38% / 58%`** | **39.2%** | **42.0%** | **37.9 rad/s²** |
+| **C · Clean ceiling** | 40 | 56.0% ± 12.0% | `56% / 44% / 68%` | 48.7% | 51.3% | 35.5 rad/s² |
 
-- **vs 脏数据（A）**：峰值 **`2.40×`**（`+28.0 pp`，Wilcoxon `p = 9.61e-8`），全节点均值 **`3.31×`**（`p = 3.54e-28`）。
-- **vs 直接删（D）**：3 个种子峰值**全部高出 `+6.0 pp`**（单看峰值 `N=150` 时 `p = 0.208`）；合看全部节点 `N=600` 显著领先 **`+8.3 pp`**（`p = 4.64e-4`），`10k` 步早期高 **`+13.3 pp`**（`p = 0.0039`）。
-- **vs 纯净上限（C）**：恢复了 **`85.7%`** 的纯净峰值表现（峰值 `p = 0.077`，无统计显著差距）。
+- **vs. Raw dirty:** `2.40×` peak (`+28.0 pp`, Wilcoxon `p = 9.61e-8`) and `3.31×` across all checkpoints (`p = 3.54e-28`).
+- **vs. Drop-only:** `+6.0 pp` on **all 3 seeds** at peak (`p = 0.208` at `N=150`), **`+8.3 pp` across 5k–20k** (`N=600`, `p = 4.64e-4`), and **`+13.3 pp` at 10k** (`p = 0.0039`).
+- **vs. Clean ceiling:** recovered **`85.7%`** of clean peak performance (`p = 0.077`, no statistically significant gap at peak).
 
-![3D 双臂 ALOHA 三种子学习曲线、峰值成功率与平滑度](docs/assets/aloha-3d-3seed-benchmark.png)
+![3-seed 3D Bimanual ALOHA learning curve, peak success, and smoothness](docs/assets/aloha-3d-3seed-benchmark.png)
 
-### 2. 2D PushT 与真机 6-DoF SO-101 补充验证
+### 2D PushT & Real 6-DoF SO-101
 
-- **2D PushT（官方 `DiffusionPolicy`，50 固定种子，20k 步，T4）**：零误删（`FP = 0`），救回 `45` 条毛刺 + `24` 条尾差。平均峰值覆盖率（IoU）在 `15k` 步达 **`69.3%`**（`20k` 步 `67.8%`，恢复纯净上限 `88.4%`），对比原始脏数据 `55.1% / 60.7%` 与直接删 `61.4% / 59.2%`，动作抖动也更低（`599.5` vs `616.3 / 660.5`）。
-- **真机 6-DoF SO-101（官方 `ACTPolicy`，`480×640` 双摄，8k 步，10 条未见真机轨迹）**：零标注 `93.3% F1`（`TP=14, FP=0, FN=2`），救回 `11` 条毛刺 + `6` 条尾差。在 **4 项真机指标上全胜直接删（Arm D）**（`L1 4.59° vs 4.80°`、`RMSE 7.67° vs 8.09°`、`p99 29.17° vs 31.27°`、加速度 `492.6 vs 504.2 deg/s²`）；比起脏数据，硬件最怕的极端跳变更低（`RMSE 7.67° vs 7.81°`、`p99 29.17° vs 30.58°`）。
-  > **一个值得记住的真机反直觉点**：只看开环均值 `L1` 时，脏数据（`4.40°`）看着和纯净组（`4.32°`）差不多——因为 `L1` 类似中位数，偶发尖峰会被大量正常帧稀释；但尖峰仍会暴露在 `RMSE / p99` 里，真放到闭环滚动（上面的 ALOHA）就会一路歪掉。
+- **2D PushT (official `DiffusionPolicy`, 50 fixed seeds, 20k steps, T4):** `0` false positives, rescuing `45` spikes and `24` tail shortfalls. Mean max IoU reached **`69.3%`** at 15k (`67.8%` at 20k, `88.4%` of clean ceiling) vs. `55.1% / 60.7%` raw and `61.4% / 59.2%` drop-only, with lower accel RMS (`599.5` vs `616.3 / 660.5`).
+- **Real 6-DoF SO-101 (official `ACTPolicy`, `480×640` dual-cam, 8k steps, 10 untouched episodes):** `93.3% F1` (`TP=14, FP=0, FN=2`), rescuing `11` spikes and `6` tail shortfalls. Beat **Drop-only on all 4 metrics** (`L1 4.59° vs 4.80°`, `RMSE 7.67° vs 8.09°`, `p99 29.17° vs 31.27°`, `accel 492.6 vs 504.2 deg/s²`) and lowered tail errors vs. **Raw dirty** (`RMSE 7.67° vs 7.81°`, `p99 29.17° vs 30.58°`).
+  > **Honest note:** Raw dirty data scored `4.40°` on open-loop mean `L1` (close to clean's `4.32°`), because L1 acts like a median and masks sparse spikes — the same outliers still show up in `RMSE / p99` and compound in closed-loop rollouts like ALOHA.
 
 <details>
-<summary>展开 PushT 与真机 SO-101 三联统计图</summary>
+<summary>Expand PushT &amp; real SO-101 3-panel charts</summary>
 
-![2D PushT 4 组 DiffusionPolicy 对比图](docs/assets/pusht-2d-benchmark.png)
+![2D PushT 4-arm DiffusionPolicy benchmark](docs/assets/pusht-2d-benchmark.png)
 
-![真机 SO-101 4 组 ACTPolicy 对比图](docs/assets/so101-real-benchmark.png)
+![Real SO-101 4-arm ACTPolicy benchmark](docs/assets/so101-real-benchmark.png)
 
 </details>
 
-> **关于“受控注噪 vs 真实原生脏数据”的口径说明**：官方仿真基准集发布前已被人工精挑干净（审计见下：`lerobot/pusht` 均分 `100.0`、`lerobot/aloha_sim_transfer_cube_human` 均分 `99.5`），所以闭环因果实验需要用受控故障注入；而官方真机集 `lerobot/svla_so101_pickplace`（均分 `90.2`）原生就带 `13.8%` 首尾发呆和 `3` 处单帧毛刺。我们已在同步补跑**零人工注噪**的 `svla_so101_pickplace` 原生清洗 3 种子双口径对比（活动动作段 + 整条原始段 + `stall ratio`），跑完后无论结果好坏都会如实更新到 [docs/BENCHMARKS_CLOUD.md](docs/BENCHMARKS_CLOUD.md)。
+> **Synthetic injection vs. native real faults:** Official simulation benchmarks are pre-curated before release (`lerobot/pusht` scores `100.0`, `lerobot/aloha_sim_transfer_cube_human` scores `99.5`), so controlled fault injection is required to measure closed-loop causality. Meanwhile, real `lerobot/svla_so101_pickplace` scores `90.2` natively (`13.8%` idle ends + `3` real single-frame spikes); a 3-seed zero-injection native cleaning check (reporting both active-motion and full untrimmed windows plus stall ratio) is tracked in [docs/BENCHMARKS_CLOUD.md](docs/BENCHMARKS_CLOUD.md).
 
-### 3. 四种格式 `640×480` 导出吞吐（Colab L4）
+### 4-format `640×480` export throughput (Colab L4)
 
-| 输入格式 | 吞吐速度 | 耗时 | 最大 PTS 漂移 | 官方 `LeRobotDataset` 回读 |
-|---|---:|---:|---:|:---:|
-| ALOHA HDF5（双摄） | 58.6 img/s | 13.66 s | 0.000 s | 通过（`len=400`） |
-| RLDS（`.tfrecord.gz`，免装 TF） | 50.3 img/s | 7.95 s | 0.000 s | 通过（`len=400`） |
-| ROS 2 `.mcap`（纯 Python） | 48.6 img/s | 8.22 s | 0.000 s | 通过（`len=400`） |
-| ROS 1 `.bag`（`bz2`，免装 ROS 1） | 62.1 img/s | 6.44 s | 0.000 s | 通过（`len=400`） |
+| Input format | Throughput | Wall time | Max PTS drift | `LeRobotDataset` readback |
+| :--- | ---: | ---: | ---: | :---: |
+| ALOHA HDF5 (dual-cam) | 58.6 img/s | 13.66 s | 0.000 s | Pass (`len=400`) |
+| RLDS (`.tfrecord.gz`, no TF) | 50.3 img/s | 7.95 s | 0.000 s | Pass (`len=400`) |
+| ROS 2 `.mcap` (pure Python) | 48.6 img/s | 8.22 s | 0.000 s | Pass (`len=400`) |
+| ROS 1 `.bag` (`bz2`, no ROS 1) | 62.1 img/s | 6.44 s | 0.000 s | Pass (`len=400`) |
 
-**完整数据与一键复现：** [完整统计与置信区间](docs/BENCHMARKS_CLOUD.md) · [![Open ALOHA Notebook](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/blob/main/notebooks/colab_01_aloha_and_export_bench.ipynb) · [PushT Notebook](https://colab.research.google.com/github/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/blob/main/notebooks/colab_02_pusht_diffusion.ipynb) · [SO-101 Notebook](https://colab.research.google.com/github/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/blob/main/notebooks/colab_03_so101_real_vla.ipynb)
+**Reproduce it:** [Full stats & CIs](docs/BENCHMARKS_CLOUD.md) · [![Open ALOHA Notebook](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/blob/main/notebooks/colab_01_aloha_and_export_bench.ipynb) · [PushT notebook](https://colab.research.google.com/github/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/blob/main/notebooks/colab_02_pusht_diffusion.ipynb) · [SO-101 notebook](https://colab.research.google.com/github/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/blob/main/notebooks/colab_03_so101_real_vla.ipynb)
 
 ---
 
-## 二、底层工程设计取舍：为什么这样写？
+## 2. Engineering design tradeoffs
 
-不做“为了支持一个格式就塞 2 GB 依赖”的堆料工具，核心链路分成快慢两阶段，所有读取严格只读不碰源文件：
+RoboData splits inspection into a fast columnar pass and an async video pass, keeping source files strictly read-only:
 
 ```mermaid
 flowchart LR
-    IN["6 格式只读源: LeRobot / HF / HDF5 / RLDS / MCAP / ROS1 bag"]
-    S1["Stage-1 列式扫描: PyArrow + NumPy, 首屏 < 500 ms"]
-    S2["Stage-2 异步视频深检: 线程池 + PyAV + SSE 流式推送"]
-    Q["4 层质检与无损修复: 17 项规则 / 成败初筛 / 单帧插值 / 尾差对齐"]
-    OUT["安全交付: safe_sharded 合并 / LeRobot v3·v2.1·HDF5 / stats.json / 血缘"]
+    IN["6 read-only inputs: LeRobot / HF / HDF5 / RLDS / MCAP / ROS1 bag"]
+    S1["Stage-1 columnar scan: PyArrow + NumPy, open < 500 ms"]
+    S2["Stage-2 async video scan: ThreadPool + PyAV + SSE"]
+    Q["4-layer triage & repair: 17 rules / outcome heuristics / spike patch / tail align"]
+    OUT["Verified output: safe_sharded merge / v3·v2.1·HDF5 / stats.json / lineage"]
     IN --> S1 --> Q
     IN --> S2 --> Q
     Q --> OUT
 ```
 
-下面 6 个决策都是真被产线数采文件坑过之后定下来的，点右侧可直接看对应源码：
-
-| 工程问题 | 常见简单做法的坑 | RoboData 的做法与结果 | 源码 |
-|---|---|---|---|
-| **单帧编码器毛刺** | 拿全序列 `p95` 当阈值，短轨迹（如 8 帧）会被毛刺自己抬高基线导致漏检；长段硬插会捏造不存在的物理动作 | 先**遮蔽双边脉冲候选**再估每通道中位步长；**只对孤立单帧跳回**做邻域线性插值，连续异常段只标不插 | [spike_repair.py](robodata/studio/spike_repair.py) |
-| **合法但“抓失败”** | 只查 NaN/丢帧会全放行；若让规则直接自动删，容易误杀合理的多模态动作 | 第 3 层同任务群体统计初筛（`<38%` 中位时长、`≥65%` 同类动夹爪而本条未动、尾段 `25%` 反复重抓、`>4 MAD` 终点偏离），**只置顶不自动删** | [outcome_triage.py](robodata/studio/outcome_triage.py) |
-| **多天合并报错** | 粗暴拼接异构 `time_base`（`1/15360` vs `1/90000`）MP4 写歪接缝 PTS（`lerobot#5576`），叠加浮点 `from_timestamp` 触发 `FrameTimestampError`（`#3177`） | 默认 **`safe_sharded` 独立分片硬链接**（零拷贝不重编码），同步做跨源相机名映射（`#2326`）并重算完整 `meta/stats.json` | [merge.py](robodata/studio/merge.py) |
-| **异构格式依赖爆炸** | 为看一眼数据给算法机装 2 GB TensorFlow 或整套 ROS 1 Noetic，把 CUDA 环境搅乱 | 纯 Python 直接解 TFRecord / `Example` 线协议与 `#ROSBAG V2.0` chunk 头，并支持顺序扫描抢救 `Ctrl+C` 未封尾的 `.bag` 残包 | [ros1_bag_loader.py](robodata/studio/ros1_bag_loader.py) · [rlds_loader.py](robodata/studio/rlds_loader.py) |
-| **大数据集打开卡顿** | 启动即全量解码 MP4，几百条轨迹要干等几分钟 | Stage-1 仅列式读元数据与 Parquet（9 个 HF 集全部 `<500 ms`，`1,000` 条 / 10 万帧 `1.43 s`、`+38.3 MB` RSS、切集 `0.12 ms`）；视频深检走后台 SSE | [deep_scan.py](robodata/studio/deep_scan.py) · [公开集审计](docs/PUBLIC_STUDIO_AUDIT.md) |
-| **3D 预览与 VLM 成本** | 引入 Three.js / 各家重型 VLM SDK 体积膨胀；逐帧送图 Token 爆炸且断网废掉 | 自绘 Canvas 3D 末端 / SVD-PCA 投影 + 纯 NumPy Turbo/Inferno 伪彩；VLM 走 OpenAI 兼容 REST（HTTPS + DNS/SSRF 校验 + `1 MiB` 响应上限），4 关键帧拼 `640×480` 四宫格省约 75% 图片 Token，无 Key 自动降级离线规则 | [spatial_viz.py](robodata/studio/spatial_viz.py) · [vlm_engine.py](robodata/studio/vlm_engine.py) |
+| Problem | Naive pitfall | What RoboData does instead | Code |
+| :--- | :--- | :--- | :--- |
+| **1-frame encoder spikes** | Full-sequence `p95` inflates itself on short episodes (e.g., 8 frames) and misses spikes; interpolating multi-frame faults fabricates physics | Excludes bilateral impulse candidates **before** estimating the per-channel median step; linearly interpolates **only isolated single-frame spikes**, flagging longer faults | [spike_repair.py](robodata/studio/spike_repair.py) |
+| **Valid logs, failed grasps** | Integrity checks pass every structurally valid recording; auto-dropping on heuristics kills valid multimodal motions | Layer-3 peer statistics (`<38%` median length, `≥65%` peer gripper actuation with zero movement here, rapid final-25% re-grasps, `>4 MAD` terminal pose) — **ranks high, never auto-drops** | [outcome_triage.py](robodata/studio/outcome_triage.py) |
+| **Multi-day merge crashes** | Concatenating MP4s with mixed `time_base` (`1/15360` vs `1/90000`) skews boundary PTS (`lerobot#5576`) and triggers `FrameTimestampError` (`#3177`) | Defaults to **`safe_sharded` hardlinked shards** (zero-copy, no re-encode), remaps camera keys (`#2326`), and recomputes fresh `meta/stats.json` | [merge.py](robodata/studio/merge.py) |
+| **Heavy format runtimes** | Pulling 2 GB TensorFlow or ROS 1 Noetic breaks pinned CUDA training boxes | Pure-Python TFRecord / `Example` wire reader and `#ROSBAG V2.0` chunk parser, including sequential recovery of unindexed `Ctrl+C` crashed `.bag` files | [ros1_bag_loader.py](robodata/studio/ros1_bag_loader.py) · [rlds_loader.py](robodata/studio/rlds_loader.py) |
+| **4×/5× multi-cam stalls** | Mutating `<img src>` every 16ms aborts in-flight frames and saturates HTTP/1.1's 6-socket pool; hammering `<video>.currentTime` locks hardware decoders | Single-channel offscreen image loader (`LatestFrameImage`) with automatic frame skipping, same-file multi-cam HDF5 cache warmup, and `!seeking` + 350ms cooldown video sync | [LatestFrameImage.tsx](frontend/src/studio/components/LatestFrameImage.tsx) · [useStudioPlayback.ts](frontend/src/studio/useStudioPlayback.ts) |
+| **3D view & VLM bloat** | Three.js / vendor VLM SDKs inflate bundles; per-frame prompting burns tokens and breaks offline | Offscreen-cached Canvas 3D EEF / SVD-PCA + pure-NumPy Turbo/Inferno LUTs; OpenAI-compatible REST VLM (HTTPS + SSRF guard) with 4-frame `640×480` 2×2 montages (~75% fewer tokens) and offline fallback | [spatial_viz.py](robodata/studio/spatial_viz.py) · [vlm_engine.py](robodata/studio/vlm_engine.py) |
 
 ---
 
-## 三、`v2.0.1` 实际界面与交付边界
+## 3. Studio screenshots & scope (`v2.1.0`)
 
-以下三张图均直接截取自 PyPI 已发布的 **`robodata-workbench==2.0.1`**（离线打开内置 2.16 MB 真实 SO-101 样本，零修图）：
+Captured from RoboData Studio on the bundled 2.16 MB real SO-101 sample (`EN` and `中文` switch cleanly in-app; `v2.1.0` further streamlines the top bar into a unified **Toolbox** menu and 2-tier **General / Advanced** settings while cutting `12,000+` lines of legacy code and 90% of frontend dist bloat):
 
-**1. 专业模式：双摄同步 + `uPlot` 6 轴波形 + 3D PCA 轨迹 + Turbo 深度伪彩（顶栏实测首屏 `113 ms`）**
-![RoboData v2.0.1 专业模式、3D PCA 轨迹与 Turbo 伪彩](docs/assets/studio-v201-pro-3d.png)
+**1. Pro Mode — synced dual cameras, 6-DoF `uPlot` waveforms, `@101f` spike marker, 3D PCA trajectory & Turbo colormap (`113 ms` initial open)**
+![RoboData Pro Mode with 3D PCA trajectory and Turbo colormap](docs/assets/studio-v201-pro-3d.png)
 
-**2. 4 步引导体检总览：默认勾选「裁剪发呆 + 修复飞点」、不勾选「剔除异常」，防手滑误删**
-![RoboData v2.0.1 体检总览与 17 项规则实时状态](docs/assets/studio-v201-overview.png)
+**2. Guided inspect overview — auto-trim & spike repair enabled by default; mass-drop left unchecked**
+![RoboData guided overview and 17-rule status board](docs/assets/studio-v201-overview.png)
 
-**3. 可插拔 VLM 助手（`v2.0`）：支持接 Ollama / vLLM / Qwen-VL / Gemini，不配 API Key 时自动退回离线运动学复核与语义检索**
-![RoboData v2.0.1 VLM 助手离线运动学降级模式](docs/assets/studio-v201-vlm-triage.png)
+**3. Pluggable VLM helper — works with Ollama / vLLM / Qwen-VL / Gemini, or falls back offline with no API key**
+![RoboData VLM assistant in offline kinematic fallback mode](docs/assets/studio-v201-vlm-triage.png)
 
 <details>
-<summary>查看 10 秒操作动态录屏 GIF</summary>
+<summary>10-second animated English workflow GIF</summary>
 
-![RoboData Studio 操作录屏](docs/assets/studio-demo-v13.gif)
+![RoboData Studio English demo workflow](docs/assets/studio-demo-en.gif)
 
 </details>
 
-### 跟常见做法的对比
+| | Ad-hoc scripts | LeRobot CLI | Cloud platforms | **RoboData (MIT)** |
+| :--- | :--- | :--- | :--- | :--- |
+| Data location | Local | Local | Uploaded to cloud | **Local, read-only on source** |
+| Formats | One-off per format | LeRobot only | Vendor-specific | **LeRobot v2/v3, HF, HDF5, RLDS, MCAP, ROS 1 bag** |
+| Review & repair | Manual spot checks | Schema checks | Web player | **17 rules + spike/tail rescue + 3D view + optional VLM** |
+| Merge & export | Fragile concat | Can hit `#5576/#3177` | Platform export | **`safe_sharded` merge + v3.0 / v2.1 / HDF5 + batch queue** |
 
-| | 自己写脚本 | LeRobot 原生 CLI | 商业云平台 | **RoboData（MIT）** |
-|---|---|---|---|---|
-| 数据放哪 | 本地 | 本地 | 要传云端 | **本地，绝不改源文件** |
-| 支持格式 | 用一个写一个 | 仅 LeRobot | 看平台支持 | **LeRobot v2/v3、HF、HDF5、RLDS、MCAP、ROS 1 bag** |
-| 看片与修复 | 人工抽查 | 基础校验 | 网页播放 | **17 项规则 + 毛刺/尾差挽救 + 3D 轨迹 + 可选 VLM** |
-| 导出与合并 | 容易写歪 | 易踩 `#5576/#3177` | 平台导出 | **`safe_sharded` 合并 + v3.0 / v2.1 / ALOHA HDF5 + 变换队列** |
+**Limits:** Single-machine local tool with no hosted multi-user backend (share `recipe.json`, local/NAS catalog folders, or exported packs across teammates). Tested on **Python 3.10–3.12** across Windows, macOS (Apple Silicon), and Ubuntu.
 
-**坦诚说边界**：定位是单机本地工具，没有多人协作的云端后台（团队同步通过 `recipe.json` 配方、本地/NAS 资产库目录或导出包交接）；支持 **Python 3.10–3.12**，CI 覆盖 Windows、macOS（Apple Silicon）和 Ubuntu。
+---
+
+## 4. Roadmap & Community
+
+We are building RoboData into the neutral, local-first **Data-Centric Hub for Embodied AI** — evolving from fast dataset curation (`v2.1`) to a **Python SDK & HF Quality Badge (`v2.2`)**, **declarative multi-source dataset mixing + `robodata watch` (`v2.3–v2.4`)**, and **Eval-to-Data rollout failure triage (`v3.0`)**.
+
+- **Read the full roadmap:** [docs/ROADMAP.md](docs/ROADMAP.md)
+- **Want a free quality audit on your public dataset or support for your robot's HDF5 / MCAP layout?** Open a thread in [GitHub Discussions](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/discussions) or an [Issue](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/issues) — we actively help adapt real-robot formats!
+- **Want to contribute a robot format preset or inspection rule?** See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ---
 
 <details>
-<summary>内置的 17 项检查（<code>RULE_VERSION = 1.0.0</code>）</summary>
+<summary>17 built-in checks, 9-dataset HF audit &amp; GitHub Action CI gate</summary>
 
-- **表格与时钟（8 项）**：`required_fields`、`row_count`、`episode_identity`、`vector_shape`、`numeric_finite`、`frame_index`、`timestamp_monotonic`、`timestamp_interval`
-- **物理信号（2 项）**：`signal_non_static`、`signal_step_spike`
-- **视频完整性（每路相机 3 项）**：`video_decode`、`video_frame_count`、`video_timestamp_mapping`
-- **遥操质量（4 项）**：`head_tail_idle`、`high_action_jerk`、`gripper_chatter`、`camera_blackout_or_freeze`
-
-阈值按各活跃通道自身的 `p95–p05` 跨度与中位步长自动缩放，弧度/角度/米制通用；需要给某台机器卡死硬阈值时可显式覆盖：
-
-```bash
-robodata check --data-root ./my_robot_v3 --max-step-delta 0.5 --fail-on-incomplete --format sarif
-```
-
-</details>
-
-<details>
-<summary>9 个公开 HuggingFace LeRobot v3.0 集抽检与千条压测</summary>
-
-- **9 个固定 SHA 公开集**（`389` 条 / `84,566` 帧）：Stage-1 零拷贝首屏全部 **`< 500 ms`**（最慢 `478 ms`）；**21.3%**（`83/389` 条）含可裁剪首尾发呆帧（官方 `lerobot/svla_so101_pickplace` 占 `13.8%`，社区 `Lemon139143/so101-task001` 达 `47.6%`），后台深检另抓出 `3` 条真实相机冻帧与多处单帧毛刺。详见 [docs/PUBLIC_STUDIO_AUDIT.md](docs/PUBLIC_STUDIO_AUDIT.md)。
-- **千条压测**（`1,000` 条 / `10 万` 帧）：加载 **`1.43 s`**，内存增量 **`+38.3 MB`** RSS，切集 **`0.12 ms`**。详见 [docs/UX_QA_REPORT_V120.md](docs/UX_QA_REPORT_V120.md)。
-
-</details>
-
-<details>
-<summary>接进 GitHub Actions 当数据准入门禁</summary>
+- **Tabular & timing (8):** `required_fields`, `row_count`, `episode_identity`, `vector_shape`, `numeric_finite`, `frame_index`, `timestamp_monotonic`, `timestamp_interval`
+- **Physical signals (2):** `signal_non_static`, `signal_step_spike`
+- **Video integrity (3 / cam):** `video_decode`, `video_frame_count`, `video_timestamp_mapping`
+- **Teleop quality (4):** `head_tail_idle`, `high_action_jerk`, `gripper_chatter`, `camera_blackout_or_freeze`
+- **Public HF audit:** 9 pinned LeRobot v3.0 sets (`389` eps / `84,566` frames) all opened in `< 500 ms`; `21.3%` (`83/389`) had trimmable idle ends (`13.8%` in `lerobot/svla_so101_pickplace`, `47.6%` in a community SO-101 set). See [docs/PUBLIC_STUDIO_AUDIT.md](docs/PUBLIC_STUDIO_AUDIT.md).
 
 ```yaml
 - uses: MAHONGHAO1/Embodied-AI-Data-Processing-Platform@main
@@ -194,12 +182,12 @@ robodata check --data-root ./my_robot_v3 --max-step-delta 0.5 --fail-on-incomple
     fail-on-incomplete: "true"
 ```
 
-退出码：`0` 通过 · `2` 加载失败 · `3` 数据异常 · `4` 检查不完整（`--fail-on-incomplete`） · `1` 运行报错（支持 `--format junit|sarif`）。
+Exit codes: `0` pass · `2` load error · `3` data anomaly · `4` incomplete (`--fail-on-incomplete`) · `1` runner error (`--format junit|sarif`).
 
 </details>
 
 ---
 
-## 更多文档
+## Docs
 
-[English README](README.en.md) · [完整云端实验报告](docs/BENCHMARKS_CLOUD.md) · [9 公开集审计](docs/PUBLIC_STUDIO_AUDIT.md) · [规则说明](docs/RULES.md) · [数据契约](docs/DATA_CONTRACT.md) · [CI 门禁](docs/CI_INTEGRATION.md) · [社区发帖文案](docs/LAUNCH_KIT.md) · [变更记录](CHANGELOG.md) · [MIT 协议](LICENSE)
+[简体中文文档](README.zh-CN.md) · [Roadmap](docs/ROADMAP.md) · [Contributing](CONTRIBUTING.md) · [Cloud Benchmarks](docs/BENCHMARKS_CLOUD.md) · [HF Audit](docs/PUBLIC_STUDIO_AUDIT.md) · [Rules](docs/RULES.md) · [Data Contract](docs/DATA_CONTRACT.md) · [CI Gate](docs/CI_INTEGRATION.md) · [Changelog](CHANGELOG.md) · [MIT License](LICENSE)

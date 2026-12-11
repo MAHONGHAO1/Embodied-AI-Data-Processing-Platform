@@ -16,7 +16,10 @@ import pyarrow as pa
 
 from .curation import compute_before_after_summary
 from .insights import compute_dataset_insights
+from .logging_utils import get_studio_logger
 from .metrics import apply_spike_repairs_to_matrices
+
+logger = get_studio_logger(__name__)
 
 
 class NeedsMappingError(Exception):
@@ -143,8 +146,8 @@ def _arrow_vector_column_to_2d(col: pa.ChunkedArray | pa.Array) -> np.ndarray | 
                 end = int(offsets[-1])
                 flat = combined.values.slice(start, end - start).to_numpy(zero_copy_only=False)
                 return np.asarray(flat, dtype=np.float32).reshape(n, dim)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("Arrow zero-copy matrix fallback to pylist: %s", exc)
     return col.to_pylist()
 
 

@@ -116,8 +116,6 @@ def main(argv=None):
     gc.add_argument("--keep-last", type=int, default=5)
     gc.add_argument("--apply", action="store_true", help="真正删除；缺省只预览")
     gc.add_argument("--json", action="store_true", dest="as_json")
-    process = sub.add_parser("process", help="按冻结计划跑完导入、标注、转换、验证与交付")
-    process.add_argument("--plan", type=Path, required=True, help="JSON 或 TOML 计划")
     open_cmd = sub.add_parser("open", help="零拷贝秒开本地数据集、HuggingFace 仓库或内置坏片 Demo 网页工作台")
     open_cmd.add_argument("target", nargs="?", default=None,
                           help="可选本地 LeRobot 数据目录路径（或传入 demo 秒开内置坏片演示集）")
@@ -161,86 +159,6 @@ def main(argv=None):
     merge_cmd.add_argument("--target-width", type=int, default=None, help="reencode_h264 模式下统一输出宽度（像素）")
     merge_cmd.add_argument("--target-height", type=int, default=None, help="reencode_h264 模式下统一输出高度（像素）")
     merge_cmd.add_argument("--probe-only", action="store_true", help="仅执行兼容预检，不写出合并文件")
-    process.add_argument("--business-root", type=Path, default=None)
-    process.add_argument("--runs-root", type=Path, default=None)
-    process.add_argument("--timeout", type=float, default=None, help="单次运行等待上限秒数")
-    process.add_argument("--dry-run", action="store_true", help="只校验计划与适配器，不启动任何运行")
-    process.add_argument("--result-json", type=Path, default=None,
-                         help="把计划结果写入指定 JSON（worker 使用）")
-    jobs = sub.add_parser("jobs", help="本地持久任务队列")
-    jobs_sub = jobs.add_subparsers(dest="jobs_command", required=True)
-    jobs_submit = jobs_sub.add_parser("submit", help="提交一个冻结的 process 计划")
-    jobs_submit.add_argument("--plan", type=Path, required=True)
-    jobs_submit.add_argument("--business-root", type=Path, default=None)
-    jobs_submit.add_argument("--runs-root", type=Path, default=None)
-    jobs_submit.add_argument("--max-attempts", type=int, default=1)
-    jobs_submit.add_argument("--json", action="store_true", dest="as_json")
-    jobs_list = jobs_sub.add_parser("list", help="列出任务")
-    jobs_list.add_argument("--state", choices=("queued", "running", "succeeded", "failed", "canceled"),
-                           default=None)
-    jobs_list.add_argument("--limit", type=int, default=100)
-    jobs_list.add_argument("--business-root", type=Path, default=None)
-    jobs_list.add_argument("--json", action="store_true", dest="as_json")
-    jobs_show = jobs_sub.add_parser("show", help="查看一个任务及其事件")
-    jobs_show.add_argument("job_id")
-    jobs_show.add_argument("--business-root", type=Path, default=None)
-    jobs_show.add_argument("--json", action="store_true", dest="as_json")
-    for action, help_text in (("cancel", "请求取消任务"), ("retry", "重新入队失败/取消的任务")):
-        command = jobs_sub.add_parser(action, help=help_text)
-        command.add_argument("job_id")
-        command.add_argument("--business-root", type=Path, default=None)
-        command.add_argument("--json", action="store_true", dest="as_json")
-    worker = sub.add_parser("worker", help="运行单机任务 worker")
-    worker.add_argument("--business-root", type=Path, default=None)
-    worker.add_argument("--once", action="store_true")
-    worker.add_argument("--poll", type=float, default=2.0)
-    worker.add_argument("--lease-seconds", type=float, default=60.0)
-    worker.add_argument("--json", action="store_true", dest="as_json")
-    registry = sub.add_parser("registry", help="本地数据集登记表")
-    registry_sub = registry.add_subparsers(dest="registry_command", required=True)
-    registry_list = registry_sub.add_parser("list", help="列出已登记数据集与版本")
-    registry_list.add_argument("--business-root", type=Path, default=None)
-    registry_show = registry_sub.add_parser("show", help="查看一个数据集的登记卡片")
-    registry_show.add_argument("--dataset-id", required=True)
-    registry_show.add_argument("--version", default=None)
-    registry_show.add_argument("--business-root", type=Path, default=None)
-    registry_register = registry_sub.add_parser("register", help="登记一个已验证的 dataset_card.json")
-    registry_register.add_argument("--card", type=Path, required=True)
-    registry_register.add_argument("--zip", type=Path, default=None)
-    registry_register.add_argument("--artifact", type=Path, default=None)
-    registry_register.add_argument("--business-root", type=Path, default=None)
-    registry_verify = registry_sub.add_parser("verify", help="重算 card_digest，不信任文件自述")
-    registry_verify.add_argument("--card", type=Path, required=True)
-    for name, help_text in {
-        'import-batch': '导入管理副本并生成原始预览', 'batches': '列出业务批次及坏批次诊断',
-        'show-batch': '查看批次、清洗、审核和产物', 'check-batch': '真实质检并绑定批次',
-        'convert-batch': '最终质检后转换全部审核通过的保留任务', 'deliver-batch': '打包并独立验证交付 ZIP',
-        'final-check-batch': '审核后最终质检，通过后自动转换和交付', 'show-flow': '查看八节点输入输出及状态',
-        'verify-delivery': '在新目录解包并官方离线加载交付 ZIP', 'reconcile-run': '恢复待回写的处理结果',
-    }.items():
-        command = sub.add_parser(name, help=help_text)
-        command.add_argument('--business-root', type=Path, default=None)
-        command.add_argument('--runs-root', type=Path, default=None)
-        if name == 'import-batch':
-            command.add_argument('--input', type=Path, required=True)
-            command.add_argument('--source', choices=('auto', 'hdf5', 'so100', 'aloha', 'lerobot_v21', 'matching_cable'),
-                                 required=True, help='auto 按目录结构选择适配器；失败时明确列出原因')
-            command.add_argument('--label', required=True)
-            command.add_argument('--test-label', default=None, help='仅用于明确标注的故障副本')
-        if name in {'show-batch', 'show-flow', 'check-batch', 'final-check-batch', 'convert-batch', 'deliver-batch'}:
-            command.add_argument('batch_id')
-        if name in {'check-batch', 'final-check-batch', 'convert-batch', 'deliver-batch'}:
-            command.add_argument('--revision', type=int, required=True, help='show-batch 返回的当前 revision')
-        if name == 'deliver-batch':
-            command.add_argument('--output-id', required=True)
-        if name == 'final-check-batch':
-            command.add_argument('--check-only', action='store_true', help='只生成最终质检报告，不自动转换和打包')
-        if name == 'verify-delivery':
-            command.add_argument('--archive', type=Path, required=True)
-        if name == 'reconcile-run':
-            command.add_argument('run_id')
-        if name not in {'batches', 'show-batch', 'show-flow', 'reconcile-run'}:
-            command.add_argument('--no-wait', action='store_true', help='只返回运行编号，后台继续处理')
     args = parser.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
@@ -285,7 +203,6 @@ def main(argv=None):
                 print(json.dumps(value, ensure_ascii=False, indent=2, default=str))
             else:
                 print(f"版本：{value['app']} {value['version']}")
-                print(f"队列：{value['queue']['counts']}")
                 print(f"运行：{value['runs']['counts']}")
                 print(f"磁盘：free {value['disk']['free_gib']} GiB / "
                       f"{round(value['disk']['total_bytes'] / 1024 ** 3, 2)} GiB")
@@ -308,139 +225,6 @@ def main(argv=None):
                     print(f"已删除 {len(value['deleted'])} 个目录，释放 {value['freed_bytes']} bytes")
                 else:
                     print(f"预览 {len(items)} 个目录；加 --apply 才会删除")
-            return 0
-        if args.command == 'registry':
-            from . import registry as registry_module
-            from .business import get_store
-            if args.registry_command == 'verify':
-                result = registry_module.verify_card_path(args.card)
-                print(json.dumps(result, ensure_ascii=False, indent=2))
-                return 0 if result["valid"] else 3
-            root = get_store(args.business_root).root
-            try:
-                if args.registry_command == 'list':
-                    value = registry_module.list_datasets(root)
-                elif args.registry_command == 'show':
-                    value = registry_module.show(args.dataset_id, args.version, root)
-                else:
-                    value = registry_module.register_card_file(
-                        args.card, root=root, zip_path=args.zip, artifact_path=args.artifact)
-            except (KeyError, ValueError) as exc:
-                print(json.dumps({"status": "rejected", "message": str(exc)}, ensure_ascii=False, indent=2))
-                return 4
-            print(json.dumps(value, ensure_ascii=False, indent=2, default=str))
-            return 0
-        if args.command == 'process':
-            from .process_plan import EXIT_INVALID, PlanError, load_plan, run_process
-
-            def write_result(value):
-                if args.result_json is None:
-                    return
-                import os as _os
-                target = Path(args.result_json)
-                target.parent.mkdir(parents=True, exist_ok=True)
-                temporary = target.with_suffix(target.suffix + ".tmp")
-                temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2,
-                                                default=str, allow_nan=False),
-                                     encoding="utf-8")
-                _os.replace(temporary, target)
-
-            try:
-                plan = load_plan(args.plan)
-            except PlanError as exc:
-                result = {"status": "invalid", "exit_code": EXIT_INVALID, "message": str(exc)}
-                write_result(result)
-                print(json.dumps(result, ensure_ascii=False, indent=2))
-                return EXIT_INVALID
-            result = run_process(plan, runs_root=args.runs_root, business_root=args.business_root,
-                                 timeout=args.timeout, dry_run=args.dry_run)
-            write_result(result)
-            print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
-            return int(result["exit_code"])
-        if args.command == 'jobs':
-            from .jobs import JobStore
-            from .process_plan import load_plan
-            store = JobStore(args.business_root) if getattr(args, 'business_root', None) is not None \
-                else JobStore()
-            if args.jobs_command == 'submit':
-                plan = load_plan(args.plan)
-                value = store.submit(plan, plan_path=args.plan,
-                                     business_root=args.business_root,
-                                     runs_root=args.runs_root,
-                                     max_attempts=args.max_attempts)
-            elif args.jobs_command == 'list':
-                value = {"jobs": store.list(args.state, args.limit), "summary": store.summary()}
-            elif args.jobs_command == 'show':
-                value = store.get(args.job_id)
-                value["events"] = store.events(args.job_id)
-            elif args.jobs_command == 'cancel':
-                value = store.cancel(args.job_id)
-            elif args.jobs_command == 'retry':
-                value = store.retry(args.job_id)
-            else:
-                raise ValueError("未知 jobs 子命令")
-            if args.as_json:
-                print(json.dumps(value, ensure_ascii=False, indent=2, default=str))
-            elif args.jobs_command == 'list':
-                for item in value["jobs"]:
-                    print(f"{item['id']}  {item['state']:<10}  {item['created_at']}  "
-                          f"{item['error'] or ''}".rstrip())
-            elif args.jobs_command == 'show':
-                print(json.dumps(value, ensure_ascii=False, indent=2, default=str))
-            else:
-                job = value.get('job', value)
-                print(f"{job['id']} {job['state']}")
-            return 0
-        if args.command == 'worker':
-            from .worker import main as worker_main
-            command = ["--business-root", str(args.business_root)] if args.business_root else []
-            command += ["--poll", str(args.poll), "--lease-seconds", str(args.lease_seconds)]
-            if args.once:
-                command.append("--once")
-            if args.as_json:
-                command.append("--json")
-            return worker_main(command)
-        if args.command in {'import-batch', 'batches', 'show-batch', 'check-batch', 'convert-batch',
-                            'deliver-batch', 'verify-delivery', 'reconcile-run', 'final-check-batch', 'show-flow'}:
-            from . import business
-            from .runtime import wait_run
-            options = {'runs_root': args.runs_root, 'business_root': args.business_root}
-            if args.command == 'batches':
-                value = business.safe_list_batches(args.business_root)
-            elif args.command == 'show-batch':
-                value = business.get_store(args.business_root).get_batch(args.batch_id)
-            elif args.command == 'show-flow':
-                from .workflow import get_flow
-                value = get_flow(business.get_store(args.business_root).get_batch(args.batch_id),
-                                 runs_root=args.runs_root, business_root=args.business_root)
-            elif args.command == 'reconcile-run':
-                value = business.reconcile_run(args.run_id, runs_root=args.runs_root)
-            else:
-                if args.command == 'import-batch':
-                    source_kind = args.source
-                    if source_kind == 'auto':
-                        from .adapters import best
-                        source_kind = best(Path(args.input), test_label=args.test_label)["adapter_id"]
-                    run_id = business.start_import(args.input, source_kind, args.label, args.test_label, **options)
-                elif args.command == 'check-batch':
-                    run_id = business.start_batch_quality(args.batch_id, args.revision, **options)
-                elif args.command == 'final-check-batch':
-                    run_id = business.start_final_quality(args.batch_id, args.revision, auto_continue=not args.check_only, **options)
-                elif args.command == 'convert-batch':
-                    run_id = business.start_batch_conversion(args.batch_id, args.revision, **options)
-                elif args.command == 'deliver-batch':
-                    run_id = business.start_delivery(args.batch_id, args.output_id, args.revision, **options)
-                else:
-                    run_id = business.start_verify_delivery(args.archive, **options)
-                print(f'运行编号：{run_id}', flush=True)
-                if args.no_wait:
-                    return 0
-                state = wait_run(run_id, runs_root=args.runs_root, timeout=1200)
-                value = {key: state.get(key) for key in ('run_id', 'batch_id', 'status', 'message',
-                           'summary', 'outcome', 'artifacts', 'business_registration')}
-                print(json.dumps(value, ensure_ascii=False, indent=2, default=str))
-                return (2 if state.get('outcome')=='rejected' else 0) if state['status'] == 'completed' else 1
-            print(json.dumps(value, ensure_ascii=False, indent=2, default=str))
             return 0
         if args.command == "verify-fixtures":
             from .fixture_check import render_table, run_suite

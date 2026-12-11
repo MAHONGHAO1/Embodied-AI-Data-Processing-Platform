@@ -440,6 +440,97 @@ def _synonym_in_query(syn: str, query_lower: str) -> bool:
     return syn in query_lower
 
 
+def _first_pos_int(cur_jump: int, cand: Any) -> int:
+    if cur_jump > 0 or cand is None:
+        return cur_jump
+    try:
+        val = int(cand)
+        return val if val > 0 else cur_jump
+    except (TypeError, ValueError):
+        return cur_jump
+
+
+def _score_text_and_issues(
+    ep_idx: int,
+    q: str,
+    tokens: list[str],
+    specific_tokens: list[str],
+    hay_task: str,
+    issues: list[dict[str, Any]],
+) -> tuple[float, int, list[str], list[str]]:
+    rel, jump_frame = 0.0, 0
+    rz, re_list = [], []
+    if q in {str(ep_idx), f"#{ep_idx}", f"ep#{ep_idx}", f"ep{ep_idx}"}:
+        rel += 6.0
+        rz.append(f"轨迹编号 #{ep_idx}")
+        re_list.append(f"episode #{ep_idx}")
+    for tok in tokens:
+        if tok in {str(ep_idx), f"#{ep_idx}", f"ep#{ep_idx}"}:
+            rel += 4.0
+            rz.append(f"轨迹 #{ep_idx}")
+            re_list.append(f"episode #{ep_idx}")
+        elif len(tok) >= 2 and tok not in _GENERIC_RULE_STOP_TOKENS and tok in hay_task:
+            rel += 3.0
+            rz.append(f"任务匹配「{tok}」")
+            re_list.append(f"task matches '{tok}'")
+    for iss in issues:
+        rule = str(iss.get("rule") or "").lower()
+        msg = str(iss.get("message") or "").lower()
+        if any(tok == rule or (len(tok) >= 3 and tok in rule) or tok in msg for tok in specific_tokens):
+            rel += 4.0
+            jump_frame = _first_pos_int(jump_frame, iss.get("frame_index"))
+            rz.append(f"命中规则 {iss.get('rule')}")
+            re_list.append(f"rule {iss.get('rule')}")
+    return rel, jump_frame, rz, re_list
+
+
+def _score_semantic_concepts(
+    ep: dict[str, Any],
+    metrics: dict[str, Any],
+    ep_score: int,
+    grade: str,
+    active_concepts: set[str],
+    jump_frame: int,
+) -> tuple[float, int, list[str], list[str]]:
+    rel = 0.0
+    rz: list[str] = []
+    re_list: list[str] = []
+
+    def _hit(delta: float, zh: str, en: str, cand: Any = None) -> None:
+        nonlocal rel, jump_frame
+        rel += delta
+        jump_frame = _first_pos_int(jump_frame, cand)
+        rz.append(zh)
+        re_list.append(en)
+
+    if "idle" in active_concepts and metrics.get("head_tail_idle_flagged"):
+        pct = round(float(metrics.get("idle_ratio", 0)) * 100, 1)
+        _hit(5.0, f"首尾发呆 {pct}%", "head/tail idle dead-zone", metrics.get("suggested_trim_in"))
+    if "jerk" in active_concepts and metrics.get("high_action_jerk_flagged"):
+        peaks = metrics.get("jerk_peak_frames") or []
+        _hit(5.0, f"高频抖动 Jerk={metrics.get('jerk_index')}", f"high action jerk ({metrics.get('jerk_index')})", peaks[0] if peaks else None)
+    if "spike" in active_concepts and (metrics.get("spike_frames") or []):
+        sf = metrics["spike_frames"][0]
+        _hit(5.0, f"单帧飞点 #{sf}", f"signal spike at #{sf}", sf)
+    if "gripper" in active_concepts and metrics.get("gripper_chatter_flagged"):
+        _hit(5.0, f"夹爪抽搐 {metrics.get('gripper_reversals', 0)} 次", "gripper chatter")
+    if "blackout" in active_concepts and (metrics.get("camera_blackout_frames") or metrics.get("camera_freeze_runs")):
+        bf = metrics.get("camera_blackout_frames") or []
+        fr = metrics.get("camera_freeze_runs") or []
+        cand = bf[0] if bf else (fr[0].get("start_frame") if fr and isinstance(fr[0], dict) else None)
+        _hit(5.0, "相机黑屏/冻帧", "camera blackout/freeze", cand)
+    if "tail" in active_concepts:
+        min_sf = episode_min_stream_frames(ep)
+        row_cnt = int(ep.get("row_count") or 0)
+        if min_sf is not None and row_cnt > min_sf:
+            _hit(5.0, f"尾部帧数差 ({row_cnt} vs {min_sf})", f"tail frame mismatch ({row_cnt} vs {min_sf})", max(0, min_sf - 1))
+    if "fail" in active_concepts and (grade == "error" or ep_score < 65):
+        _hit(4.5 + (100 - ep_score) / 40.0, f"低分/硬故障 ({ep_score} 分)", f"low quality / failure ({ep_score}/100)")
+    if "good" in active_concepts and grade == "good" and ep_score >= 85:
+        _hit(4.0 + ep_score / 100.0, f"高分优质 ({ep_score} 分)", f"high quality ({ep_score}/100)")
+    return rel, jump_frame, rz, re_list
+
+
 def semantic_search_episodes(
     *,
     query: str,
@@ -455,117 +546,31 @@ def semantic_search_episodes(
         tok for tok in re.split(r"[\s,，、;；]+", q)
         if len(tok) >= 2 or not tok.isascii() or tok.startswith("#") or tok.isdigit()
     ]
-    active_concepts: set[str] = set()
-    for concept, syns in _SEMANTIC_SYNONYMS.items():
-        if any(_synonym_in_query(s, q) for s in syns):
-            active_concepts.add(concept)
+    specific_tokens = [tok for tok in tokens if (not tok.isascii() or (len(tok) >= 3 and tok not in _GENERIC_RULE_STOP_TOKENS))]
+    active_concepts = {
+        concept for concept, syns in _SEMANTIC_SYNONYMS.items()
+        if any(_synonym_in_query(s, q) for s in syns)
+    }
 
     task_overrides = recipe.get("task_overrides") or {}
     segments_map = recipe.get("segments") or {}
     decisions_map = recipe.get("decisions") or {}
     results: list[dict[str, Any]] = []
 
-    def _set_jump(cur_jump: int, cand: Any) -> int:
-        if cur_jump > 0 or cand is None:
-            return cur_jump
-        try:
-            v = int(cand)
-            return v if v > 0 else cur_jump
-        except (TypeError, ValueError):
-            return cur_jump
-
     for ep in episodes:
         ep_idx = int(ep["episode_index"])
         task = str(task_overrides.get(str(ep_idx)) or ep.get("task") or "").strip()
-        ep_segs = segments_map.get(str(ep_idx)) or []
-        seg_text = " ".join(str(s.get("task") or "") for s in ep_segs if isinstance(s, dict))
+        seg_text = " ".join(str(s.get("task") or "") for s in (segments_map.get(str(ep_idx)) or []) if isinstance(s, dict))
         ep_score, grade = effective_episode_score_and_grade(ep, recipe)
         decision = str(decisions_map.get(str(ep_idx)) or "unreviewed")
-        issues = ep.get("issues") or []
-        metrics = ep.get("metrics") or {}
 
-        rel = 0.0
-        jump_frame = 0
-        reasons_zh: list[str] = []
-        reasons_en: list[str] = []
-
-        # Exact episode reference (#N / ep#N / N) or task / subtask text match
-        if q in {str(ep_idx), f"#{ep_idx}", f"ep#{ep_idx}", f"ep{ep_idx}"}:
-            rel += 6.0
-            reasons_zh.append(f"轨迹编号 #{ep_idx}")
-            reasons_en.append(f"episode #{ep_idx}")
-
-        hay_task = f"{task} {seg_text}".lower()
-        for tok in tokens:
-            if tok in {str(ep_idx), f"#{ep_idx}", f"ep#{ep_idx}"}:
-                rel += 4.0
-                reasons_zh.append(f"轨迹 #{ep_idx}")
-                reasons_en.append(f"episode #{ep_idx}")
-            elif len(tok) >= 2 and tok not in _GENERIC_RULE_STOP_TOKENS and tok in hay_task:
-                rel += 3.0
-                reasons_zh.append(f"任务匹配「{tok}」")
-                reasons_en.append(f"task matches '{tok}'")
-
-        # Issue rule & message match (skip generic English adjectives like 'high'/'good' to prevent 'high quality' matching 'high_action_jerk')
-        specific_tokens = [tok for tok in tokens if (not tok.isascii() or (len(tok) >= 3 and tok not in _GENERIC_RULE_STOP_TOKENS))]
-        for iss in issues:
-            rule = str(iss.get("rule") or "").lower()
-            msg = str(iss.get("message") or "").lower()
-            if any(tok == rule or (len(tok) >= 3 and tok in rule) or tok in msg for tok in specific_tokens):
-                rel += 4.0
-                jump_frame = _set_jump(jump_frame, iss.get("frame_index"))
-                reasons_zh.append(f"命中规则 {iss.get('rule')}")
-                reasons_en.append(f"rule {iss.get('rule')}")
-
-        # Concept-level semantic matches
-        if "idle" in active_concepts and metrics.get("head_tail_idle_flagged"):
-            rel += 5.0
-            jump_frame = _set_jump(jump_frame, metrics.get("suggested_trim_in"))
-            reasons_zh.append(f"首尾发呆 {round(float(metrics.get('idle_ratio', 0)) * 100, 1)}%")
-            reasons_en.append("head/tail idle dead-zone")
-        if "jerk" in active_concepts and metrics.get("high_action_jerk_flagged"):
-            rel += 5.0
-            peaks = metrics.get("jerk_peak_frames") or []
-            if peaks:
-                jump_frame = _set_jump(jump_frame, peaks[0])
-            reasons_zh.append(f"高频抖动 Jerk={metrics.get('jerk_index')}")
-            reasons_en.append(f"high action jerk ({metrics.get('jerk_index')})")
-        if "spike" in active_concepts and (metrics.get("spike_frames") or []):
-            rel += 5.0
-            jump_frame = _set_jump(jump_frame, metrics["spike_frames"][0])
-            reasons_zh.append(f"单帧飞点 #{metrics['spike_frames'][0]}")
-            reasons_en.append(f"signal spike at #{metrics['spike_frames'][0]}")
-        if "gripper" in active_concepts and metrics.get("gripper_chatter_flagged"):
-            rel += 5.0
-            reasons_zh.append(f"夹爪抽搐 {metrics.get('gripper_reversals', 0)} 次")
-            reasons_en.append("gripper chatter")
-        if "blackout" in active_concepts and (metrics.get("camera_blackout_frames") or metrics.get("camera_freeze_runs")):
-            rel += 5.0
-            bf = metrics.get("camera_blackout_frames") or []
-            fr = metrics.get("camera_freeze_runs") or []
-            if bf:
-                jump_frame = _set_jump(jump_frame, bf[0])
-            elif fr and isinstance(fr[0], dict):
-                jump_frame = _set_jump(jump_frame, fr[0].get("start_frame"))
-            reasons_zh.append("相机黑屏/冻帧")
-            reasons_en.append("camera blackout/freeze")
-        if "tail" in active_concepts:
-            min_sf = episode_min_stream_frames(ep)
-            row_cnt = int(ep.get("row_count") or 0)
-            if min_sf is not None and row_cnt > min_sf:
-                rel += 5.0
-                jump_frame = _set_jump(jump_frame, max(0, min_sf - 1))
-                reasons_zh.append(f"尾部帧数差 ({row_cnt} vs {min_sf})")
-                reasons_en.append(f"tail frame mismatch ({row_cnt} vs {min_sf})")
-        if "fail" in active_concepts and (grade == "error" or ep_score < 65):
-            rel += 4.5 + (100 - ep_score) / 40.0
-            reasons_zh.append(f"低分/硬故障 ({ep_score} 分)")
-            reasons_en.append(f"low quality / failure ({ep_score}/100)")
-        if "good" in active_concepts and grade == "good" and ep_score >= 85:
-            rel += 4.0 + ep_score / 100.0
-            reasons_zh.append(f"高分优质 ({ep_score} 分)")
-            reasons_en.append(f"high quality ({ep_score}/100)")
-
+        rel1, jump1, rz1, re1 = _score_text_and_issues(
+            ep_idx, q, tokens, specific_tokens, f"{task} {seg_text}".lower(), ep.get("issues") or []
+        )
+        rel2, jump_frame, rz2, re2 = _score_semantic_concepts(
+            ep, ep.get("metrics") or {}, ep_score, grade, active_concepts, jump1
+        )
+        rel = rel1 + rel2
         if rel > 0:
             if decision == "drop":
                 rel = max(0.1, rel - 0.5)
@@ -577,14 +582,10 @@ def semantic_search_episodes(
                 "grade": grade,
                 "decision": decision,
                 "task": task,
-                "reason_zh": " · ".join(dict.fromkeys(reasons_zh))[:160],
-                "reason_en": " · ".join(dict.fromkeys(reasons_en))[:160],
+                "reason_zh": " · ".join(dict.fromkeys(rz1 + rz2))[:160],
+                "reason_en": " · ".join(dict.fromkeys(re1 + re2))[:160],
             })
 
     results.sort(key=lambda r: (-r["relevance"], r["episode_index"]))
     cap = max(1, min(100, int(limit)))
-    return {
-        "query": query,
-        "total_matches": len(results),
-        "results": results[:cap],
-    }
+    return {"query": query, "total_matches": len(results), "results": results[:cap]}

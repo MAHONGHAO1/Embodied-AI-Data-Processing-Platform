@@ -13,6 +13,10 @@ import av
 import numpy as np
 import pandas as pd
 
+from .logging_utils import get_studio_logger
+
+logger = get_studio_logger(__name__)
+
 
 def _finite_float_or(value: Any, default: float) -> float:
     if value is None or isinstance(value, bool):
@@ -197,7 +201,8 @@ def _sample_video_rgb_stats(video_paths: list[Path], max_frames_total: int = 48)
                         taken += 1
                         if taken >= per_file or acc.sampled >= max_frames_total:
                             break
-        except Exception:
+        except Exception as exc:
+            logger.warning("Skipping unreadable video %s during stats sampling: %s", vp, exc)
             continue
         if acc.sampled >= max_frames_total:
             break

@@ -75,7 +75,7 @@ def main() -> int:
     output = work / "preview"
     units = output.with_name(output.name + ".units")
     units.mkdir(parents=True)
-    from robodata.journal import UnitJournal, artifact_record
+    from unit_journal import UnitJournal, artifact_record
     journal = UnitJournal(units / "journal.jsonl", root=units)
     first = episodes[0]
     source_id = int(first["source_episode_id"])

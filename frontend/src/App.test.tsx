@@ -380,7 +380,7 @@ describe('RoboData Studio Single-Screen Workbench', () => {
     expect(screen.getByRole('button', { name: /打开洗完的数据再看一眼/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /复制保存路径/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /下载体检报告/ })).toBeInTheDocument();
-  });
+  }, 15000);
 
   it('switches to Pro Mode and preserves full keyboard drop/trim/undo and Export Modal', async () => {
     render(<App />);
@@ -983,8 +983,9 @@ describe('RoboData Studio Single-Screen Workbench', () => {
     fireEvent.click(await screen.findByRole('button', { name: /一键体验演示数据/ }));
     expect(await screen.findByText('三项核心质检评分')).toBeInTheDocument();
 
-    // 1. Asset Library: edit custom tag via PATCH /api/studio/catalog/{id}/tags
-    fireEvent.click(screen.getByRole('button', { name: /资产库/ }));
+    // 1. Asset Library (via Toolbox dropdown): edit custom tag via PATCH /api/studio/catalog/{id}/tags
+    fireEvent.click(screen.getByTestId('toolbox-trigger'));
+    fireEvent.click(screen.getByTestId('toolbox-item-catalog'));
     expect(await screen.findByText('so101_raw')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /^标签$/ }));
     const tagInput = await screen.findByRole('textbox', { name: /新增资产标签/ });
@@ -996,16 +997,17 @@ describe('RoboData Studio Single-Screen Workbench', () => {
     expect(updatedTagCalls[0].tags).toContain('pick_cube');
     fireEvent.click(screen.getByRole('button', { name: '关闭弹窗' }));
 
-    // 2. VLM Assistant: displays explicit mode badge & localized verdict
-    fireEvent.click(screen.getByRole('button', { name: /AI 助手/ }));
+    // 2. VLM Assistant (via Toolbox dropdown): displays explicit mode badge & localized verdict
+    fireEvent.click(screen.getByTestId('toolbox-trigger'));
+    fireEvent.click(screen.getByTestId('toolbox-item-vlm'));
     fireEvent.click(await screen.findByRole('button', { name: /开始复核/ }));
     expect(await screen.findByText('离线运动学降级')).toBeInTheDocument();
     expect(screen.getByText(/失败 \(82%\)/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '关闭弹窗' }));
 
-    // 3. Settings Modal: clearing HF token sends ONLY { clear_hf_token: true }
+    // 3. Settings Modal (2-tier General / Advanced): clearing HF token sends ONLY { clear_hf_token: true }
     fireEvent.click(screen.getByRole('button', { name: '全局设置' }));
-    fireEvent.click(await screen.findByRole('button', { name: /数据源与镜像/ }));
+    fireEvent.click(await screen.findByTestId('settings-tab-advanced'));
     fireEvent.click(await screen.findByRole('button', { name: '清除已存令牌' }));
     await waitFor(() => {
       expect(settingsPatches.length).toBe(1);

@@ -47,21 +47,19 @@ jobs:
           uv run --locked robodata fetch-sample \
             --verify-only --episodes 0-1 \
             --data-root work/samples/so100-e0-1
-      - name: Run source + import + quality + review
+      - name: Run CLI quality checks and fixture verification
         run: |
-          uv run --locked python scripts/verify_pipeline.py \
-            --sample work/samples/so100-e0-1 \
-            --episodes 0-1 \
-            --mode source \
-            --output work/acceptance/pipeline-source.json
+          mkdir -p work/acceptance
+          uv run --locked robodata doctor --quiet
+          uv run --locked robodata verify-fixtures
+          uv run --locked robodata check work/samples/so100-e0-1 --json --out work/acceptance/check-source.json
       - name: Upload acceptance report
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: robodata-acceptance-source
           path: |
-            work/acceptance/pipeline-source.json
-            work/acceptance/runs/**/reports/**
+            work/acceptance/check-source.json
           if-no-files-found: warn
 
   linux-conversion:
@@ -81,12 +79,10 @@ jobs:
         run: uv sync --locked
       - name: Install isolated conversion environment
         run: uv sync --project tools/conversion --locked
-      - name: LeRobot v2.1 converter + registry/queue tests on Linux
+      - name: LeRobot v2.1 converter + ops tests on Linux
         run: |
           uv run --locked python -m pytest -q \
             tests/test_lerobot_v21.py \
-            tests/test_jobs.py \
-            tests/test_journal.py \
             tests/test_ops.py
       - name: Episode-level preview resume on Linux
         run: |
@@ -129,9 +125,12 @@ jobs:
         run: |
           uv run --locked robodata fetch-sample --episodes 0-1 --data-root work/samples/so100-e0-1 --endpoint "$env:ENDPOINT"
           uv run --locked robodata fetch-sample --verify-only --episodes 0-1 --data-root work/samples/so100-e0-1
-      - name: Run full acceptance
+      - name: Run CLI quality check and fixture suite
         run: |
-          uv run --locked python scripts/verify_pipeline.py --sample work/samples/so100-e0-1 --episodes 0-1 --mode full --output work/acceptance/pipeline-full.json
+          New-Item -ItemType Directory -Force -Path work/acceptance | Out-Null
+          uv run --locked robodata doctor --quiet
+          uv run --locked robodata verify-fixtures
+          uv run --locked robodata check work/samples/so100-e0-1 --json --out work/acceptance/check-full.json
       - name: Verify Matching Cable optional streams
         run: uv run --locked python scripts/verify_matching_optional.py --output work/matching-optional
       - name: Verify episode-level preview resume
@@ -142,8 +141,7 @@ jobs:
         with:
           name: robodata-acceptance-full
           path: |
-            work/acceptance/pipeline-full.json
-            work/acceptance/runs/**/reports/**
+            work/acceptance/check-full.json
           if-no-files-found: warn
 
   docker-linux:
@@ -176,10 +174,6 @@ jobs:
           echo 'frontend shell served'
       - name: Run known-bad fixtures inside the image
         run: docker exec robodata /app/.venv/bin/robodata verify-fixtures
-      - name: Start the queue worker once inside the image
-        # This proves the worker process and SQLite queue open in the container.
-        # It does not claim that the image contains the heavy conversion environment.
-        run: docker run --rm robodata-workbench:ci /app/.venv/bin/python -m robodata.worker --once
       - name: Show container logs on failure
         if: failure()
         run: docker logs robodata

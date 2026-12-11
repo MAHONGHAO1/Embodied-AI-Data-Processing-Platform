@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Layers, Scissors, Trash2, X } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { cn } from '../../lib/utils';
+import { useI18n } from '../i18n';
 import type { SubtaskSegment } from '../types';
 
 interface SubtaskBarProps {
@@ -31,6 +32,7 @@ export function SubtaskBar({
   onDeleteSegment,
   onClearSegments,
 }: SubtaskBarProps) {
+  const { t } = useI18n();
   const [drafts, setDrafts] = useState<string[]>(() => segments.map((s) => s.task));
   const [focusedIdx, setFocusedIdx] = useState<number | null>(null);
 
@@ -68,19 +70,19 @@ export function SubtaskBar({
       <div className="mb-1 flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--fg-secondary)]">
           <Layers className="h-3.5 w-3.5 text-sky-400" />
-          <span>子任务切段 ({segments.length} 段)</span>
+          <span>{t(`子任务切段 (${segments.length} 段)`, `Subtask Segments (${segments.length})`)}</span>
           <span className="text-[10px] text-[var(--fg-muted)]">
-            · 播放头停在任意帧按 C 继续切分，输入后按回车或失焦保存
+            {t('· 播放头停在任意帧按 C 继续切分，输入后按回车或失焦保存', '· Press C at any playhead frame to split further; press Enter or blur to save')}
           </span>
         </div>
         <div className="flex items-center gap-1">
-          <Button variant="ghost" size="xs" onClick={onSplitAtPlayhead} title="在当前帧切一刀 (C)">
+          <Button variant="ghost" size="xs" onClick={onSplitAtPlayhead} title={t('在当前帧切一刀 (C)', 'Split at current frame (C)')}>
             <Scissors className="h-3 w-3 text-sky-400" />
-            <span>@{currentFrame}f 切一刀</span>
+            <span>{t(`@${currentFrame}f 切一刀`, `Split @${currentFrame}f`)}</span>
           </Button>
-          <Button variant="ghost" size="xs" onClick={onClearSegments} title="清空全部子任务切段">
+          <Button variant="ghost" size="xs" onClick={onClearSegments} title={t('清空全部子任务切段', 'Clear all subtask segments')}>
             <X className="h-3 w-3 text-[var(--fg-muted)]" />
-            <span>清空切段</span>
+            <span>{t('清空切段', 'Clear Segments')}</span>
           </Button>
         </div>
       </div>
@@ -103,7 +105,7 @@ export function SubtaskBar({
                 type="button"
                 onClick={() => onSeekFrame(seg.start)}
                 className="shrink-0 font-mono text-[10px] font-semibold text-[var(--fg-primary)] hover:text-sky-400 cursor-pointer"
-                title="点击跳至该段起始帧"
+                title={t('点击跳至该段起始帧', 'Click to jump to segment start frame')}
               >
                 #{idx + 1} [{seg.start}–{seg.end}] ({len}f)
               </button>
@@ -134,16 +136,16 @@ export function SubtaskBar({
                     (e.currentTarget as HTMLInputElement).blur();
                   }
                 }}
-                aria-label={`子任务 ${idx + 1} 指令`}
+                aria-label={t(`子任务 ${idx + 1} 指令`, `Subtask ${idx + 1} instruction`)}
                 className="min-w-[90px] flex-1 rounded bg-black/20 px-1.5 py-0.5 text-[11px] text-[var(--fg-primary)] outline-none focus:ring-1 focus:ring-sky-400"
-                placeholder="输入该段子任务指令…"
+                placeholder={t('输入该段子任务指令…', 'Enter subtask instruction…')}
               />
               {segments.length > 1 && (
                 <button
                   type="button"
                   onClick={() => onDeleteSegment(idx)}
                   className="shrink-0 rounded p-0.5 text-[var(--fg-muted)] hover:bg-black/20 hover:text-[var(--danger)] cursor-pointer"
-                  title="删除该子任务片段"
+                  title={t('删除该子任务片段', 'Delete this subtask segment')}
                 >
                   <Trash2 className="h-3 w-3" />
                 </button>

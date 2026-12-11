@@ -1,41 +1,58 @@
-# 参与贡献
+# Contributing to RoboData · 参与共建
 
-`RoboData` 用于提供可追溯、可复现的具身机器人演示数据交付前质检、LeRobot 转换与本地检视工作台。欢迎提 issue 与改进建议；提交 PR 前请先开 issue 讨论。
+Thank you for helping make embodied AI data quality transparent and reproducible! Whether you have a tricky real-robot dataset, a format request, or a PR, we welcome all contributions.
 
-## 请先读边界
+## 3 Easiest Ways to Get Involved
 
-- 可选 Web 工作台（`[web]`）**只在本机 `127.0.0.1` 运行**，不提供公网交互实例；原始输入数据始终只读。
-- 逐路相机视频时间映射检查只验证文件级 PTS 与采样时间对应，**不代表相机硬件同步**。
-- 不接受把合成夹具、模拟结果或人为注入样本写成真实采集数据结论的改动。
+1. **Request a Free Public Dataset Audit:** Drop a HuggingFace dataset ID (or anonymized schema) in [GitHub Discussions](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/discussions) and we'll help run a full quality check.
+2. **Submit a Robot Format / Mapping Preset:** If your rig exports custom HDF5, ROS 2 `.mcap`, or ROS 1 `.bag` keys, open an issue with the field tree (no raw video needed!) or contribute a preset to `robodata/studio/`.
+3. **Report Edge Cases or Contribute Rules/Fixes:** Pick up any `good first issue` or report real-world playback, merge, or export bugs.
 
-## 本地复现与自检
+---
+
+## Local Development Setup
 
 ```bash
-# Python（3.10–3.12）：安装锁定依赖（含可选 [web] 与开发依赖）
-uv sync --locked --extra web
-uv run --locked ruff check .
-uv run --locked robodata verify-fixtures
-uv run --locked python -m pytest -q
+# 1. Backend (Python 3.10–3.12 with uv)
+uv sync --locked --extra all
 
-# 前端（Node.js 24 LTS）
-npm --prefix frontend ci
-npm --prefix frontend test -- --run
-npm --prefix frontend run build
+# 2. Frontend (Node 24)
+cd frontend && npm ci && cd ..
+
+# 3. Run Studio locally (live backend + bundled or dev frontend)
+uv run python -m uvicorn robodata.web:app --host 127.0.0.1 --port 8765
 ```
 
-本地工作台健康检查：`http://127.0.0.1:8765/api/health`。
+When editing frontend UI, rebuild and sync the bundled static dist cleanly:
 
-## 提 issue 时请附
+```bash
+cd frontend && npm run build && cd ..
+uv run python scripts/sync_frontend_dist.py
+```
 
-1. 版本号与使用的入口（`robodata` CLI 命令或 `[web]` React 工作台）
-2. 可重复的复现步骤
-3. 期望行为与实际行为
-4. OS、Python / Node.js 版本、相关日志或截图
+---
 
-## 变更约定
+## Quality Gates (Checked Automatically in CI)
 
-- 保持 CLI 退出码契约、API 契约、质检判据口径与能力边界清晰；若调整判据阈值，须同步递增 `RULE_VERSION` 并更新 [docs/RULES.md](docs/RULES.md)、[README.md](README.md)、[README.zh-CN.md](README.zh-CN.md) 与 [CHANGELOG.md](CHANGELOG.md)。
-- 文档中的相对链接必须指向仓库内真实存在的文件。
-- 前端样式改动请沿用 `frontend/src/styles.css` 中已固化的设计 token。
+Before opening a PR, please run the local gates:
 
-许可证：MIT，见 [LICENSE](LICENSE)。
+```bash
+# Python lint, complexity (C901 <= 20), dead-code, fixtures & tests (>=80% Studio coverage)
+uv run ruff check .
+uv run vulture robodata/studio --min-confidence 80
+uv run robodata doctor --quiet
+uv run robodata verify-fixtures
+uv run pytest -q --cov=robodata.studio --cov-fail-under=80
+
+# Frontend typecheck, Knip dead-code check & unit tests
+cd frontend
+npx tsc --noEmit
+npm run check:dead
+npm test
+```
+
+### Guardrails enforced by `tests/test_architecture_guards.py`
+- Keep `robodata/studio/*.py` modules under **600 LOC** and functions under **C901 ≤ 20**.
+- Never swallow broad exceptions silently (`except Exception: pass`); log via `get_studio_logger(__name__)` (auto-redacts secrets).
+- Every frontend component containing Chinese text must use `useI18n()` for full `EN / 中文` parity.
+- Keep `robodata/_frontend_dist/` clean using `scripts/sync_frontend_dist.py`.

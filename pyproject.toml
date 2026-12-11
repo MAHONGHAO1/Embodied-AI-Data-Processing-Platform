@@ -1,6 +1,6 @@
 [project]
 name = "robodata-workbench"
-version = "2.0.1"
+version = "2.1.0"
 description = "Zero-copy embodied AI dataset doctor, visual trimmer, and LeRobot v3.0 refinery (LeRobot, HDF5, RLDS, ROS 2 MCAP, ROS 1 bag)"
 readme = "README.md"
 license = "MIT"
@@ -54,19 +54,34 @@ all = [
 ]
 
 [dependency-groups]
-dev = ["pytest>=8,<10", "pytest-cov>=5,<8", "httpx>=0.27,<1", "ruff>=0.8,<1"]
+dev = ["pytest>=8,<10", "pytest-cov>=5,<8", "httpx>=0.27,<1", "ruff>=0.8,<1", "vulture>=2.11,<3"]
 
 [tool.ruff]
 target-version = "py310"
 line-length = 100
-exclude = ["tools/conversion/.venv"]
+exclude = ["tools/conversion/.venv", "notebooks"]
 
 [tool.ruff.lint]
-# Enforce pyflakes (undefined names, unused variables, unused imports, redefinitions)
-select = ["E9", "F"]
+# Enforce pyflakes (undefined names, unused variables, unused imports, redefinitions) + McCabe complexity
+select = ["E9", "F", "C901"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 20
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["F811", "F401"]  # tests may shadow fixture imports or check module importability
+"tests/**" = ["F811", "F401", "C901"]  # tests may shadow fixture imports or check module importability
+"scripts/**" = ["C901"]
+"tools/**" = ["C901"]
+"robodata/cli.py" = ["C901"]
+"robodata/dataset.py" = ["C901"]
+"robodata/quality.py" = ["C901"]
+"robodata/runtime.py" = ["C901"]
+"robodata/runtime_worker.py" = ["C901"]
+"robodata/source.py" = ["C901"]
+"robodata/conversion.py" = ["C901"]
+"robodata/hf_hub.py" = ["C901"]
+"robodata/errors.py" = ["C901"]
+"robodata/adapters/**" = ["C901"]
 
 [project.scripts]
 robodata = "robodata.cli:main"
@@ -79,7 +94,7 @@ build-backend = "hatchling.build"
 artifacts = ["robodata/_frontend_dist/**", "robodata/_demo_so101_real/**"]
 
 [tool.hatch.build.targets.wheel]
-packages = ["robodata", "robodata_business"]
+packages = ["robodata"]
 
 [tool.hatch.build.targets.sdist]
 exclude = [

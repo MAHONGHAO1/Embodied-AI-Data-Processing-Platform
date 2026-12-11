@@ -33,12 +33,6 @@ def protected_paths(layout: Layout) -> set[Path]:
                 _walk_paths(json.loads(path.read_text(encoding="utf-8")), found)
             except (OSError, ValueError):
                 found.add(path)
-    if layout.registry.is_file():
-        try:
-            from .registry import list_datasets
-            _walk_paths(list_datasets(layout.business), found)
-        except (OSError, ValueError):
-            found.add(layout.registry)
     resolved = set()
     for path in found:
         try:

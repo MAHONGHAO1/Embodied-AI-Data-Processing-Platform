@@ -270,102 +270,100 @@ def _compute_lineage(assets: list[dict[str, Any]]) -> tuple[list[dict[str, Any]]
     return enriched, edges
 
 
-def scan_catalog_root(
-    root_path: str,
+def _build_single_file_asset(entry: os.DirEntry[str]) -> dict[str, Any] | None:
+    suf = Path(entry.name).suffix.lower()
+    if suf not in {".hdf5", ".h5", ".mcap", ".bag"}:
+        return None
+    child = Path(entry.path)
+    fmt = "hdf5" if suf in {".hdf5", ".h5"} else ("mcap" if suf == ".mcap" else "ros1_bag")
+    f_mb, f_trunc = _dir_size_mb(child)
+    return {
+        "asset_id": _asset_id_for(child),
+        "path": str(child.resolve()),
+        "name": child.name,
+        "format": fmt,
+        "kind": "raw",
+        "robot_type": "",
+        "episodes": 0,
+        "frames": 0,
+        "fps": 0.0,
+        "disk_mb": f_mb,
+        "disk_mb_truncated": f_trunc,
+        "avg_score": None,
+        "avg_score_before": None,
+        "episodes_before": None,
+        "source_root": "",
+        "tags": [fmt, "raw"],
+        "scanned_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+def _walk_catalog_dir(
+    cur: Path,
+    depth: int,
     *,
-    max_depth: int = 3,
-    max_entries: int = 200,
-    base_dir: Path | None = None,
-) -> dict[str, Any]:
-    """Scan a local/NAS directory tree safely (bounded dirs, anti-UNC, anti-symlink/junction loops)."""
-    raw = strip_path_quotes(root_path)
-    if is_unc_or_device_path(raw):
-        raise ValueError("出于安全原因，禁止扫描 UNC 网络共享或设备路径")
-    root = normalize_user_path(raw)
-    if is_unc_or_device_path(str(root)):
-        raise ValueError("出于安全原因，禁止扫描 UNC 网络共享路径")
-    if not root.is_dir():
-        raise FileNotFoundError(f"扫描目录不存在：{root}")
+    depth_cap: int,
+    entry_cap: int,
+    discovered: list[dict[str, Any]],
+    visited_inodes: set[tuple[int, int]],
+    state: dict[str, int],
+) -> None:
+    if len(discovered) >= entry_cap or state["dirs_visited"] >= _MAX_DIRS_VISITED:
+        return
+    try:
+        st = cur.stat()
+        if st.st_ino:
+            key = (st.st_dev, st.st_ino)
+            if key in visited_inodes:
+                return
+            visited_inodes.add(key)
+    except OSError:
+        return
+    state["dirs_visited"] += 1
+    try:
+        with os.scandir(cur) as it:
+            entries = sorted(list(it), key=lambda e: e.name.lower())
+    except OSError:
+        return
 
-    depth_cap = max(0, min(6, int(max_depth)))
-    entry_cap = max(1, min(500, int(max_entries)))
-    discovered: list[dict[str, Any]] = []
-    visited_inodes: set[tuple[int, int]] = set()
-    dirs_visited = 0
+    meta = _inspect_candidate_dir(cur, entries)
+    if meta is not None:
+        discovered.append(meta)
+        return
+    if depth >= depth_cap:
+        return
 
-    def _walk(cur: Path, depth: int) -> None:
-        nonlocal dirs_visited
-        if len(discovered) >= entry_cap or dirs_visited >= _MAX_DIRS_VISITED:
-            return
+    for entry in entries:
+        if len(discovered) >= entry_cap or state["dirs_visited"] >= _MAX_DIRS_VISITED:
+            break
+        if _is_link_or_junction(entry):
+            continue
         try:
-            st = cur.stat()
-            if st.st_ino:
-                key = (st.st_dev, st.st_ino)
-                if key in visited_inodes:
-                    return
-                visited_inodes.add(key)
+            if entry.is_dir(follow_symlinks=False):
+                if entry.name in _SKIP_DIR_NAMES or entry.name.startswith("."):
+                    continue
+                _walk_catalog_dir(
+                    Path(entry.path),
+                    depth + 1,
+                    depth_cap=depth_cap,
+                    entry_cap=entry_cap,
+                    discovered=discovered,
+                    visited_inodes=visited_inodes,
+                    state=state,
+                )
+            elif entry.is_file(follow_symlinks=False):
+                asset = _build_single_file_asset(entry)
+                if asset is not None:
+                    discovered.append(asset)
         except OSError:
-            return
-        dirs_visited += 1
-        try:
-            with os.scandir(cur) as it:
-                entries = sorted(list(it), key=lambda e: e.name.lower())
-        except OSError:
-            return
+            continue
 
-        meta = _inspect_candidate_dir(cur, entries)
-        if meta is not None:
-            discovered.append(meta)
-            return
-        if depth >= depth_cap:
-            return
 
-        for entry in entries:
-            if len(discovered) >= entry_cap or dirs_visited >= _MAX_DIRS_VISITED:
-                break
-            if _is_link_or_junction(entry):
-                continue
-            try:
-                if entry.is_dir(follow_symlinks=False):
-                    if entry.name in _SKIP_DIR_NAMES or entry.name.startswith("."):
-                        continue
-                    _walk(Path(entry.path), depth + 1)
-                elif entry.is_file(follow_symlinks=False):
-                    suf = Path(entry.name).suffix.lower()
-                    if suf in {".hdf5", ".h5", ".mcap", ".bag"}:
-                        child = Path(entry.path)
-                        fmt = "hdf5" if suf in {".hdf5", ".h5"} else ("mcap" if suf == ".mcap" else "ros1_bag")
-                        f_mb, f_trunc = _dir_size_mb(child)
-                        discovered.append({
-                            "asset_id": _asset_id_for(child),
-                            "path": str(child.resolve()),
-                            "name": child.name,
-                            "format": fmt,
-                            "kind": "raw",
-                            "robot_type": "",
-                            "episodes": 0,
-                            "frames": 0,
-                            "fps": 0.0,
-                            "disk_mb": f_mb,
-                            "disk_mb_truncated": f_trunc,
-                            "avg_score": None,
-                            "avg_score_before": None,
-                            "episodes_before": None,
-                            "source_root": "",
-                            "tags": [fmt, "raw"],
-                            "scanned_at": datetime.now(timezone.utc).isoformat(),
-                        })
-            except OSError:
-                continue
-
-    _walk(root, 0)
-
-    cat_path = catalog_file_path(base_dir)
+def _merge_scanned_catalog(cat_path: Path, root: Path, discovered: list[dict[str, Any]]) -> None:
     root_norm = _norm_path_key(str(root))
     with _CATALOG_LOCK:
         stored = _load_catalog_unlocked(cat_path)
         discovered_ids = {item["asset_id"] for item in discovered}
-        # Prune vanished entries under the rescanned root so deleted datasets don't stay stale
         stale_ids = [
             aid for aid, prev in stored.items()
             if aid not in discovered_ids
@@ -386,6 +384,35 @@ def scan_catalog_root(
             stored[aid] = item
         _save_catalog_unlocked(cat_path, stored)
 
+
+def scan_catalog_root(
+    root_path: str,
+    *,
+    max_depth: int = 3,
+    max_entries: int = 200,
+    base_dir: Path | None = None,
+) -> dict[str, Any]:
+    """Scan a local/NAS directory tree safely (bounded dirs, anti-UNC, anti-symlink/junction loops)."""
+    raw = strip_path_quotes(root_path)
+    if is_unc_or_device_path(raw):
+        raise ValueError("出于安全原因，禁止扫描 UNC 网络共享或设备路径")
+    root = normalize_user_path(raw)
+    if is_unc_or_device_path(str(root)):
+        raise ValueError("出于安全原因，禁止扫描 UNC 网络共享路径")
+    if not root.is_dir():
+        raise FileNotFoundError(f"扫描目录不存在：{root}")
+
+    discovered: list[dict[str, Any]] = []
+    _walk_catalog_dir(
+        root,
+        0,
+        depth_cap=max(0, min(6, int(max_depth))),
+        entry_cap=max(1, min(500, int(max_entries))),
+        discovered=discovered,
+        visited_inodes=set(),
+        state={"dirs_visited": 0},
+    )
+    _merge_scanned_catalog(catalog_file_path(base_dir), root, discovered)
     listing = list_catalog(base_dir=base_dir)
     return {"scanned_root": str(root), "discovered_count": len(discovered), **listing}
 

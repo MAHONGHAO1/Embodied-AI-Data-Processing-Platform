@@ -541,8 +541,9 @@ test('Studio v1.1 supports C-key subtask split, inline task relabel, dual-mode e
   await expect(page.getByRole('button', { name: /保留连续长轨迹按帧写 task_index/ })).toBeVisible();
   await page.getByRole('button', { name: '关闭', exact: true }).click();
 
-  // Open Multi-Dataset MergeModal and run preflight probe
-  await page.getByRole('button', { name: /合并批次/ }).click();
+  // Open Multi-Dataset MergeModal via Toolbox dropdown and run preflight probe
+  await page.getByTestId('toolbox-trigger').click();
+  await page.getByTestId('toolbox-item-merge').click();
   await expect(page.getByText(/多批次安全合并为标准 LeRobot v3.0/)).toBeVisible();
   await page.getByPlaceholder(/基准数据集目录路径/).fill('/tmp/day1');
   await page.getByPlaceholder(/第 2 个待合并数据集目录路径/).fill('/tmp/day2');

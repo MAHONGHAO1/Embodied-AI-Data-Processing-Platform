@@ -3,52 +3,359 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
-import json
-import math
+from dataclasses import dataclass, field
 from pathlib import Path
-import shutil
 import threading
 import time
 from typing import Any, Callable
 
 import av
 import numpy as np
-import pyarrow as pa
-import pyarrow.parquet as pq
 
 from .export_accel import (
     build_acceleration_summary,
-    build_lerobot_v3_features,
     format_accel_labels,
     open_h264_output_stream,
     resolve_physical_camera_dims,
     select_export_execution_plan,
-    write_export_quality_reports,
 )
 from .export_pipeline import (
     dispatch_episode_frames,
     finalize_frame_encoder_workers,
     has_compressed_hdf5_providers,
-    numpy_2d_to_arrow_list,
     resolve_video_preset,
     resolve_worker_error,
     start_frame_encoder_workers,
 )
-from .fs import normalize_user_path
+from .exporter_meta import (
+    build_episode_relative_timestamps,
+    cleanup_failed_export_dir,
+    plan_kept_export_segments,
+    validate_export_args_and_paths,
+    validate_plan_dimensions_and_media,
+    write_v3_tables_and_reports,
+)
 from .lerobot_stats import (
     OnlineRgbStatsAccumulator,
     _encode_trimmed_video_segment,
-    _extract_channel_names,
     _finite_float_or,
     _link_or_copy,
-    compute_lerobot_stats,
-    compute_splits_dict,
-    verify_exported_timestamps,
-    write_lerobot_v3_tasks_parquet,
 )
+from .logging_utils import get_studio_logger
 from .metrics import apply_spike_repairs_to_matrices
-from .settings import effective_video_preset, load_settings, write_export_html_report
+from .settings import effective_video_preset, load_settings
 from .transforms import build_hf_upload_command
+
+logger = get_studio_logger(__name__)
+
+
+@dataclass
+class _V3MediaRuntime:
+    cameras: list[str]
+    target: Path
+    effective_mode: str
+    media_kind: str
+    fps: float
+    export_fps: float
+    eff_preset: str
+    eff_crf: int
+    x264_threads: int
+    total_planned_frames: int
+    phys_dims: dict[str, tuple[int, int]] = field(default_factory=dict)
+    logical_cam_map: dict[str, dict[Path, int]] = field(default_factory=dict)
+    phys_containers: dict[str, av.container.OutputContainer] = field(default_factory=dict)
+    phys_streams: dict[str, av.video.stream.VideoStream] = field(default_factory=dict)
+    phys_video_stats: dict[str, OnlineRgbStatsAccumulator] = field(default_factory=dict)
+    actual_codecs: dict[str, str] = field(default_factory=dict)
+    frame_enc_workers: dict[str, Any] = field(default_factory=dict)
+    abort_event: Any = field(default_factory=threading.Event)
+    runtime_fallback: str | None = None
+    process_worker_count: int = 0
+    link_modes: set[str] = field(default_factory=set)
+    active_accel_zh: str = ""
+    active_accel_en: str = ""
+
+
+class _ProgressEmitter:
+    def __init__(
+        self,
+        cb: Callable[[dict[str, Any]], None] | None,
+        *,
+        started: float,
+        total_steps: int,
+        total_frames: int,
+        rt: _V3MediaRuntime,
+    ) -> None:
+        self._cb = cb
+        self._started = started
+        self._total_steps = total_steps
+        self._total_frames = total_frames
+        self._rt = rt
+        self._last = 0.0
+
+    def __call__(
+        self,
+        stage: str,
+        *,
+        completed_eps: int,
+        completed_frames: int,
+        episode_index: int | None = None,
+        detail: str = "",
+        force: bool = False,
+    ) -> None:
+        if self._cb is None:
+            return
+        now = time.perf_counter()
+        if not force and (now - self._last) < 0.15:
+            return
+        self._last = now
+        elapsed_s = max(1e-3, now - self._started)
+        cur_fps = round(completed_frames / elapsed_s, 1) if completed_frames > 0 else 0.0
+        rem_frames = max(0, self._total_frames - completed_frames)
+        eta_s = round(rem_frames / cur_fps, 1) if cur_fps > 0.1 and rem_frames > 0 else 0.0
+        payload: dict[str, Any] = {
+            "stage": stage,
+            "completed": completed_eps,
+            "total": self._total_steps,
+            "completed_frames": completed_frames,
+            "total_frames": self._total_frames,
+            "fps": cur_fps,
+            "eta_seconds": eta_s,
+            "detail": detail,
+            "accel_label": self._rt.active_accel_zh,
+            "accel_label_en": self._rt.active_accel_en,
+        }
+        if episode_index is not None:
+            payload["episode_index"] = episode_index
+        self._cb(payload)
+
+
+def _init_physical_encoders(rt: _V3MediaRuntime, *, exec_plan: dict[str, Any], resolved_accel: str) -> None:
+    if rt.effective_mode != "physical" or not rt.cameras:
+        return
+    if rt.media_kind == "frames":
+        rt.frame_enc_workers, rt.abort_event, rt.runtime_fallback = start_frame_encoder_workers(
+            cameras=rt.cameras, phys_dims=rt.phys_dims, target=rt.target, export_fps=rt.export_fps,
+            video_preset=rt.eff_preset, x264_threads=rt.x264_threads, video_crf=rt.eff_crf,
+            total_planned_frames=rt.total_planned_frames, plan=exec_plan,
+        )
+        rt.process_worker_count = sum(1 for w in rt.frame_enc_workers.values() if getattr(w, "is_process", False))
+        if rt.runtime_fallback:
+            rt.active_accel_zh, rt.active_accel_en, _, _ = format_accel_labels(
+                accel_mode=resolved_accel, effective_mode=rt.effective_mode,
+                codecs=exec_plan.get("preferred_codecs") or {c: "libx264" for c in rt.cameras},
+                process_worker_count=0, fallback_suffix=True,
+            )
+        return
+
+    pref_codecs = exec_plan.get("preferred_codecs") or {}
+    pref_opts = exec_plan.get("preferred_opts") or {}
+    for cam in rt.cameras:
+        w, h = rt.phys_dims[cam]
+        out_mp4 = rt.target / "videos" / cam / "chunk-000" / "file-000.mp4"
+        container, stream, used_codec = open_h264_output_stream(
+            out_mp4, width=w, height=h, export_fps=rt.export_fps,
+            preset=rt.eff_preset, x264_threads=rt.x264_threads, video_crf=rt.eff_crf,
+            preferred_codec=str(pref_codecs.get(cam) or "libx264"),
+            preferred_opts=pref_opts.get(cam),
+        )
+        rt.phys_containers[cam] = container
+        rt.phys_streams[cam] = stream
+        rt.actual_codecs[cam] = used_codec
+        rt.phys_video_stats[cam] = OnlineRgbStatsAccumulator(
+            max_samples=48, total_expected_frames=rt.total_planned_frames
+        )
+    rt.active_accel_zh, rt.active_accel_en, _, _ = format_accel_labels(
+        accel_mode=resolved_accel, effective_mode=rt.effective_mode,
+        codecs=rt.actual_codecs, process_worker_count=0,
+    )
+
+
+def _recut_single_camera_segment(
+    rt: _V3MediaRuntime,
+    *,
+    cam: str,
+    old_ep_idx: int,
+    cam_paths: dict[str, Path],
+    cam_segments: dict[str, dict[str, float | None]],
+    t_in: int,
+    t_out: int,
+    seg_len: int,
+    global_frame: int,
+) -> None:
+    src_mp4 = Path(cam_paths[cam]).resolve()
+    seg = cam_segments.get(cam) or {}
+    old_from = _finite_float_or(seg.get("from_timestamp"), 0.0)
+    old_to = _finite_float_or(seg.get("to_timestamp"), -1.0)
+    w, h = rt.phys_dims[cam]
+    try:
+        written = _encode_trimmed_video_segment(
+            src_mp4, container=rt.phys_containers[cam], out_stream=rt.phys_streams[cam],
+            fps=rt.fps, src_from_ts=old_from, src_to_ts=old_to if old_to > old_from else None,
+            trim_in=t_in, trim_out=t_out, global_frame_offset=global_frame,
+            target_width=w, target_height=h, stats_acc=rt.phys_video_stats.get(cam),
+        )
+    except Exception:
+        if global_frame != 0 or rt.actual_codecs.get(cam) == "libx264":
+            raise
+        out_mp4 = rt.target / "videos" / cam / "chunk-000" / "file-000.mp4"
+        try:
+            rt.phys_containers[cam].close()
+        except Exception as close_exc:
+            logger.debug("HW fallback close ignored for %s: %s", cam, close_exc)
+        out_mp4.unlink(missing_ok=True)
+        c_fb, s_fb, used_fb = open_h264_output_stream(
+            out_mp4, width=w, height=h, export_fps=rt.export_fps,
+            preset=rt.eff_preset, x264_threads=rt.x264_threads, video_crf=rt.eff_crf,
+            preferred_codec="libx264",
+        )
+        rt.phys_containers[cam], rt.phys_streams[cam], rt.actual_codecs[cam] = c_fb, s_fb, used_fb
+        rt.phys_video_stats[cam] = OnlineRgbStatsAccumulator(
+            max_samples=48, total_expected_frames=rt.total_planned_frames
+        )
+        written = _encode_trimmed_video_segment(
+            src_mp4, container=c_fb, out_stream=s_fb,
+            fps=rt.fps, src_from_ts=old_from, src_to_ts=old_to if old_to > old_from else None,
+            trim_in=t_in, trim_out=t_out, global_frame_offset=global_frame,
+            target_width=w, target_height=h, stats_acc=rt.phys_video_stats.get(cam),
+        )
+    if written != seg_len:
+        raise RuntimeError(
+            f"物理裁剪编码相机 {cam}（轨迹 {old_ep_idx}）帧数不匹配：期望 {seg_len} 帧，实际 {written} 帧"
+        )
+
+
+def _export_episode_media(
+    rt: _V3MediaRuntime,
+    *,
+    ep_row: dict[str, Any],
+    cached: dict[str, Any],
+    old_ep_idx: int,
+    new_ep_idx: int,
+    t_in: int,
+    t_out: int,
+    seg_len: int,
+    global_frame: int,
+    io_pool: ThreadPoolExecutor | None,
+    io_workers: int,
+    emit: _ProgressEmitter,
+) -> None:
+    if rt.media_kind == "frames":
+        frame_providers = cached.get("frame_providers") or {}
+        for cam in rt.cameras:
+            if frame_providers.get(cam) is None:
+                raise RuntimeError(f"轨迹 {old_ep_idx} 缺少相机 {cam} 的帧数据源")
+
+        def _check_err() -> None:
+            root_err = resolve_worker_error(rt.frame_enc_workers)
+            if root_err is not None:
+                raise root_err
+
+        dispatch_episode_frames(
+            cameras=rt.cameras, frame_providers=frame_providers, workers=rt.frame_enc_workers,
+            io_pool=io_pool, t_in=t_in, seg_len=seg_len, global_frame=global_frame,
+            batch_size=min(32, max(8, io_workers * 2)), check_errors=_check_err,
+            on_batch_done=lambda done_f, ei=new_ep_idx, oei=old_ep_idx: emit(
+                "exporting", completed_eps=ei, completed_frames=done_f, episode_index=oei, detail=f"ep #{oei}",
+            ),
+        )
+        _set_phys_video_meta(ep_row, rt.cameras, global_frame, seg_len, rt.export_fps)
+        return
+
+    cam_paths: dict[str, Path] = cached["camera_paths"]
+    cam_segments: dict[str, dict[str, float | None]] = cached["camera_segments"]
+    if rt.effective_mode == "logical":
+        for cam in rt.cameras:
+            src_mp4 = Path(cam_paths[cam]).resolve()
+            file_map = rt.logical_cam_map[cam]
+            if src_mp4 not in file_map:
+                file_idx = len(file_map)
+                file_map[src_mp4] = file_idx
+                dst_mp4 = rt.target / "videos" / cam / "chunk-000" / f"file-{file_idx:03d}.mp4"
+                rt.link_modes.add(_link_or_copy(src_mp4, dst_mp4))
+            else:
+                file_idx = file_map[src_mp4]
+            seg = cam_segments.get(cam) or {}
+            old_from = _finite_float_or(seg.get("from_timestamp"), 0.0)
+            ep_row[f"videos/{cam}/chunk_index"] = 0
+            ep_row[f"videos/{cam}/file_index"] = file_idx
+            ep_row[f"videos/{cam}/from_timestamp"] = round(old_from + (t_in / max(rt.fps, 1.0)), 6)
+            ep_row[f"videos/{cam}/to_timestamp"] = round(old_from + ((t_out + 1) / max(rt.fps, 1.0)), 6)
+        return
+
+    def _run_cam(c: str) -> None:
+        _recut_single_camera_segment(
+            rt, cam=c, old_ep_idx=old_ep_idx, cam_paths=cam_paths, cam_segments=cam_segments,
+            t_in=t_in, t_out=t_out, seg_len=seg_len, global_frame=global_frame,
+        )
+
+    if io_pool is not None and len(rt.cameras) > 1:
+        for fut in [io_pool.submit(_run_cam, cam) for cam in rt.cameras]:
+            fut.result()
+    else:
+        for cam in rt.cameras:
+            _run_cam(cam)
+    _set_phys_video_meta(ep_row, rt.cameras, global_frame, seg_len, rt.export_fps)
+
+
+def _set_phys_video_meta(ep_row: dict[str, Any], cameras: list[str], global_frame: int, seg_len: int, export_fps: float) -> None:
+    new_from = round(global_frame / export_fps, 6)
+    new_to = round((global_frame + seg_len) / export_fps, 6)
+    for cam in cameras:
+        ep_row[f"videos/{cam}/chunk_index"] = 0
+        ep_row[f"videos/{cam}/file_index"] = 0
+        ep_row[f"videos/{cam}/from_timestamp"] = new_from
+        ep_row[f"videos/{cam}/to_timestamp"] = new_to
+
+
+def _finalize_physical_encoders(rt: _V3MediaRuntime) -> dict[str, dict[str, Any]]:
+    precomputed: dict[str, dict[str, Any]] = {}
+    if rt.effective_mode != "physical":
+        return precomputed
+    if rt.frame_enc_workers:
+        rt.actual_codecs, precomputed = finalize_frame_encoder_workers(rt.frame_enc_workers)
+        return precomputed
+    for cam in rt.cameras:
+        for pkt in rt.phys_streams[cam].encode():
+            rt.phys_containers[cam].mux(pkt)
+    for container in rt.phys_containers.values():
+        container.close()
+    rt.phys_containers.clear()
+    for cam, acc in rt.phys_video_stats.items():
+        if acc.sampled > 0:
+            precomputed[cam] = acc.finalize()
+    return precomputed
+
+
+def _register_frame_tasks(frame_tasks: list[str], tasks_list: list[str], task_to_idx: dict[str, int]) -> tuple[np.ndarray, list[str]]:
+    ep_unique: list[str] = []
+    ep_task_indices = np.empty(len(frame_tasks), dtype=np.int64)
+    for local_f, task_text in enumerate(frame_tasks):
+        t_idx = task_to_idx.get(task_text)
+        if t_idx is None:
+            t_idx = len(tasks_list)
+            task_to_idx[task_text] = t_idx
+            tasks_list.append(task_text)
+        if task_text not in ep_unique:
+            ep_unique.append(task_text)
+        ep_task_indices[local_f] = t_idx
+    return ep_task_indices, ep_unique
+
+
+def _release_runtime_resources(rt: _V3MediaRuntime, *, export_failed: bool, created_target: bool) -> None:
+    if rt.frame_enc_workers:
+        rt.abort_event.set()
+        for worker in rt.frame_enc_workers.values():
+            worker.join(timeout=5.0)
+            worker.cleanup()
+        rt.frame_enc_workers.clear()
+    for container in rt.phys_containers.values():
+        try:
+            container.close()
+        except Exception as close_exc:
+            logger.debug("Export container close ignored: %s", close_exc)
+    if export_failed:
+        cleanup_failed_export_dir(rt.target, created_target=created_target)
 
 
 def export_clean_lerobot_v3(
@@ -70,240 +377,58 @@ def export_clean_lerobot_v3(
     progress_cb: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     """Export curated, relabeled, trimmed & segmented dataset into clean LeRobot v3.0."""
-    from .curation import compute_before_after_summary, normalize_segments
-
     saved_cfg = load_settings()
     resolved_accel = str(accel_mode if accel_mode is not None else saved_cfg.get("accel_mode") or "auto").strip().lower()
-    if mode not in {"logical", "physical"}:
-        raise ValueError("导出模式必须是 logical 或 physical")
-    if subtask_mode not in {"split_episodes", "dense_task_index"}:
-        raise ValueError("子任务导出模式必须是 split_episodes 或 dense_task_index")
-    if resolved_accel not in {"auto", "gpu", "cpu_mp", "cpu_compat", "compat"}:
-        raise ValueError("加速模式 accel_mode 必须是 auto、gpu、cpu_mp 或 cpu_compat")
-    if val_ratio < 0.0 or val_ratio >= 0.5:
-        raise ValueError("验证集比例 val_ratio 必须在 [0.0, 0.5) 之间")
     min_frames = max(1, int(min_frames))
-
-    source_root = normalize_user_path(session_meta["root_path"])
-    target = normalize_user_path(output_dir)
-    if target == source_root or target.is_relative_to(source_root) or source_root.is_relative_to(target):
-        raise ValueError("导出目标目录不能与原始数据目录重合或嵌套，以确保原始数据 100% 只读安全")
-    if target.exists():
-        if not target.is_dir():
-            raise ValueError(f"导出目标路径已存在且为普通文件，请指定目录路径：{target}")
-        if any(target.iterdir()):
-            raise ValueError(f"导出目录非空，请指定一个新的空目录：{target}")
+    source_root, target = validate_export_args_and_paths(
+        session_meta, output_dir, mode=mode, subtask_mode=subtask_mode,
+        resolved_accel=resolved_accel, val_ratio=val_ratio,
+    )
 
     started = time.perf_counter()
-    decisions = recipe.get("decisions") or {}
-    trims = recipe.get("trims") or {}
-    task_overrides = recipe.get("task_overrides") or {}
-    segments_map = recipe.get("segments") or {}
-    spike_repairs_map = recipe.get("spike_repairs") or {}
     info = session_meta["info"]
     fps = float(session_meta["fps"])
     cameras: list[str] = list(session_meta["cameras"])
-    media_kind: str = str(session_meta.get("media_kind") or "video")
+    media_kind = str(session_meta.get("media_kind") or "video")
     effective_mode = "physical" if media_kind == "frames" else mode
-
-    ordered_eps = sorted(episodes_summary, key=lambda item: int(item["episode_index"]))
-    kept_plan: list[tuple[int, int, int, list[str], dict[str, Any]]] = []
-    skipped_short: list[str] = []
-    too_short_errors: list[str] = []
-
-    for ep in ordered_eps:
-        ep_idx = int(ep["episode_index"])
-        key = str(ep_idx)
-        if decisions.get(key) == "drop":
-            continue
-        n_frames = int(ep["row_count"])
-        if n_frames <= 0:
-            continue
-        base_task = str(task_overrides.get(key) or ep.get("task") or "robot demonstration").strip() or "robot demonstration"
-        segs = normalize_segments(segments_map.get(key), n_frames, base_task)
-        trim = trims.get(key)
-        if segs and trim and n_frames > 0:
-            t_in_c = max(0, min(n_frames - 1, int(trim[0])))
-            t_out_c = max(t_in_c, min(n_frames - 1, int(trim[1])))
-            segs = [
-                {"start": max(s["start"], t_in_c), "end": min(s["end"], t_out_c), "task": s["task"]}
-                for s in segs
-                if max(s["start"], t_in_c) <= min(s["end"], t_out_c)
-            ]
-
-        if segs and subtask_mode == "split_episodes":
-            for seg_i, seg in enumerate(segs):
-                seg_len = seg["end"] - seg["start"] + 1
-                if seg_len < min_frames:
-                    label = f"轨迹 #{ep_idx} 第 {seg_i + 1} 段（{seg_len} 帧 < {min_frames}）"
-                    (skipped_short if skip_short else too_short_errors).append(label)
-                    continue
-                kept_plan.append((ep_idx, seg["start"], seg["end"], [seg["task"]] * seg_len, ep))
-        elif segs and subtask_mode == "dense_task_index":
-            t_in, t_out = segs[0]["start"], segs[-1]["end"]
-            seg_len = t_out - t_in + 1
-            if seg_len < min_frames:
-                label = f"轨迹 #{ep_idx}（{seg_len} 帧 < {min_frames}）"
-                (skipped_short if skip_short else too_short_errors).append(label)
-                continue
-            frame_tasks = [segs[0]["task"]] * seg_len
-            prev_task, prev_end = segs[0]["task"], t_in - 1
-            for seg in segs:
-                if seg["start"] > prev_end + 1:
-                    for gf in range(prev_end + 1, seg["start"]):
-                        frame_tasks[gf - t_in] = prev_task
-                for f in range(seg["start"], seg["end"] + 1):
-                    frame_tasks[f - t_in] = seg["task"]
-                prev_task, prev_end = seg["task"], seg["end"]
-            kept_plan.append((ep_idx, t_in, t_out, frame_tasks, ep))
-        else:
-            if trim:
-                t_in = max(0, min(n_frames - 1, int(trim[0])))
-                t_out = max(t_in, min(n_frames - 1, int(trim[1])))
-            else:
-                t_in, t_out = 0, n_frames - 1
-            seg_len = t_out - t_in + 1
-            if seg_len < min_frames:
-                label = f"轨迹 #{ep_idx}（{seg_len} 帧 < {min_frames}）"
-                (skipped_short if skip_short else too_short_errors).append(label)
-                continue
-            kept_plan.append((ep_idx, t_in, t_out, [base_task] * seg_len, ep))
-
-    if too_short_errors:
-        preview = "、".join(too_short_errors[:5])
-        raise ValueError(
-            f"检测到 {len(too_short_errors)} 条保留轨迹/子任务短于最短长度保护（min_frames={min_frames}）：{preview}。"
-            "请放宽裁剪范围、降低 min_frames，或勾选「自动跳过过短片段」后再导出。"
-        )
-    if not kept_plan:
-        raise ValueError("没有保留任何有效轨迹，无法导出空数据集")
-
-    expected_state_dim: int | None = None
-    expected_action_dim: int | None = None
-    for old_ep_idx, _t_in, _t_out, _ft, _ep in kept_plan:
-        cached = episodes_data[old_ep_idx]
-        s_mat, a_mat = cached["state"], cached["action"]
-        s_dim = int(s_mat.shape[1]) if s_mat.ndim == 2 else 0
-        a_dim = int(a_mat.shape[1]) if a_mat.ndim == 2 else 0
-        if expected_state_dim is None:
-            expected_state_dim, expected_action_dim = s_dim, a_dim
-        elif s_dim != expected_state_dim or a_dim != expected_action_dim:
-            raise ValueError(
-                f"保留轨迹 #{old_ep_idx} 的状态/动作维度 ({s_dim}/{a_dim}) 与首条保留轨迹 ({expected_state_dim}/{expected_action_dim}) 不一致，请先剔除异常轨迹再导出"
-            )
-
-    for old_ep_idx, _t_in, _t_out, _ft, _ep in kept_plan:
-        cached = episodes_data[old_ep_idx]
-        if media_kind == "frames":
-            providers = cached.get("frame_providers") or {}
-            for cam in cameras:
-                prov = providers.get(cam)
-                if prov is None or int(prov.frame_count) <= _t_out:
-                    avail = int(prov.frame_count) if prov is not None else 0
-                    raise ValueError(
-                        f"轨迹 #{old_ep_idx} 相机 {cam} 可用帧数（{avail}）不足以覆盖导出终点帧 {_t_out}，请裁剪或剔除后再导出"
-                    )
-        else:
-            cam_paths = cached.get("camera_paths") or {}
-            for cam in cameras:
-                vpath = Path(cam_paths[cam]).resolve() if cam in cam_paths else None
-                if vpath is None or not vpath.is_file():
-                    raise ValueError(
-                        f"轨迹 #{old_ep_idx} 缺少相机 {cam} 的视频文件，请先剔除该坏片再导出"
-                    )
-
-    created_target = not target.exists()
-    ep_idx_parts: list[np.ndarray] = []
-    frame_idx_parts: list[np.ndarray] = []
-    index_parts: list[np.ndarray] = []
-    ts_parts: list[np.ndarray] = []
-    task_idx_parts: list[np.ndarray] = []
-    state_parts: list[np.ndarray] = []
-    action_parts: list[np.ndarray] = []
-
-    tasks_list: list[str] = []
-    task_to_idx: dict[str, int] = {}
-    new_episode_rows: list[dict[str, Any]] = []
-    link_modes: set[str] = set()
-
-    logical_cam_map: dict[str, dict[Path, int]] = {cam: {} for cam in cameras}
-    phys_containers: dict[str, av.container.OutputContainer] = {}
-    phys_streams: dict[str, av.video.stream.VideoStream] = {}
-    phys_dims: dict[str, tuple[int, int]] = {}
-    phys_video_stats: dict[str, OnlineRgbStatsAccumulator] = {}
-    actual_codecs: dict[str, str] = {}
-    frame_enc_workers: dict[str, Any] = {}
-    abort_event: Any = threading.Event()
-    runtime_fallback: str | None = None
-    process_worker_count = 0
+    kept_plan, skipped_short = plan_kept_export_segments(
+        episodes_summary, recipe, subtask_mode=subtask_mode, min_frames=min_frames, skip_short=skip_short,
+    )
+    state_dim, action_dim = validate_plan_dimensions_and_media(
+        kept_plan, episodes_data, cameras=cameras, media_kind=media_kind,
+    )
 
     export_fps = float(max(1, int(round(fps)))) if effective_mode == "physical" else fps
     eff_preset = effective_video_preset(video_preset, fallback_preset=resolve_video_preset())
     eff_crf = max(18, min(28, int(video_crf if video_crf is not None else saved_cfg.get("video_crf") or 23)))
     save_html = bool(saved_cfg.get("auto_save_html_report", True) if auto_save_html is None else auto_save_html)
-    total_steps = len(kept_plan)
     total_planned_frames = sum(t_out - t_in + 1 for _ep_i, t_in, t_out, _ft, _ep in kept_plan)
-    global_frame = 0
-    export_failed = False
-    last_progress_emit = 0.0
-
-    if effective_mode == "physical" and cameras:
-        phys_dims = resolve_physical_camera_dims(info, episodes_data[kept_plan[0][0]], cameras)
+    phys_dims = resolve_physical_camera_dims(info, episodes_data[kept_plan[0][0]], cameras) if (effective_mode == "physical" and cameras) else {}
 
     exec_plan = select_export_execution_plan(
-        accel_mode=resolved_accel,
-        effective_mode=effective_mode,
-        media_kind=media_kind,
-        cameras=cameras,
-        total_frames=total_planned_frames,
-        dims_by_cam=phys_dims,
-        export_fps=export_fps,
-        has_compressed_hdf5_frames=has_compressed_hdf5_providers(episodes_data, kept_plan, cameras),
+        accel_mode=resolved_accel, effective_mode=effective_mode, media_kind=media_kind,
+        cameras=cameras, total_frames=total_planned_frames, dims_by_cam=phys_dims,
+        export_fps=export_fps, has_compressed_hdf5_frames=has_compressed_hdf5_providers(episodes_data, kept_plan, cameras),
     )
     cpu_count = int(exec_plan["cpu_count"])
-    active_accel_zh = str(exec_plan["preview_label_zh"])
-    active_accel_en = str(exec_plan["preview_label_en"])
+    rt = _V3MediaRuntime(
+        cameras=cameras, target=target, effective_mode=effective_mode, media_kind=media_kind,
+        fps=fps, export_fps=export_fps, eff_preset=eff_preset, eff_crf=eff_crf,
+        x264_threads=max(1, cpu_count // max(1, len(cameras))),
+        total_planned_frames=total_planned_frames, phys_dims=phys_dims,
+        logical_cam_map={cam: {} for cam in cameras},
+        active_accel_zh=str(exec_plan["preview_label_zh"]), active_accel_en=str(exec_plan["preview_label_en"]),
+    )
+    emit = _ProgressEmitter(progress_cb, started=started, total_steps=len(kept_plan), total_frames=total_planned_frames, rt=rt)
 
-    def _emit_progress(
-        stage: str,
-        *,
-        completed_eps: int,
-        completed_frames: int,
-        episode_index: int | None = None,
-        detail: str = "",
-        force: bool = False,
-    ) -> None:
-        nonlocal last_progress_emit
-        if progress_cb is None:
-            return
-        now = time.perf_counter()
-        if not force and (now - last_progress_emit) < 0.15:
-            return
-        last_progress_emit = now
-        elapsed_s = max(1e-3, now - started)
-        cur_fps = round(completed_frames / elapsed_s, 1) if completed_frames > 0 else 0.0
-        rem_frames = max(0, total_planned_frames - completed_frames)
-        eta_s = round(rem_frames / cur_fps, 1) if cur_fps > 0.1 and rem_frames > 0 else 0.0
-        payload: dict[str, Any] = {
-            "stage": stage,
-            "completed": completed_eps,
-            "total": total_steps,
-            "completed_frames": completed_frames,
-            "total_frames": total_planned_frames,
-            "fps": cur_fps,
-            "eta_seconds": eta_s,
-            "detail": detail,
-            "accel_label": active_accel_zh,
-            "accel_label_en": active_accel_en,
-        }
-        if episode_index is not None:
-            payload["episode_index"] = episode_index
-        progress_cb(payload)
-
-    def _check_encoder_errors() -> None:
-        root_err = resolve_worker_error(frame_enc_workers)
-        if root_err is not None:
-            raise root_err
+    created_target = not target.exists()
+    arrays: dict[str, list[np.ndarray]] = {k: [] for k in ("ep", "frame", "index", "ts", "task", "state", "action")}
+    tasks_list: list[str] = []
+    task_to_idx: dict[str, int] = {}
+    new_episode_rows: list[dict[str, Any]] = []
+    spike_repairs_map = recipe.get("spike_repairs") or {}
+    global_frame = 0
+    export_failed = False
 
     try:
         (target / "meta" / "episodes" / "chunk-000").mkdir(parents=True, exist_ok=True)
@@ -311,396 +436,90 @@ def export_clean_lerobot_v3(
         for cam in cameras:
             (target / "videos" / cam / "chunk-000").mkdir(parents=True, exist_ok=True)
 
-        if effective_mode == "physical" and cameras:
-            x264_threads = max(1, cpu_count // max(1, len(cameras)))
-            if media_kind == "frames":
-                frame_enc_workers, abort_event, runtime_fallback = start_frame_encoder_workers(
-                    cameras=cameras, phys_dims=phys_dims, target=target, export_fps=export_fps,
-                    video_preset=eff_preset, x264_threads=x264_threads, video_crf=eff_crf,
-                    total_planned_frames=total_planned_frames, plan=exec_plan,
-                )
-                process_worker_count = sum(1 for w in frame_enc_workers.values() if getattr(w, "is_process", False))
-                if runtime_fallback:
-                    active_accel_zh, active_accel_en, _, _ = format_accel_labels(
-                        accel_mode=resolved_accel, effective_mode=effective_mode,
-                        codecs=exec_plan.get("preferred_codecs") or {c: "libx264" for c in cameras},
-                        process_worker_count=0, fallback_suffix=True,
-                    )
-            else:
-                pref_codecs = exec_plan.get("preferred_codecs") or {}
-                pref_opts = exec_plan.get("preferred_opts") or {}
-                for cam in cameras:
-                    w, h = phys_dims[cam]
-                    out_mp4 = target / "videos" / cam / "chunk-000" / "file-000.mp4"
-                    container, stream, used_codec = open_h264_output_stream(
-                        out_mp4, width=w, height=h, export_fps=export_fps,
-                        preset=eff_preset, x264_threads=x264_threads, video_crf=eff_crf,
-                        preferred_codec=str(pref_codecs.get(cam) or "libx264"),
-                        preferred_opts=pref_opts.get(cam),
-                    )
-                    phys_containers[cam] = container
-                    phys_streams[cam] = stream
-                    actual_codecs[cam] = used_codec
-                    phys_video_stats[cam] = OnlineRgbStatsAccumulator(
-                        max_samples=48, total_expected_frames=total_planned_frames
-                    )
-                active_accel_zh, active_accel_en, _, _ = format_accel_labels(
-                    accel_mode=resolved_accel, effective_mode=effective_mode,
-                    codecs=actual_codecs, process_worker_count=0,
-                )
-
+        _init_physical_encoders(rt, exec_plan=exec_plan, resolved_accel=resolved_accel)
         io_workers = min(8, cpu_count)
-        io_pool: ThreadPoolExecutor | None = (
-            ThreadPoolExecutor(max_workers=io_workers)
-            if (effective_mode == "physical" and cameras and io_workers > 1)
-            else None
-        )
+        io_pool = ThreadPoolExecutor(max_workers=io_workers) if (effective_mode == "physical" and cameras and io_workers > 1) else None
         try:
             for new_ep_idx, (old_ep_idx, t_in, t_out, frame_tasks, _ep_summary) in enumerate(kept_plan):
-                _emit_progress(
-                    "exporting",
-                    completed_eps=new_ep_idx,
-                    completed_frames=global_frame,
-                    episode_index=old_ep_idx,
-                    detail=f"ep #{old_ep_idx}",
-                    force=True,
-                )
+                emit("exporting", completed_eps=new_ep_idx, completed_frames=global_frame, episode_index=old_ep_idx, detail=f"ep #{old_ep_idx}", force=True)
                 cached = episodes_data[old_ep_idx]
-                state_mat, action_mat, _ = apply_spike_repairs_to_matrices(
-                    cached["state"],
-                    cached["action"],
-                    spike_repairs_map.get(str(old_ep_idx)),
-                )
-                ts_arr: np.ndarray = cached["timestamps"]
+                state_mat, action_mat, _ = apply_spike_repairs_to_matrices(cached["state"], cached["action"], spike_repairs_map.get(str(old_ep_idx)))
                 seg_len = t_out - t_in + 1
-                from_index = global_frame
-                ep_unique_tasks: list[str] = []
-
-                ep_task_indices = np.empty(seg_len, dtype=np.int64)
-                for local_f, task_text in enumerate(frame_tasks):
-                    t_idx = task_to_idx.get(task_text)
-                    if t_idx is None:
-                        t_idx = len(tasks_list)
-                        task_to_idx[task_text] = t_idx
-                        tasks_list.append(task_text)
-                    if task_text not in ep_unique_tasks:
-                        ep_unique_tasks.append(task_text)
-                    ep_task_indices[local_f] = t_idx
-
-                if effective_mode == "physical":
-                    ep_rel_ts = np.round(np.arange(seg_len, dtype=np.float64) / export_fps, 6).astype(np.float32)
-                else:
-                    raw_base = ts_arr[t_in] if len(ts_arr) > t_in else None
-                    base_ts = _finite_float_or(raw_base, t_in / max(fps, 1.0))
-                    ep_ts_f64 = np.empty(seg_len, dtype=np.float64)
-                    for local_f in range(seg_len):
-                        src_f = t_in + local_f
-                        cur_ts = _finite_float_or(
-                            ts_arr[src_f] if len(ts_arr) > src_f else None,
-                            base_ts + local_f / max(fps, 1.0),
-                        )
-                        rel_ts = round(cur_ts - base_ts, 6)
-                        ep_ts_f64[local_f] = rel_ts if math.isfinite(rel_ts) else round(local_f / max(fps, 1.0), 6)
-                    ep_rel_ts = ep_ts_f64.astype(np.float32)
-
-                ep_idx_parts.append(np.full(seg_len, new_ep_idx, dtype=np.int64))
-                frame_idx_parts.append(np.arange(seg_len, dtype=np.int64))
-                index_parts.append(np.arange(global_frame, global_frame + seg_len, dtype=np.int64))
-                ts_parts.append(ep_rel_ts)
-                task_idx_parts.append(ep_task_indices)
-                state_parts.append(np.ascontiguousarray(state_mat[t_in : t_out + 1], dtype=np.float32))
-                action_parts.append(np.ascontiguousarray(action_mat[t_in : t_out + 1], dtype=np.float32))
+                ep_task_indices, ep_unique_tasks = _register_frame_tasks(frame_tasks, tasks_list, task_to_idx)
+                ep_rel_ts = build_episode_relative_timestamps(
+                    cached["timestamps"], t_in=t_in, seg_len=seg_len, fps=fps, export_fps=export_fps, effective_mode=effective_mode,
+                )
+                arrays["ep"].append(np.full(seg_len, new_ep_idx, dtype=np.int64))
+                arrays["frame"].append(np.arange(seg_len, dtype=np.int64))
+                arrays["index"].append(np.arange(global_frame, global_frame + seg_len, dtype=np.int64))
+                arrays["ts"].append(ep_rel_ts)
+                arrays["task"].append(ep_task_indices)
+                arrays["state"].append(np.ascontiguousarray(state_mat[t_in : t_out + 1], dtype=np.float32))
+                arrays["action"].append(np.ascontiguousarray(action_mat[t_in : t_out + 1], dtype=np.float32))
 
                 ep_row: dict[str, Any] = {
-                    "episode_index": new_ep_idx,
-                    "tasks": ep_unique_tasks,
-                    "length": seg_len,
-                    "dataset_from_index": from_index,
-                    "dataset_to_index": from_index + seg_len,
-                    "data/chunk_index": 0,
-                    "data/file_index": 0,
+                    "episode_index": new_ep_idx, "tasks": ep_unique_tasks, "length": seg_len,
+                    "dataset_from_index": global_frame, "dataset_to_index": global_frame + seg_len,
+                    "data/chunk_index": 0, "data/file_index": 0,
                 }
-
-                if media_kind == "frames":
-                    frame_providers = cached.get("frame_providers") or {}
-                    new_from = round(global_frame / export_fps, 6)
-                    new_to = round((global_frame + seg_len) / export_fps, 6)
-                    for cam in cameras:
-                        if frame_providers.get(cam) is None:
-                            raise RuntimeError(f"轨迹 {old_ep_idx} 缺少相机 {cam} 的帧数据源")
-                    dispatch_episode_frames(
-                        cameras=cameras,
-                        frame_providers=frame_providers,
-                        workers=frame_enc_workers,
-                        io_pool=io_pool,
-                        t_in=t_in,
-                        seg_len=seg_len,
-                        global_frame=global_frame,
-                        batch_size=min(32, max(8, io_workers * 2)),
-                        check_errors=_check_encoder_errors,
-                        on_batch_done=lambda done_f, ei=new_ep_idx, oei=old_ep_idx: _emit_progress(
-                            "exporting",
-                            completed_eps=ei,
-                            completed_frames=done_f,
-                            episode_index=oei,
-                            detail=f"ep #{oei}",
-                        ),
-                    )
-                    for cam in cameras:
-                        ep_row[f"videos/{cam}/chunk_index"] = 0
-                        ep_row[f"videos/{cam}/file_index"] = 0
-                        ep_row[f"videos/{cam}/from_timestamp"] = new_from
-                        ep_row[f"videos/{cam}/to_timestamp"] = new_to
-                else:
-                    cam_paths: dict[str, Path] = cached["camera_paths"]
-                    cam_segments: dict[str, dict[str, float | None]] = cached["camera_segments"]
-                    if effective_mode == "logical":
-                        for cam in cameras:
-                            src_mp4 = Path(cam_paths[cam]).resolve()
-                            file_map = logical_cam_map[cam]
-                            if src_mp4 not in file_map:
-                                file_idx = len(file_map)
-                                file_map[src_mp4] = file_idx
-                                dst_mp4 = target / "videos" / cam / "chunk-000" / f"file-{file_idx:03d}.mp4"
-                                link_modes.add(_link_or_copy(src_mp4, dst_mp4))
-                            else:
-                                file_idx = file_map[src_mp4]
-                            seg = cam_segments.get(cam) or {}
-                            old_from = _finite_float_or(seg.get("from_timestamp"), 0.0)
-                            ep_row[f"videos/{cam}/chunk_index"] = 0
-                            ep_row[f"videos/{cam}/file_index"] = file_idx
-                            ep_row[f"videos/{cam}/from_timestamp"] = round(old_from + (t_in / max(fps, 1.0)), 6)
-                            ep_row[f"videos/{cam}/to_timestamp"] = round(old_from + ((t_out + 1) / max(fps, 1.0)), 6)
-                    else:
-                        new_from = round(global_frame / export_fps, 6)
-                        new_to = round((global_frame + seg_len) / export_fps, 6)
-
-                        def _recut_one_cam(cam: str) -> None:
-                            src_mp4 = Path(cam_paths[cam]).resolve()
-                            seg = cam_segments.get(cam) or {}
-                            old_from = _finite_float_or(seg.get("from_timestamp"), 0.0)
-                            old_to = _finite_float_or(seg.get("to_timestamp"), -1.0)
-                            w, h = phys_dims[cam]
-                            try:
-                                written = _encode_trimmed_video_segment(
-                                    src_mp4, container=phys_containers[cam], out_stream=phys_streams[cam],
-                                    fps=fps, src_from_ts=old_from, src_to_ts=old_to if old_to > old_from else None,
-                                    trim_in=t_in, trim_out=t_out, global_frame_offset=global_frame,
-                                    target_width=w, target_height=h, stats_acc=phys_video_stats.get(cam),
-                                )
-                            except Exception:
-                                if global_frame != 0 or actual_codecs.get(cam) == "libx264":
-                                    raise
-                                # First-episode HW encode() fallback to libx264 for video-source physical recut
-                                out_mp4 = target / "videos" / cam / "chunk-000" / "file-000.mp4"
-                                try:
-                                    phys_containers[cam].close()
-                                except Exception:
-                                    pass
-                                out_mp4.unlink(missing_ok=True)
-                                c_fb, s_fb, used_fb = open_h264_output_stream(
-                                    out_mp4, width=w, height=h, export_fps=export_fps,
-                                    preset=eff_preset, x264_threads=x264_threads, video_crf=eff_crf,
-                                    preferred_codec="libx264",
-                                )
-                                phys_containers[cam], phys_streams[cam], actual_codecs[cam] = c_fb, s_fb, used_fb
-                                phys_video_stats[cam] = OnlineRgbStatsAccumulator(
-                                    max_samples=48, total_expected_frames=total_planned_frames
-                                )
-                                written = _encode_trimmed_video_segment(
-                                    src_mp4, container=c_fb, out_stream=s_fb,
-                                    fps=fps, src_from_ts=old_from, src_to_ts=old_to if old_to > old_from else None,
-                                    trim_in=t_in, trim_out=t_out, global_frame_offset=global_frame,
-                                    target_width=w, target_height=h, stats_acc=phys_video_stats.get(cam),
-                                )
-                            if written != seg_len:
-                                raise RuntimeError(
-                                    f"物理裁剪编码相机 {cam}（轨迹 {old_ep_idx}）帧数不匹配：期望 {seg_len} 帧，实际 {written} 帧"
-                                )
-
-                        if io_pool is not None and len(cameras) > 1:
-                            for fut in [io_pool.submit(_recut_one_cam, cam) for cam in cameras]:
-                                fut.result()
-                        else:
-                            for cam in cameras:
-                                _recut_one_cam(cam)
-
-                        for cam in cameras:
-                            ep_row[f"videos/{cam}/chunk_index"] = 0
-                            ep_row[f"videos/{cam}/file_index"] = 0
-                            ep_row[f"videos/{cam}/from_timestamp"] = new_from
-                            ep_row[f"videos/{cam}/to_timestamp"] = new_to
-
+                _export_episode_media(
+                    rt, ep_row=ep_row, cached=cached, old_ep_idx=old_ep_idx, new_ep_idx=new_ep_idx,
+                    t_in=t_in, t_out=t_out, seg_len=seg_len, global_frame=global_frame,
+                    io_pool=io_pool, io_workers=io_workers, emit=emit,
+                )
                 new_episode_rows.append(ep_row)
                 global_frame += seg_len
         finally:
             if io_pool is not None:
                 io_pool.shutdown(wait=True, cancel_futures=True)
 
-        precomputed_cam_stats: dict[str, dict[str, Any]] = {}
-        if effective_mode == "physical":
-            if frame_enc_workers:
-                actual_codecs, precomputed_cam_stats = finalize_frame_encoder_workers(frame_enc_workers)
-            else:
-                for cam in cameras:
-                    for pkt in phys_streams[cam].encode():
-                        phys_containers[cam].mux(pkt)
-                for container in phys_containers.values():
-                    container.close()
-                phys_containers.clear()
-                for cam, acc in phys_video_stats.items():
-                    if acc.sampled > 0:
-                        precomputed_cam_stats[cam] = acc.finalize()
-
+        precomputed_cam_stats = _finalize_physical_encoders(rt)
         accel_summary = build_acceleration_summary(
-            plan=exec_plan,
-            effective_mode=effective_mode,
-            actual_codecs=actual_codecs,
-            process_worker_count=process_worker_count,
-            runtime_fallback=runtime_fallback,
+            plan=exec_plan, effective_mode=effective_mode, actual_codecs=rt.actual_codecs,
+            process_worker_count=rt.process_worker_count, runtime_fallback=rt.runtime_fallback,
         )
-        active_accel_zh = str(accel_summary["label_zh"])
-        active_accel_en = str(accel_summary["label_en"])
-
-        _emit_progress("writing_parquet", completed_eps=total_steps, completed_frames=global_frame, detail="Parquet", force=True)
-
-        all_ep_arr = np.concatenate(ep_idx_parts) if ep_idx_parts else np.zeros(0, dtype=np.int64)
-        all_frame_arr = np.concatenate(frame_idx_parts) if frame_idx_parts else np.zeros(0, dtype=np.int64)
-        all_index_arr = np.concatenate(index_parts) if index_parts else np.zeros(0, dtype=np.int64)
-        all_ts_arr = np.concatenate(ts_parts) if ts_parts else np.zeros(0, dtype=np.float32)
-        all_task_arr = np.concatenate(task_idx_parts) if task_idx_parts else np.zeros(0, dtype=np.int64)
-        state_dim, action_dim = int(expected_state_dim or 0), int(expected_action_dim or 0)
-        state_all = (
-            np.ascontiguousarray(np.concatenate(state_parts, axis=0), dtype=np.float32)
-            if state_parts
-            else np.zeros((0, state_dim), dtype=np.float32)
+        rt.active_accel_zh, rt.active_accel_en = str(accel_summary["label_zh"]), str(accel_summary["label_en"])
+        meta_out = write_v3_tables_and_reports(
+            target, session_meta=session_meta, source_root=source_root, info=info,
+            first_ep_meta=episodes_data[kept_plan[0][0]], cameras=cameras, effective_mode=effective_mode,
+            subtask_mode=subtask_mode, phys_dims=phys_dims, export_fps=export_fps,
+            state_dim=state_dim, action_dim=action_dim, val_ratio=val_ratio, min_frames=min_frames,
+            skipped_short=skipped_short, link_modes=rt.link_modes, tasks_list=tasks_list,
+            new_episode_rows=new_episode_rows, arrays=arrays, precomputed_cam_stats=precomputed_cam_stats,
+            accel_summary=accel_summary, episodes_summary=episodes_summary, recipe=recipe,
+            started=started, save_html=save_html, emit_progress=emit,
         )
-        action_all = (
-            np.ascontiguousarray(np.concatenate(action_parts, axis=0), dtype=np.float32)
-            if action_parts
-            else np.zeros((0, action_dim), dtype=np.float32)
-        )
-
-        data_table = pa.table({
-            "episode_index": pa.array(all_ep_arr, type=pa.int64()),
-            "frame_index": pa.array(all_frame_arr, type=pa.int64()),
-            "index": pa.array(all_index_arr, type=pa.int64()),
-            "timestamp": pa.array(all_ts_arr, type=pa.float32()),
-            "task_index": pa.array(all_task_arr, type=pa.int64()),
-            "observation.state": numpy_2d_to_arrow_list(state_all),
-            "action": numpy_2d_to_arrow_list(action_all),
-        })
-        pq.write_table(data_table, target / "data" / "chunk-000" / "file-000.parquet")
-        pq.write_table(
-            pa.Table.from_pylist(new_episode_rows),
-            target / "meta" / "episodes" / "chunk-000" / "file-000.parquet",
-        )
-        write_lerobot_v3_tasks_parquet(target / "meta" / "tasks.parquet", tasks_list)
-
-        src_features = info.get("features") or {}
-        new_features = build_lerobot_v3_features(
-            src_features=src_features, first_ep_meta=episodes_data[kept_plan[0][0]],
-            cameras=cameras, effective_mode=effective_mode, phys_dims=phys_dims,
-            export_fps=export_fps, state_dim=state_dim, action_dim=action_dim,
-        )
-
-        splits = compute_splits_dict(len(new_episode_rows), val_ratio)
-        new_info: dict[str, Any] = {
-            "codebase_version": "v3.0",
-            "robot_type": info.get("robot_type") or session_meta.get("robot") or "LeRobot Curated",
-            "total_episodes": len(new_episode_rows),
-            "total_frames": global_frame,
-            "total_tasks": len(tasks_list),
-            "chunks_size": 1000,
-            "fps": export_fps,
-            "splits": splits,
-            "data_path": "data/chunk-{chunk_index:03d}/file-{file_index:03d}.parquet",
-            "features": new_features,
-        }
-        if cameras:
-            new_info["video_path"] = "videos/{video_key}/chunk-{chunk_index:03d}/file-{file_index:03d}.mp4"
-        (target / "meta" / "info.json").write_text(
-            json.dumps(new_info, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8"
-        )
-        _emit_progress("computing_stats", completed_eps=total_steps, completed_frames=global_frame, detail="stats.json", force=True)
-        stats_payload, stats_warnings = compute_lerobot_stats(
-            target_root=target, cameras=cameras, all_state=state_all, all_action=action_all,
-            all_ts=all_ts_arr, all_frame_idx=all_frame_arr, all_ep_idx=all_ep_arr,
-            all_index=all_index_arr, all_task_idx=all_task_arr,
-            state_names=_extract_channel_names(src_features, "observation.state"),
-            action_names=_extract_channel_names(src_features, "action"),
-            precomputed_camera_stats=precomputed_cam_stats,
-        )
-        (target / "meta" / "stats.json").write_text(
-            json.dumps(stats_payload, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8"
-        )
-
-        _emit_progress("verifying", completed_eps=total_steps, completed_frames=global_frame, detail="PTS", force=True)
-        ts_verify = verify_exported_timestamps(target, new_episode_rows, cameras, export_fps)
-        summary = compute_before_after_summary(episodes_summary, recipe, repo_or_path=str(source_root))
-        elapsed_ms = round((time.perf_counter() - started) * 1000.0, 1)
-        write_export_quality_reports(
-            target, effective_mode=effective_mode, subtask_mode=subtask_mode, accel_summary=accel_summary,
-            min_frames=min_frames, skipped_short=skipped_short, splits=splits, link_modes=link_modes,
-            elapsed_ms=elapsed_ms, stats_warnings=stats_warnings, ts_verify=ts_verify, summary=summary,
-            recipe=recipe, exported_episodes=len(new_episode_rows), global_frame=global_frame, tasks_count=len(tasks_list),
-        )
-        if save_html:
-            write_export_html_report(
-                target, effective_mode=effective_mode, accel_label=accel_summary["label_zh"],
-                elapsed_ms=elapsed_ms, exported_episodes=len(new_episode_rows),
-                global_frame=global_frame, summary=summary, ts_verify=ts_verify,
-            )
     except BaseException as exc:
         export_failed = True
-        abort_event.set()
-        if frame_enc_workers:
-            for worker in frame_enc_workers.values():
+        rt.abort_event.set()
+        if rt.frame_enc_workers:
+            for worker in rt.frame_enc_workers.values():
                 worker.join(timeout=2.0)
-            root_err = resolve_worker_error(frame_enc_workers, exc)
+            root_err = resolve_worker_error(rt.frame_enc_workers, exc)
             if root_err is not None and root_err is not exc:
                 raise root_err from exc
         raise
     finally:
-        if frame_enc_workers:
-            abort_event.set()
-            for worker in frame_enc_workers.values():
-                worker.join(timeout=5.0)
-                worker.cleanup()
-            frame_enc_workers.clear()
-        for container in phys_containers.values():
-            try:
-                container.close()
-            except Exception:
-                pass
-        if export_failed:
-            if created_target and target.exists():
-                shutil.rmtree(target, ignore_errors=True)
-            elif target.is_dir():
-                for child in ("meta", "data", "videos", "QUALITY_REPORT.json", "QUALITY_REPORT.md", "QUALITY_REPORT.html"):
-                    p = target / child
-                    if p.is_dir():
-                        shutil.rmtree(p, ignore_errors=True)
-                    elif p.exists():
-                        p.unlink(missing_ok=True)
+        _release_runtime_resources(rt, export_failed=export_failed, created_target=created_target)
 
-    _emit_progress("done", completed_eps=total_steps, completed_frames=global_frame, detail="done", force=True)
-
+    emit("done", completed_eps=len(kept_plan), completed_frames=global_frame, detail="done", force=True)
+    summary = meta_out["summary"]
+    logger.info("Exported LeRobot v3 dataset to %s (%d episodes, %d frames, %.1f ms)", target, len(new_episode_rows), global_frame, meta_out["elapsed_ms"])
     return {
         "output_dir": str(target),
         "mode": effective_mode,
         "subtask_mode": subtask_mode,
         "acceleration": accel_summary,
-        "elapsed_ms": elapsed_ms,
+        "elapsed_ms": meta_out["elapsed_ms"],
         "episodes_exported": len(new_episode_rows),
         "frames_exported": global_frame,
         "tasks_exported": len(tasks_list),
-        "splits": splits,
+        "splits": meta_out["splits"],
         "skipped_short": skipped_short,
-        "stats_warnings": stats_warnings,
-        "timestamp_verification": ts_verify,
-        "video_link_modes": sorted(link_modes),
-        "cross_device_copy": "copy" in link_modes,
+        "stats_warnings": meta_out["stats_warnings"],
+        "timestamp_verification": meta_out["ts_verify"],
+        "video_link_modes": sorted(rt.link_modes),
+        "cross_device_copy": "copy" in rt.link_modes,
         "repaired_spike_episodes": summary["repaired_spike_episodes"],
         "repaired_spike_count": summary["repaired_spike_count"],
         "summary": summary,

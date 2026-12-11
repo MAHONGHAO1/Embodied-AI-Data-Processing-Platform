@@ -104,16 +104,6 @@ def run_doctor() -> dict:
         checks.append(_check("work_dir", "fail", f"不可写：{exc}", "检查磁盘权限或 ROBODATA 工作目录"))
 
     try:
-        from .jobs import JobStore
-        queue = JobStore(layout.business).summary()
-        checks.append(_check("queue", "pass",
-                             f"SQLite 可读；{queue['total']} 个任务，运行中 "
-                             f"{1 if queue['running'] else 0}"))
-    except Exception as exc:  # noqa: BLE001 - doctor must report, not crash
-        checks.append(_check("queue", "fail", f"队列数据库不可用：{exc}",
-                             "检查 work/business 权限或删除损坏的 queue/jobs.sqlite3"))
-
-    try:
         disk_target = config.PROJECT_ROOT if config.IS_SOURCE_CHECKOUT else layout.home
         free = shutil.disk_usage(disk_target).free
         status = "pass" if free >= 30 * 1024 ** 3 else "warn"

@@ -3,6 +3,7 @@ import { AlertTriangle, Box, CheckCircle2, Crosshair, Keyboard, Scissors, Shield
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { cn } from '../../lib/utils';
+import { useI18n } from '../i18n';
 import { getEffectiveEpisodeStatus } from '../quality';
 import type { StudioEpisodeDetail, StudioRecipe } from '../types';
 
@@ -23,19 +24,20 @@ interface InspectorRailProps {
 const IS_MAC =
   typeof navigator !== 'undefined' && /mac|iphone|ipad/i.test(navigator.platform || navigator.userAgent || '');
 
-const SHORTCUTS: Array<[string, string]> = [
-  ['↑ / ↓ 或 W / S', '切换上下条轨迹'],
-  ['Space', '播放 / 暂停'],
-  ['← / →', '逐帧微调'],
-  ['1 / 2 / 4', '切换 1x / 2x / 4x 倍速'],
-  ['[  /  ]', '设裁剪入点 / 出点'],
-  ['A', '采纳首尾死区裁剪建议'],
-  ['C', '在当前帧切分子任务'],
-  ['K / X', '保留 / 剔除并跳下一条'],
-  [IS_MAC ? '⌘ + Z' : 'Ctrl + Z', '撤销上一步操作'],
+const SHORTCUTS: Array<[string, string, string, string]> = [
+  ['↑ / ↓ 或 W / S', '↑ / ↓ or W / S', '切换上下条轨迹', 'Previous / Next episode'],
+  ['Space', 'Space', '播放 / 暂停', 'Play / Pause'],
+  ['← / →', '← / →', '逐帧微调', 'Step frame by frame'],
+  ['1 / 2 / 4 / 5', '1 / 2 / 4 / 5', '切换 1x / 2x / 4x / 5x 倍速', 'Switch 1x / 2x / 4x / 5x speed'],
+  ['[  /  ]', '[  /  ]', '设裁剪入点 / 出点', 'Set trim in / out point'],
+  ['A', 'A', '采纳首尾死区裁剪建议', 'Adopt suggested dead-zone trim'],
+  ['C', 'C', '在当前帧切分子任务', 'Split subtask at current frame'],
+  ['K / X', 'K / X', '保留 / 剔除并跳下一条', 'Keep / Drop & jump next'],
+  [IS_MAC ? '⌘ + Z' : 'Ctrl + Z', IS_MAC ? '⌘ + Z' : 'Ctrl + Z', '撤销上一步操作', 'Undo last action'],
 ];
 
 export function InspectorRail({ sessionId, currentFrame = 0, cameras = [], episode, recipe, onJumpToFrame, onAdoptSuggestedTrim }: InspectorRailProps) {
+  const { t } = useI18n();
   const [show3D, setShow3D] = useState(false);
   const m = episode.metrics;
   const eff = getEffectiveEpisodeStatus(episode, recipe);
@@ -68,7 +70,7 @@ export function InspectorRail({ sessionId, currentFrame = 0, cameras = [], episo
             className="w-full justify-center gap-1.5 text-xs"
           >
             <Box className="h-3.5 w-3.5" />
-            <span>{show3D ? '收起 3D 空间轨迹 / 深度伪彩' : '展开 3D 空间轨迹 / 深度伪彩'}</span>
+            <span>{show3D ? t('收起 3D 空间轨迹 / 深度伪彩', 'Hide 3D Trajectory / Depth Map') : t('展开 3D 空间轨迹 / 深度伪彩', 'Show 3D Trajectory / Depth Map')}</span>
           </Button>
           {show3D && (
             <Suspense fallback={null}>
@@ -88,7 +90,7 @@ export function InspectorRail({ sessionId, currentFrame = 0, cameras = [], episo
       <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3">
         <div className="flex items-center justify-between">
           <div>
-            <div className="text-[11px] font-medium text-[var(--fg-muted)]">综合演示质量分</div>
+            <div className="text-[11px] font-medium text-[var(--fg-muted)]">{t('综合演示质量分', 'Overall Quality Score')}</div>
             <div className="mt-0.5 flex items-baseline gap-1.5">
               <span className={cn('font-mono text-3xl font-bold leading-none', scoreColor)}>
                 {eff.score}
@@ -97,32 +99,32 @@ export function InspectorRail({ sessionId, currentFrame = 0, cameras = [], episo
             </div>
           </div>
           <Badge variant={eff.grade === 'error' ? 'error' : eff.grade === 'warn' ? 'warn' : 'good'}>
-            {eff.grade === 'error' ? '存在硬故障' : eff.grade === 'warn' ? '建议洗片/裁剪' : '高质量轨迹'}
+            {eff.grade === 'error' ? t('存在硬故障', 'Hard Error') : eff.grade === 'warn' ? t('建议洗片/裁剪', 'Review / Trim') : t('高质量轨迹', 'High Quality')}
           </Badge>
         </div>
 
         {/* 4 Teleoperation Soft Metric Tiles */}
         <div className="mt-3 grid grid-cols-2 gap-1.5 text-[11px]">
           <div className="rounded bg-[var(--bg-panel)] p-2 border border-[var(--border-subtle)]">
-            <div className="text-[10px] text-[var(--fg-muted)]">首尾静止死区</div>
+            <div className="text-[10px] text-[var(--fg-muted)]">{t('首尾静止死区', 'Head/Tail Idle')}</div>
             <div className={cn('mt-0.5 font-mono font-semibold', m?.head_tail_idle_flagged ? 'text-[var(--warn)]' : 'text-[var(--fg-primary)]')}>
               {(idleRatio * 100).toFixed(1)}% ({idleHead}/{idleTail}f)
             </div>
           </div>
           <div className="rounded bg-[var(--bg-panel)] p-2 border border-[var(--border-subtle)]">
-            <div className="text-[10px] text-[var(--fg-muted)]">动作抖动 Jerk</div>
+            <div className="text-[10px] text-[var(--fg-muted)]">{t('动作抖动 Jerk', 'Action Jerk')}</div>
             <div className={cn('mt-0.5 font-mono font-semibold', m?.high_action_jerk_flagged ? 'text-[var(--warn)]' : 'text-[var(--fg-primary)]')}>
               {jerkIndex.toFixed(2)} ({(jerkRev * 100).toFixed(0)}%)
             </div>
           </div>
           <div className="rounded bg-[var(--bg-panel)] p-2 border border-[var(--border-subtle)]">
-            <div className="text-[10px] text-[var(--fg-muted)]">夹爪抽搐次数</div>
+            <div className="text-[10px] text-[var(--fg-muted)]">{t('夹爪抽搐次数', 'Gripper Chatter')}</div>
             <div className={cn('mt-0.5 font-mono font-semibold', m?.gripper_chatter_flagged ? 'text-[var(--warn)]' : 'text-[var(--fg-primary)]')}>
-              {gripperRev} 次
+              {t(`${gripperRev} 次`, `${gripperRev}x`)}
             </div>
           </div>
           <div className="rounded bg-[var(--bg-panel)] p-2 border border-[var(--border-subtle)]">
-            <div className="text-[10px] text-[var(--fg-muted)]">相机黑屏/冻帧</div>
+            <div className="text-[10px] text-[var(--fg-muted)]">{t('相机黑屏/冻帧', 'Blackout / Freeze')}</div>
             <div className={cn(
               'mt-0.5 font-mono font-semibold',
               (blackoutFrames.length > 0 || freezeRuns.length > 0)
@@ -130,12 +132,12 @@ export function InspectorRail({ sessionId, currentFrame = 0, cameras = [], episo
                 : 'text-[var(--ok)]',
             )}>
               {!episode.deep_scanned
-                ? '深检中…'
+                ? t('深检中…', 'Scanning…')
                 : blackoutFrames.length > 0
-                  ? `黑屏 ${blackoutFrames.length} 抽检帧`
+                  ? t(`黑屏 ${blackoutFrames.length} 抽检帧`, `Blackout (${blackoutFrames.length} frames)`)
                   : freezeRuns.length > 0
-                    ? `冻帧 ${freezeRuns.length} 段`
-                    : '正常'}
+                    ? t(`冻帧 ${freezeRuns.length} 段`, `Freeze (${freezeRuns.length} runs)`)
+                    : t('正常', 'Normal')}
             </div>
           </div>
         </div>
@@ -143,7 +145,7 @@ export function InspectorRail({ sessionId, currentFrame = 0, cameras = [], episo
         {hasSuggestedTrim && (
           <Button variant="warning" size="sm" className="mt-2.5 w-full" onClick={onAdoptSuggestedTrim}>
             <Scissors className="h-3.5 w-3.5" />
-            <span>一键采纳裁剪 [{m.suggested_trim_in}–{m.suggested_trim_out}]</span>
+            <span>{t(`一键采纳裁剪 [${m.suggested_trim_in}–${m.suggested_trim_out}]`, `Adopt Trim [${m.suggested_trim_in}–${m.suggested_trim_out}]`)}</span>
           </Button>
         )}
       </div>
@@ -151,13 +153,13 @@ export function InspectorRail({ sessionId, currentFrame = 0, cameras = [], episo
       {/* Diagnostic Issues List with Click-to-Jump */}
       <div className="space-y-2">
         <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-[var(--fg-muted)]">
-          <span>体检诊断明细 ({episode.issues.length})</span>
+          <span>{t(`体检诊断明细 (${episode.issues.length})`, `Diagnostics (${episode.issues.length})`)}</span>
         </div>
 
         {episode.issues.length === 0 ? (
           <div className="flex items-center gap-2 rounded-lg border border-[var(--ok)]/25 bg-[var(--ok-soft)] p-2.5 text-xs text-[var(--ok)]">
             <CheckCircle2 className="h-4 w-4 shrink-0" />
-            <span>全部 17 项体检规则通过，未发现异常。</span>
+            <span>{t('全部 17 项体检规则通过，未发现异常。', 'All 17 quality checks passed with no issues.')}</span>
           </div>
         ) : (
           <div className="space-y-1.5">
@@ -186,7 +188,7 @@ export function InspectorRail({ sessionId, currentFrame = 0, cameras = [], episo
                       className="inline-flex items-center gap-1 rounded bg-black/25 px-1.5 py-0.5 font-mono text-[10px] text-[var(--fg-primary)] hover:bg-black/45 cursor-pointer"
                     >
                       <Crosshair className="h-2.5 w-2.5" />
-                      <span>跳至 {iss.frame_index}f</span>
+                      <span>{t(`跳至 ${iss.frame_index}f`, `Jump ${iss.frame_index}f`)}</span>
                     </button>
                   )}
                 </div>
@@ -201,14 +203,14 @@ export function InspectorRail({ sessionId, currentFrame = 0, cameras = [], episo
       <div className="space-y-1.5 border-t border-[var(--border-subtle)] pt-3">
         <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--fg-muted)]">
           <Keyboard className="h-3.5 w-3.5" />
-          <span>键盘流快捷键</span>
+          <span>{t('键盘流快捷键', 'Keyboard Shortcuts')}</span>
         </div>
         <div className="space-y-1">
-          {SHORTCUTS.map(([keys, desc]) => (
-            <div key={keys} className="flex items-center justify-between text-[11px]">
-              <span className="text-[var(--fg-secondary)]">{desc}</span>
+          {SHORTCUTS.map(([keysZh, keysEn, descZh, descEn]) => (
+            <div key={keysEn} className="flex items-center justify-between text-[11px]">
+              <span className="text-[var(--fg-secondary)]">{t(descZh, descEn)}</span>
               <kbd className="rounded border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--fg-primary)]">
-                {keys}
+                {t(keysZh, keysEn)}
               </kbd>
             </div>
           ))}

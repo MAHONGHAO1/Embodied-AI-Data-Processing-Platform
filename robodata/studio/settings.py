@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import html
 import ipaddress
 import json
 import os
@@ -21,6 +20,7 @@ import uuid
 from ..config import _UI_CLEARABLE_CACHE_ENTRIES, runtime_home
 from .export_accel import available_memory_gb, probe_hardware_h264_config
 from .fs import detect_os_family, is_headless_or_ssh, is_loopback_host, is_unc_or_device_path, normalize_user_path, reject_unc_path
+from .settings_reports import write_export_html_report
 
 _SETTINGS_LOCK = threading.Lock()
 
@@ -186,55 +186,62 @@ def _parse_bounded_int(val: Any, *, field: str, lo: int, hi: int) -> int:
     return iv
 
 
+_ENUM_FIELD_RULES: dict[str, tuple[set[str], str]] = {
+    "video_preset": (VALID_VIDEO_PRESETS, "视频预设必须是 ultrafast、veryfast 或 fast"),
+    "inspect_profile": (VALID_INSPECT_PROFILES, "质检预设必须是 balanced、strict 或 relaxed"),
+    "idle_trim_sensitivity": (VALID_IDLE_SENSITIVITIES, "发呆灵敏度必须是 normal、sensitive 或 conservative"),
+    "default_ui_mode": (VALID_UI_MODES, "默认界面模式必须是 simple 或 pro"),
+}
+_INT_FIELD_BOUNDS: dict[str, tuple[int, int]] = {
+    "video_crf": (18, 28),
+    "default_min_frames": (1, 1000),
+}
+_BOOL_FIELDS = ("auto_save_html_report", "auto_open_export_folder", "vlm_enabled")
+_STRIPPED_STR_FIELDS: dict[str, int | None] = {
+    "default_export_dir": None,
+    "hf_token": None,
+    "vlm_model": 120,
+    "vlm_api_key": None,
+}
+
+
+def _sanitize_int_field(raw_val: Any, lo: int, hi: int) -> int | None:
+    if raw_val is None or isinstance(raw_val, bool):
+        return None
+    try:
+        return max(lo, min(hi, int(raw_val)))
+    except (TypeError, ValueError):
+        return None
+
+
 def _sanitize_settings(raw: dict[str, Any]) -> dict[str, Any]:
     out = dict(DEFAULT_SETTINGS)
-    if "accel_mode" in raw and raw["accel_mode"] is not None:
+    if raw.get("accel_mode") is not None:
         try:
             out["accel_mode"] = normalize_accel_mode(str(raw["accel_mode"]))
         except ValueError:
             pass
-    if str(raw.get("video_preset") or "").strip().lower() in VALID_VIDEO_PRESETS:
-        out["video_preset"] = str(raw["video_preset"]).strip().lower()
-    if "video_crf" in raw and raw["video_crf"] is not None and not isinstance(raw["video_crf"], bool):
-        try:
-            out["video_crf"] = max(18, min(28, int(raw["video_crf"])))
-        except (TypeError, ValueError):
-            pass
-    if isinstance(raw.get("default_export_dir"), str):
-        out["default_export_dir"] = raw["default_export_dir"].strip()
-    if str(raw.get("inspect_profile") or "").strip().lower() in VALID_INSPECT_PROFILES:
-        out["inspect_profile"] = str(raw["inspect_profile"]).strip().lower()
-    if "default_min_frames" in raw and raw["default_min_frames"] is not None and not isinstance(raw["default_min_frames"], bool):
-        try:
-            out["default_min_frames"] = max(1, min(1000, int(raw["default_min_frames"])))
-        except (TypeError, ValueError):
-            pass
-    if str(raw.get("idle_trim_sensitivity") or "").strip().lower() in VALID_IDLE_SENSITIVITIES:
-        out["idle_trim_sensitivity"] = str(raw["idle_trim_sensitivity"]).strip().lower()
-    if isinstance(raw.get("hf_endpoint"), str):
-        try:
-            out["hf_endpoint"] = _validate_hf_endpoint(raw["hf_endpoint"])
-        except ValueError:
-            out["hf_endpoint"] = ""
-    if isinstance(raw.get("hf_token"), str):
-        out["hf_token"] = raw["hf_token"].strip()
-    if str(raw.get("default_ui_mode") or "").strip().lower() in VALID_UI_MODES:
-        out["default_ui_mode"] = str(raw["default_ui_mode"]).strip().lower()
-    if "auto_save_html_report" in raw:
-        out["auto_save_html_report"] = bool(raw["auto_save_html_report"])
-    if "auto_open_export_folder" in raw:
-        out["auto_open_export_folder"] = bool(raw["auto_open_export_folder"])
-    if "vlm_enabled" in raw:
-        out["vlm_enabled"] = bool(raw["vlm_enabled"])
-    if isinstance(raw.get("vlm_base_url"), str):
-        try:
-            out["vlm_base_url"] = validate_vlm_base_url(raw["vlm_base_url"])
-        except ValueError:
-            out["vlm_base_url"] = ""
-    if isinstance(raw.get("vlm_model"), str):
-        out["vlm_model"] = raw["vlm_model"].strip()[:120]
-    if isinstance(raw.get("vlm_api_key"), str):
-        out["vlm_api_key"] = raw["vlm_api_key"].strip()
+    for key, (valid_vals, _err) in _ENUM_FIELD_RULES.items():
+        val = str(raw.get(key) or "").strip().lower()
+        if val in valid_vals:
+            out[key] = val
+    for key, (lo, hi) in _INT_FIELD_BOUNDS.items():
+        parsed = _sanitize_int_field(raw.get(key), lo, hi)
+        if parsed is not None:
+            out[key] = parsed
+    for key, max_len in _STRIPPED_STR_FIELDS.items():
+        if isinstance(raw.get(key), str):
+            text = raw[key].strip()
+            out[key] = text[:max_len] if max_len is not None else text
+    for key in _BOOL_FIELDS:
+        if key in raw:
+            out[key] = bool(raw[key])
+    for key, validator in (("hf_endpoint", _validate_hf_endpoint), ("vlm_base_url", validate_vlm_base_url)):
+        if isinstance(raw.get(key), str):
+            try:
+                out[key] = validator(raw[key])
+            except ValueError:
+                out[key] = ""
     return out
 
 
@@ -306,93 +313,83 @@ def effective_video_preset(
     return fallback_preset
 
 
+def _apply_secret_patch(
+    merged: dict[str, Any],
+    patch: dict[str, Any],
+    *,
+    field: str,
+    clear_flag: str,
+    label: str,
+) -> bool:
+    if patch.get(clear_flag):
+        merged[field] = ""
+        return True
+    if field in patch and patch[field] is not None:
+        val = str(patch[field]).strip()
+        if any(ch in val for ch in ("\r", "\n", "\x00")):
+            raise ValueError(f"{label} 不能包含换行符或控制字符")
+        if val:
+            merged[field] = val
+    return False
+
+
+def _apply_settings_patch(merged: dict[str, Any], patch: dict[str, Any]) -> tuple[bool, bool, bool]:
+    if patch.get("accel_mode") is not None:
+        merged["accel_mode"] = normalize_accel_mode(str(patch["accel_mode"]))
+    for key, (valid_vals, err_msg) in _ENUM_FIELD_RULES.items():
+        if patch.get(key) is not None:
+            val = str(patch[key]).strip().lower()
+            if val not in valid_vals:
+                raise ValueError(err_msg)
+            merged[key] = val
+    for key, (lo, hi) in _INT_FIELD_BOUNDS.items():
+        if patch.get(key) is not None:
+            merged[key] = _parse_bounded_int(patch[key], field=key, lo=lo, hi=hi)
+    for key in _BOOL_FIELDS:
+        if patch.get(key) is not None:
+            merged[key] = bool(patch[key])
+    if patch.get("default_export_dir") is not None:
+        raw_dir = str(patch["default_export_dir"]).strip()
+        merged["default_export_dir"] = str(normalize_user_path(raw_dir)) if raw_dir else ""
+    ep_patched = False
+    if patch.get("hf_endpoint") is not None:
+        merged["hf_endpoint"] = _validate_hf_endpoint(str(patch["hf_endpoint"]))
+        ep_patched = True
+    if patch.get("vlm_base_url") is not None:
+        merged["vlm_base_url"] = validate_vlm_base_url(str(patch["vlm_base_url"]))
+    if patch.get("vlm_model") is not None:
+        merged["vlm_model"] = str(patch["vlm_model"]).strip()[:120]
+    tok_cleared = _apply_secret_patch(merged, patch, field="hf_token", clear_flag="clear_hf_token", label="HF_TOKEN")
+    vlm_key_cleared = _apply_secret_patch(
+        merged, patch, field="vlm_api_key", clear_flag="clear_vlm_api_key", label="VLM API 密钥"
+    )
+    return ep_patched, tok_cleared, vlm_key_cleared
+
+
+def _atomic_write_settings(path: Path, merged: dict[str, Any]) -> None:
+    tmp = path.with_name(f"{path.stem}.{uuid.uuid4().hex[:8]}.tmp")
+    payload_bytes = json.dumps(merged, ensure_ascii=False, indent=2).encode("utf-8")
+    try:
+        if sys.platform != "win32":
+            fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(payload_bytes)
+        else:
+            tmp.write_bytes(payload_bytes)
+        tmp.replace(path)
+    finally:
+        if tmp.exists():
+            tmp.unlink(missing_ok=True)
+
+
 def update_settings(patch: dict[str, Any], base_dir: Path | None = None) -> dict[str, Any]:
     """Validate and atomically persist a partial settings update under lock."""
     path = settings_file_path(base_dir)
     with _SETTINGS_LOCK:
         raw = _load_raw_settings_unlocked(path)
         merged = _sanitize_settings(raw) if raw else dict(DEFAULT_SETTINGS)
-        ep_patched = False
-        tok_cleared = False
-        vlm_key_cleared = False
-
-        if "accel_mode" in patch and patch["accel_mode"] is not None:
-            merged["accel_mode"] = normalize_accel_mode(str(patch["accel_mode"]))
-        if "video_preset" in patch and patch["video_preset"] is not None:
-            vp = str(patch["video_preset"]).strip().lower()
-            if vp not in VALID_VIDEO_PRESETS:
-                raise ValueError("视频预设必须是 ultrafast、veryfast 或 fast")
-            merged["video_preset"] = vp
-        if "video_crf" in patch and patch["video_crf"] is not None:
-            merged["video_crf"] = _parse_bounded_int(patch["video_crf"], field="video_crf", lo=18, hi=28)
-        if "default_export_dir" in patch and patch["default_export_dir"] is not None:
-            raw_dir = str(patch["default_export_dir"]).strip()
-            merged["default_export_dir"] = str(normalize_user_path(raw_dir)) if raw_dir else ""
-        if "inspect_profile" in patch and patch["inspect_profile"] is not None:
-            prof = str(patch["inspect_profile"]).strip().lower()
-            if prof not in VALID_INSPECT_PROFILES:
-                raise ValueError("质检预设必须是 balanced、strict 或 relaxed")
-            merged["inspect_profile"] = prof
-        if "default_min_frames" in patch and patch["default_min_frames"] is not None:
-            merged["default_min_frames"] = _parse_bounded_int(
-                patch["default_min_frames"], field="default_min_frames", lo=1, hi=1000
-            )
-        if "idle_trim_sensitivity" in patch and patch["idle_trim_sensitivity"] is not None:
-            sens = str(patch["idle_trim_sensitivity"]).strip().lower()
-            if sens not in VALID_IDLE_SENSITIVITIES:
-                raise ValueError("发呆灵敏度必须是 normal、sensitive 或 conservative")
-            merged["idle_trim_sensitivity"] = sens
-        if "hf_endpoint" in patch and patch["hf_endpoint"] is not None:
-            merged["hf_endpoint"] = _validate_hf_endpoint(str(patch["hf_endpoint"]))
-            ep_patched = True
-        if patch.get("clear_hf_token"):
-            merged["hf_token"] = ""
-            tok_cleared = True
-        elif "hf_token" in patch and patch["hf_token"] is not None:
-            tok = str(patch["hf_token"]).strip()
-            if any(ch in tok for ch in ("\r", "\n", "\x00")):
-                raise ValueError("HF_TOKEN 不能包含换行符或控制字符")
-            if tok:
-                merged["hf_token"] = tok
-        if "default_ui_mode" in patch and patch["default_ui_mode"] is not None:
-            um = str(patch["default_ui_mode"]).strip().lower()
-            if um not in VALID_UI_MODES:
-                raise ValueError("默认界面模式必须是 simple 或 pro")
-            merged["default_ui_mode"] = um
-        if "auto_save_html_report" in patch and patch["auto_save_html_report"] is not None:
-            merged["auto_save_html_report"] = bool(patch["auto_save_html_report"])
-        if "auto_open_export_folder" in patch and patch["auto_open_export_folder"] is not None:
-            merged["auto_open_export_folder"] = bool(patch["auto_open_export_folder"])
-        if "vlm_enabled" in patch and patch["vlm_enabled"] is not None:
-            merged["vlm_enabled"] = bool(patch["vlm_enabled"])
-        if "vlm_base_url" in patch and patch["vlm_base_url"] is not None:
-            merged["vlm_base_url"] = validate_vlm_base_url(str(patch["vlm_base_url"]))
-        if "vlm_model" in patch and patch["vlm_model"] is not None:
-            merged["vlm_model"] = str(patch["vlm_model"]).strip()[:120]
-        if patch.get("clear_vlm_api_key"):
-            merged["vlm_api_key"] = ""
-            vlm_key_cleared = True
-        elif "vlm_api_key" in patch and patch["vlm_api_key"] is not None:
-            vk = str(patch["vlm_api_key"]).strip()
-            if any(ch in vk for ch in ("\r", "\n", "\x00")):
-                raise ValueError("VLM API 密钥不能包含换行符或控制字符")
-            if vk:
-                merged["vlm_api_key"] = vk
-
-        tmp = path.with_name(f"{path.stem}.{uuid.uuid4().hex[:8]}.tmp")
-        payload_bytes = json.dumps(merged, ensure_ascii=False, indent=2).encode("utf-8")
-        try:
-            if sys.platform != "win32":
-                fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-                with os.fdopen(fd, "wb") as handle:
-                    handle.write(payload_bytes)
-            else:
-                tmp.write_bytes(payload_bytes)
-            tmp.replace(path)
-        finally:
-            if tmp.exists():
-                tmp.unlink(missing_ok=True)
-
+        ep_patched, tok_cleared, vlm_key_cleared = _apply_settings_patch(merged, patch)
+        _atomic_write_settings(path, merged)
         # Mutate process environment ONLY after disk persistence succeeds
         _apply_env_from_settings(
             merged,
@@ -565,52 +562,26 @@ def open_local_folder(path: str) -> dict[str, Any]:
     return {"ok": True, "path": str(target), "dry_run": False}
 
 
-def write_export_html_report(
-    target: Path,
-    *,
-    effective_mode: str,
-    accel_label: str,
-    elapsed_ms: float,
-    exported_episodes: int,
-    global_frame: int,
-    summary: dict[str, Any],
-    ts_verify: dict[str, Any],
-) -> Path:
-    """Save a standalone printable QUALITY_REPORT.html next to QUALITY_REPORT.json/md."""
-    esc = html.escape
-    doc = f"""<!doctype html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8" />
-<title>RoboData Studio 导出验收报告</title>
-<style>
-  body {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; max-width: 860px; margin: 32px auto; padding: 0 20px; color: #0f172a; background: #f8fafc; }}
-  .card {{ background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 20px; margin-bottom: 16px; }}
-  h1 {{ font-size: 20px; margin: 0 0 8px; }}
-  .grid {{ display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 14px; }}
-  .kpi {{ background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px; }}
-  .kpi .k {{ font-size: 12px; color: #64748b; }}
-  .kpi .v {{ font-size: 18px; font-weight: 700; margin-top: 4px; }}
-  .mono {{ font-family: ui-monospace, monospace; font-size: 12px; color: #334155; word-break: break-all; }}
-</style>
-</head>
-<body>
-  <div class="card">
-    <h1>RoboData Studio 清洗导出验收报告</h1>
-    <div class="mono">输出目录：{esc(str(target))}</div>
-    <div class="grid">
-      <div class="kpi"><div class="k">保留轨迹</div><div class="v">{summary.get('episodes_before', 0)} → {exported_episodes}</div></div>
-      <div class="kpi"><div class="k">总帧数（精简 {summary.get('frame_savings_pct', 0)}%）</div><div class="v">{summary.get('frames_before', 0)} → {global_frame}</div></div>
-      <div class="kpi"><div class="k">综合评分</div><div class="v">{summary.get('avg_score_before', 0)} → {summary.get('avg_score_after', 0)}</div></div>
-    </div>
-  </div>
-  <div class="card">
-    <div><strong>导出模式：</strong>{esc(effective_mode)} · <strong>加速引擎：</strong>{esc(accel_label)} · <strong>耗时：</strong>{elapsed_ms} ms</div>
-    <div style="margin-top:8px;"><strong>PTS 容差自检：</strong>{'SKIPPED（非 LeRobot v3 格式）' if ts_verify.get('skipped_format') else ('PASS' if ts_verify.get('ok') else 'WARN')}（校验 {ts_verify.get('checked_segments', 0)} 段，最大漂移 {ts_verify.get('max_duration_drift_s', 0)} s）</div>
-  </div>
-</body>
-</html>
-"""
-    out = target / "QUALITY_REPORT.html"
-    out.write_text(doc, encoding="utf-8")
-    return out
+__all__ = [
+    "DEFAULT_SETTINGS",
+    "VALID_ACCEL_MODES",
+    "VALID_IDLE_SENSITIVITIES",
+    "VALID_INSPECT_PROFILES",
+    "VALID_UI_MODES",
+    "VALID_VIDEO_PRESETS",
+    "clear_ephemeral_caches",
+    "effective_video_preset",
+    "inspect_cache_usage",
+    "inspect_hardware_profile",
+    "is_public_global_ip",
+    "load_settings",
+    "normalize_accel_mode",
+    "open_local_folder",
+    "public_settings",
+    "resolve_default_export_root",
+    "settings_file_path",
+    "update_settings",
+    "validate_vlm_base_url",
+    "verify_resolved_vlm_host",
+    "write_export_html_report",
+]

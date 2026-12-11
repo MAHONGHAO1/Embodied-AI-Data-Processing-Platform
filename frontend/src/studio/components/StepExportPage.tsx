@@ -2,29 +2,23 @@ import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
-  Check,
-  CheckCircle2,
-  ChevronDown,
-  ChevronRight,
-  Copy,
   Download,
   FolderSearch,
-  HardDrive,
   Loader2,
   RotateCcw,
   ShieldCheck,
-  Zap,
 } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
-import { cn } from '../../lib/utils';
 import { studioApi } from '../api';
 import { useI18n } from '../i18n';
 import { generateHtmlQualityReport } from '../quality';
 import type { AccelModeOption, DatasetInsights, ExportFormatOption, ExportProgressResponse, ExportResponse, StudioSessionSnapshot, StudioSettings, TransformSpec } from '../types';
 import { DirectoryBrowserModal } from './DirectoryBrowserModal';
 import { ExportResultCard } from './ExportResultCard';
-import { TransformToolboxPanel, validateTransformSpec } from './TransformToolboxPanel';
+import { StepExportAdvancedOptions } from './StepExportAdvancedOptions';
+import { StepExportDeliverables, StepExportPipelineBar } from './StepExportDeliverables';
+import { validateTransformSpec } from './TransformToolboxPanel';
 
 interface StepExportPageProps {
   session: StudioSessionSnapshot;
@@ -158,7 +152,6 @@ export function StepExportPage({
 
   const s = session.summary;
   const hasSegments = (s.segmented_episodes ?? 0) > 0;
-  const annotatedCount = (s.relabeled_episodes ?? 0) + (s.segmented_episodes ?? 0);
   const plannedEpisodes =
     subtaskMode === 'split_episodes' && s.exported_episodes_split != null
       ? s.exported_episodes_split
@@ -233,43 +226,6 @@ export function StepExportPage({
     URL.revokeObjectURL(url);
   };
 
-  const pipelineNodes = [
-    {
-      num: '01',
-      title: t('导入对齐', 'Import'),
-      isHuman: false,
-      done: true,
-      stat: t(`${s.episodes_before} 条`, `${s.episodes_before} eps`),
-    },
-    {
-      num: '02',
-      title: t('体检洗片', 'Inspect'),
-      isHuman: false,
-      done: true,
-      stat:
-        s.dropped_count === 0 && s.trimmed_episodes === 0 && (s.repaired_spike_count ?? 0) === 0
-          ? t('未修改（0 项）', 'Unmodified (0)')
-          : t(
-              `删${s.dropped_count} · 剪${s.trimmed_episodes}${(s.repaired_spike_count ?? 0) > 0 ? ` · 修${s.repaired_spike_count}点` : ''}`,
-              `-${s.dropped_count} drop · ${s.trimmed_episodes} trim${(s.repaired_spike_count ?? 0) > 0 ? ` · ${s.repaired_spike_count} fix` : ''}`,
-            ),
-    },
-    {
-      num: '03',
-      title: t('标注切段', 'Relabel'),
-      isHuman: true,
-      done: annotatedCount > 0,
-      stat: annotatedCount > 0 ? t(`改 ${annotatedCount} 条`, `${annotatedCount} edited`) : t('跳过', 'Skipped'),
-    },
-    {
-      num: '04',
-      title: t('终检导出', 'Export'),
-      isHuman: false,
-      done: Boolean(exportResult),
-      stat: exportResult ? t(`${exportResult.episodes_exported} 条 ✓`, `${exportResult.episodes_exported} eps ✓`) : t('待导出', 'Pending'),
-    },
-  ];
-
   return (
     <>
       <main className="flex-1 overflow-y-auto px-3 py-4 sm:px-6 lg:flex lg:items-center lg:py-6">
@@ -293,166 +249,20 @@ export function StepExportPage({
           </div>
 
           {/* Compact 4-Node Pipeline Acceptance Bar (Indigo=Auto / Amber=Human) */}
-          <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3.5 shadow-2xs">
-            <div className="mb-2.5 flex items-center justify-between text-xs">
-              <span className="font-semibold text-[var(--fg-primary)]">{t('后处理流水线执行总览', 'Post-Processing Pipeline Summary')}</span>
-              <div className="flex items-center gap-3 text-[11px] text-[var(--fg-muted)]">
-                <span className="inline-flex items-center gap-1">
-                  <span className="h-1.5 w-1.5 rounded-full bg-[var(--auto-blue)]" />
-                  <span>{t('自动', 'Auto')}</span>
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <span className="h-1.5 w-1.5 rounded-full bg-[var(--human-orange)]" />
-                  <span>{t('人工', 'Human')}</span>
-                </span>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-              {pipelineNodes.map((node) => (
-                <div
-                  key={node.num}
-                  className={cn(
-                    'flex items-center justify-between rounded-lg border px-3 py-2',
-                    node.done
-                      ? 'border-indigo-200/80 bg-indigo-50/40 dark:border-indigo-500/30 dark:bg-indigo-500/10'
-                      : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)]',
-                  )}
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <span
-                        className={cn(
-                          'h-1.5 w-1.5 shrink-0 rounded-full',
-                          node.isHuman ? 'bg-[var(--human-orange)]' : 'bg-[var(--auto-blue)]',
-                        )}
-                      />
-                      <span className="text-xs font-bold text-[var(--fg-primary)] truncate">{node.title}</span>
-                    </div>
-                    <div className="mt-0.5 font-mono text-[11px] text-[var(--fg-muted)]">{node.stat}</div>
-                  </div>
-                  {node.done ? (
-                    <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                  ) : (
-                    <span className="h-2 w-2 shrink-0 rounded-full bg-slate-300 dark:bg-slate-600" />
-                  )}
-                </div>
-              ))}
-            </div>
-          </section>
+          <StepExportPipelineBar summary={s} exportResult={exportResult} />
 
           {/* 16:9 Widescreen 2-Column Layout (Stacks cleanly on 9:16 mobile) */}
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-start">
-            {/* LEFT (5 cols): Before / After Clean Metrics */}
-            <section className="lg:col-span-5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-4 shadow-2xs space-y-3">
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3 lg:grid-cols-1">
-                <div className="flex items-center justify-between rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-3">
-                  <span className="text-xs font-medium text-[var(--fg-secondary)]">{t('保留条数', 'Kept Episodes')}</span>
-                  <div className="font-mono text-lg font-bold text-[var(--fg-primary)]">
-                    <span className="text-[var(--fg-muted)] font-normal">{s.episodes_before} → </span>
-                    <span className="text-indigo-700 dark:text-indigo-400">{plannedEpisodes}</span>
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-3">
-                  <span className="text-xs font-medium text-[var(--fg-secondary)]">{t('综合评分', 'Overall Score')}</span>
-                  <div className="font-mono text-lg font-bold text-[var(--fg-primary)]">
-                    <span className="text-[var(--fg-muted)] font-normal">{Math.round(s.avg_score_before)} → </span>
-                    <span className="text-emerald-700 dark:text-emerald-400">{Math.round(s.avg_score_after)}</span>
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-3">
-                  <span className="text-xs font-medium text-[var(--fg-secondary)]">{t('精简废帧', 'Trimmed Frames')}</span>
-                  <div className="font-mono text-lg font-bold text-[var(--fg-primary)]">
-                    {s.frame_savings_pct > 0 ? `${s.frame_savings_pct}%` : '0%'}
-                    <span className="ml-1.5 text-xs font-normal text-[var(--fg-muted)]">
-                      (-{s.removed_frames})
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-                {(s.repaired_spike_count ?? 0) > 0 && (
-                  <div className="flex items-center justify-between rounded-lg border border-emerald-200/80 bg-emerald-50/40 px-3.5 py-2.5 dark:border-emerald-500/30 dark:bg-emerald-500/10">
-                    <span className="text-xs font-medium text-emerald-800 dark:text-emerald-200">{t('飞点插值修复', 'Spikes Repaired')}</span>
-                    <div className="font-mono text-sm font-bold text-emerald-700 dark:text-emerald-300">
-                      {t(`${s.repaired_spike_count} 处`, `${s.repaired_spike_count}`)}
-                      <span className="ml-1.5 text-xs font-normal opacity-80">
-                        ({t(`${s.repaired_spike_episodes} 条轨迹`, `${s.repaired_spike_episodes} eps`)})
-                      </span>
-                    </div>
-                  </div>
-                )}
-
-                {hasSegments && (
-                <div className="rounded-lg border border-indigo-200/70 bg-indigo-50/40 px-3 py-2 text-xs text-indigo-800 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-200">
-                  {t(`含 ${s.subtask_segments_total} 段子任务切分`, `Includes ${s.subtask_segments_total} subtask segments`)}
-                </div>
-              )}
-
-              {/* Deliverable Structure Self-Check (adapts to v3.0 / v2.1 / ALOHA HDF5) */}
-              <div className="border-t border-[var(--border-subtle)] pt-3 space-y-2">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-[var(--fg-primary)]">
-                    {exportFormat === 'lerobot_v21'
-                      ? t('LeRobot v2.1 交付包结构', 'LeRobot v2.1 Deliverable Structure')
-                      : exportFormat === 'aloha_hdf5'
-                        ? t('ALOHA HDF5 交付包结构', 'ALOHA HDF5 Deliverable Structure')
-                        : t('LeRobot v3.0 交付包结构', 'LeRobot v3.0 Deliverable Structure')}
-                  </span>
-                  <span className="font-mono text-[11px] text-emerald-700 dark:text-emerald-400">
-                    {exportResult ? t('已验证 ✓', 'Verified ✓') : t('就绪', 'Ready')}
-                  </span>
-                </div>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {(exportFormat === 'aloha_hdf5'
-                    ? [
-                        { name: 'episode_*.hdf5', label: t('逐条 HDF5', 'Per-ep HDF5') },
-                        { name: 'observations/qpos', label: t('关节状态', 'Joint qpos') },
-                        { name: 'observations/images', label: t('RGB 相机流', 'RGB streams') },
-                        { name: 'action', label: t('动作序列', 'Action array') },
-                        { name: 'QUALITY_REPORT.json', label: t('质检报告', 'Quality JSON') },
-                        { name: 'QUALITY_REPORT.html', label: t('可视化报告', 'HTML report') },
-                      ]
-                    : exportFormat === 'lerobot_v21'
-                      ? [
-                          { name: 'meta/info.json', label: t('v2.1 元数据', 'v2.1 info') },
-                          { name: 'meta/episodes.jsonl', label: t('轨迹索引', 'Episodes JSONL') },
-                          { name: 'meta/tasks.jsonl', label: t('任务指令', 'Tasks JSONL') },
-                          { name: 'meta/episodes_stats.jsonl', label: t('逐条统计', 'Episode stats') },
-                          { name: 'data/chunk-*/episode_*', label: t('逐条 Parquet', 'Per-ep Parquet') },
-                          { name: 'videos/chunk-*/*.mp4', label: t('重切 H.264', 'Re-cut H.264') },
-                        ]
-                      : [
-                          { name: 'meta/info.json', label: t('格式元数据', 'Schema info') },
-                          { name: 'meta/stats.json', label: t('q01/q99 统计', 'q01/q99 stats') },
-                          { name: 'meta/tasks.parquet', label: t('任务指令表', 'Task table') },
-                          { name: 'data/chunk-*', label: t('Parquet 轨迹', 'Parquet data') },
-                          { name: 'videos/', label: !requiresPhysical && mode === 'logical' ? t('零拷贝硬链接', 'Zero-copy link') : t('重切 H.264', 'Re-cut H.264') },
-                          {
-                            name: t('PTS 时间戳容差', 'PTS Tolerance'),
-                            label: exportResult
-                              ? exportResult.timestamp_verification?.skipped_format
-                                ? 'SKIPPED'
-                                : exportResult.timestamp_verification?.ok
-                                  ? 'PASS'
-                                  : 'WARN'
-                              : t('导出时自检', 'Auto-verify'),
-                          },
-                        ]
-                  ).map((item) => (
-                    <div
-                      key={item.name}
-                      className="flex items-center justify-between gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[11px]"
-                    >
-                      <span className="truncate font-mono font-medium text-[var(--fg-primary)]">{item.name}</span>
-                      <span className="shrink-0 text-[10px] text-[var(--fg-muted)]">{item.label}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </section>
+            {/* LEFT (5 cols): Before / After Clean Metrics & Deliverable Structure */}
+            <StepExportDeliverables
+              summary={s}
+              plannedEpisodes={plannedEpisodes}
+              hasSegments={hasSegments}
+              exportFormat={exportFormat}
+              requiresPhysical={requiresPhysical}
+              mode={mode}
+              exportResult={exportResult}
+            />
 
             {/* RIGHT (7 cols): Output Path + Export Button + Success Closure */}
             <div className="lg:col-span-7 space-y-4">
@@ -490,192 +300,53 @@ export function StepExportPage({
                   </div>
 
                   {/* Collapsed Advanced Settings */}
-                  <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/60">
-                    <button
-                      type="button"
-                      onClick={() => setAdvancedOpen((v) => !v)}
-                      className="flex w-full items-center justify-between px-3.5 py-2 text-xs font-medium text-[var(--fg-secondary)] hover:text-[var(--fg-primary)] cursor-pointer"
-                    >
-                      <span>{t('更多高级设置', 'Advanced Options')}</span>
-                      {advancedOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
-                    </button>
-
-                    {advancedOpen && (
-                      <div className="border-t border-[var(--border-subtle)] p-3.5 space-y-3 text-xs">
-                        <div className="grid grid-cols-2 gap-2">
-                          <button
-                            type="button"
-                            disabled={requiresPhysical}
-                            onClick={() => !requiresPhysical && setMode('logical')}
-                            className={cn(
-                              'flex items-center gap-1.5 rounded-lg border px-3 py-2 text-left font-medium',
-                              requiresPhysical ? 'opacity-45 cursor-not-allowed' : 'cursor-pointer',
-                              !requiresPhysical && mode === 'logical'
-                                ? 'border-indigo-500 bg-indigo-50/70 text-indigo-800 dark:bg-indigo-500/15 dark:text-indigo-200'
-                                : 'border-[var(--border-subtle)] bg-[var(--bg-panel)]',
-                            )}
-                          >
-                            <Zap className="h-3.5 w-3.5 shrink-0" />
-                            <span>{t('极速硬链接', 'Zero-Copy Hardlink')}</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => setMode('physical')}
-                            className={cn(
-                              'flex items-center gap-1.5 rounded-lg border px-3 py-2 text-left font-medium cursor-pointer',
-                              requiresPhysical || mode === 'physical'
-                                ? 'border-indigo-500 bg-indigo-50/70 text-indigo-800 dark:bg-indigo-500/15 dark:text-indigo-200'
-                                : 'border-[var(--border-subtle)] bg-[var(--bg-panel)]',
-                            )}
-                          >
-                            <HardDrive className="h-3.5 w-3.5 shrink-0" />
-                            <span>{t('物理重切打包', 'Physical Re-Cut H.264')}</span>
-                          </button>
-                        </div>
-
-                        <TransformToolboxPanel
-                          exportFormat={exportFormat}
-                          onExportFormatChange={(fmt) => {
-                            setExportFormat(fmt);
-                            if (fmt !== 'lerobot_v3') setMode('physical');
-                          }}
-                          transforms={transforms}
-                          onTransformsChange={(next) => {
-                            setTransforms(next);
-                            if (
-                              next.target_fps != null ||
-                              next.resize_width != null ||
-                              next.resize_height != null ||
-                              (next.unit_convert && next.unit_convert !== 'none') ||
-                              (next.action_mode && next.action_mode !== 'keep')
-                            ) {
-                              setMode('physical');
-                            }
-                          }}
-                          sourceFps={session.fps}
-                        />
-
-                        {(requiresPhysical || mode === 'physical') && (
-                          <div className="space-y-1.5">
-                            <div className="flex items-center justify-between text-[11px] text-[var(--fg-muted)]">
-                              <span>{t('加速引擎（本次覆盖）', 'Acceleration Engine (Override)')}</span>
-                              {onOpenSettingsClick && (
-                                <button
-                                  type="button"
-                                  onClick={onOpenSettingsClick}
-                                  className="text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
-                                >
-                                  {t('查看硬件自检 / 全局设置', 'Hardware check & global settings')}
-                                </button>
-                              )}
-                            </div>
-                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-                              {([
-                                { id: 'auto', zh: '自动自适应', en: 'Auto' },
-                                { id: 'gpu', zh: '优先 GPU', en: 'Prefer GPU' },
-                                { id: 'cpu_mp', zh: 'CPU 多进程', en: 'CPU Multi-Proc' },
-                                { id: 'cpu_compat', zh: 'CPU 兼容', en: 'CPU Compat' },
-                              ] as const).map((opt) => {
-                                const active = accelMode === opt.id || (opt.id === 'cpu_compat' && accelMode === 'compat');
-                                return (
-                                  <button
-                                    key={opt.id}
-                                    type="button"
-                                    onClick={() => {
-                                      accelDirtyRef.current = true;
-                                      setAccelMode(opt.id);
-                                    }}
-                                    className={cn(
-                                      'rounded-lg border px-2 py-1.5 text-center font-medium cursor-pointer text-[11px]',
-                                      active
-                                        ? 'border-indigo-500 bg-indigo-50/70 text-indigo-800 dark:bg-indigo-500/15 dark:text-indigo-200'
-                                        : 'border-[var(--border-subtle)] bg-[var(--bg-panel)]',
-                                    )}
-                                  >
-                                    {lang === 'en' ? opt.en : opt.zh}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        )}
-
-                        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-                          <div className="space-y-1">
-                            <label className="text-[11px] text-[var(--fg-muted)]">{t('最短帧数', 'Min Frames')}</label>
-                            <Input
-                              type="number"
-                              min={1}
-                              max={10000}
-                              value={minFrames}
-                              onChange={(e) => {
-                                minFramesDirtyRef.current = true;
-                                setMinFrames(e.target.value);
-                              }}
-                              className="h-8 text-xs"
-                            />
-                            <label className="inline-flex items-center gap-1 text-[11px] text-[var(--fg-muted)] cursor-pointer">
-                              <input
-                                type="checkbox"
-                                checked={skipShort}
-                                onChange={(e) => setSkipShort(e.target.checked)}
-                              />
-                              <span>{t('跳过过短', 'Skip short')}</span>
-                            </label>
-                          </div>
-
-                          <div className="space-y-1">
-                            <label className="text-[11px] text-[var(--fg-muted)]">{t('验证集比例', 'Val Split Ratio')}</label>
-                            <Input
-                              type="number"
-                              min={0}
-                              max={0.45}
-                              step={0.05}
-                              value={valRatio}
-                              onChange={(e) => setValRatio(e.target.value)}
-                              className="h-8 text-xs"
-                            />
-                          </div>
-
-                          {hasSegments && (
-                            <div className="space-y-1">
-                              <label className="text-[11px] text-[var(--fg-muted)]">{t('子任务模式', 'Subtask Mode')}</label>
-                              <div className="flex gap-1">
-                                <Button
-                                  variant={subtaskMode === 'split_episodes' ? 'default' : 'secondary'}
-                                  size="xs"
-                                  onClick={() => setSubtaskMode('split_episodes')}
-                                >
-                                  {t('拆分', 'Split')}
-                                </Button>
-                                <Button
-                                  variant={subtaskMode === 'dense_task_index' ? 'default' : 'secondary'}
-                                  size="xs"
-                                  onClick={() => setSubtaskMode('dense_task_index')}
-                                >
-                                  {t('稠密', 'Dense')}
-                                </Button>
-                              </div>
-                            </div>
-                          )}
-                        </div>
-
-                        <div className="space-y-1 border-t border-[var(--border-subtle)] pt-2.5">
-                          <div className="flex items-center justify-between">
-                            <span className="text-[11px] text-[var(--fg-muted)]">LeRobot CLI</span>
-                            <Button variant="ghost" size="xs" onClick={handleCopyCli}>
-                              {copiedCli ? <Check className="h-3 w-3 text-[var(--ok)]" /> : <Copy className="h-3 w-3" />}
-                              <span>{copiedCli ? t('已复制', 'Copied') : t('复制', 'Copy')}</span>
-                            </Button>
-                          </div>
-                          <pre className="overflow-x-auto rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-2 font-mono text-[11px] text-[var(--fg-secondary)]">
-                            {s.lerobot_edit_command}
-                          </pre>
-                        </div>
-                      </div>
-                    )}
-                  </div>
+                  <StepExportAdvancedOptions
+                    advancedOpen={advancedOpen}
+                    onToggleOpen={() => setAdvancedOpen((v) => !v)}
+                    requiresPhysical={requiresPhysical}
+                    mode={mode}
+                    onModeChange={setMode}
+                    exportFormat={exportFormat}
+                    onExportFormatChange={(fmt) => {
+                      setExportFormat(fmt);
+                      if (fmt !== 'lerobot_v3') setMode('physical');
+                    }}
+                    transforms={transforms}
+                    onTransformsChange={(next) => {
+                      setTransforms(next);
+                      if (
+                        next.target_fps != null ||
+                        next.resize_width != null ||
+                        next.resize_height != null ||
+                        (next.unit_convert && next.unit_convert !== 'none') ||
+                        (next.action_mode && next.action_mode !== 'keep')
+                      ) {
+                        setMode('physical');
+                      }
+                    }}
+                    sourceFps={session.fps}
+                    accelMode={accelMode}
+                    onAccelModeChange={(next) => {
+                      accelDirtyRef.current = true;
+                      setAccelMode(next);
+                    }}
+                    onOpenSettingsClick={onOpenSettingsClick}
+                    minFrames={minFrames}
+                    onMinFramesChange={(val) => {
+                      minFramesDirtyRef.current = true;
+                      setMinFrames(val);
+                    }}
+                    skipShort={skipShort}
+                    onSkipShortChange={setSkipShort}
+                    valRatio={valRatio}
+                    onValRatioChange={setValRatio}
+                    hasSegments={hasSegments}
+                    subtaskMode={subtaskMode}
+                    onSubtaskModeChange={setSubtaskMode}
+                    lerobotEditCommand={s.lerobot_edit_command}
+                    copiedCli={copiedCli}
+                    onCopyCli={() => void handleCopyCli()}
+                  />
 
                   {(s.tail_mismatch_unaligned ?? 0) > 0 && onAlignTailMismatches && (
                     <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300/80 bg-[var(--warn-soft)] px-3.5 py-2 text-xs text-[var(--warn)]">

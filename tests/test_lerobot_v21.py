@@ -104,22 +104,12 @@ def test_adapter_detects_and_preflights_generic_v21(tmp_path):
     assert preflight.summary["cameras"] == ["observation.images.camera_0"]
 
 
-def test_importing_copy_adds_marker_and_inventory(tmp_path):
-    from robodata import importing
+def test_v21_metadata_and_episode_loader(tmp_path):
     source = make_v21(tmp_path / "v21")
-    managed = tmp_path / "managed"
-    request = {"source_kind": "lerobot_v21", "input_path": str(source), "label": "v21 test",
-               "test_label": None, "managed_dir": str(managed)}
-    copied = importing._copy(request, tmp_path / "run")
-    assert copied["input_fingerprint"]
-    assert (managed / "source/robodata_source.json").is_file()
-    metadata = load_metadata(managed / "source")
+    metadata = load_metadata(source)
     assert metadata["generic"] is True
     assert metadata["episode_indices"] == [0, 1]
-    assert len(load_episode(managed / "source", 0).camera_paths) == 1
-    inventory = importing._inventory(request, tmp_path / "run")
-    assert inventory["source"]["kind"] == "lerobot_v21"
-    assert len(inventory["episodes"]) == 2
+    assert len(load_episode(source, 0).camera_paths) == 1
 
 
 def test_v21_subset_is_rejected_explicitly(tmp_path):

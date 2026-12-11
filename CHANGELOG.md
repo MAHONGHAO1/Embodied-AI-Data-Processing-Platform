@@ -1,5 +1,24 @@
 # 变更记录
 
+## v2.1.0（2026-12-11）· 架构大瘦身、4x/5x 高倍速播放根治与全仓质量门禁升级
+
+- **架构瘦身与死代码清零（净删 `-12,000+` 行）**：
+  - 彻底移除历史 Legacy 套装 A（`robodata_business/`、`robodata/business/`、26 条已废弃旧 API 路由、10 个废弃编排模块、15 个旧测试与 15 个僵尸验收脚本），完整保留全部 Studio 能力、CLI 质量工具套（`open` / `check` / `inspect` / `doctor` / `merge` / `verify-fixtures` / `adapters` / `gc` / `status`）与 `action.yml`；
+  - [robodata/web.py](robodata/web.py) 从 652 行瘦身至 162 行；独立迁移 `tools/conversion/unit_journal.py` 保障离线转换续跑零回归；
+  - 开启 Vite `build.emptyOutDir` 并新增 `scripts/sync_frontend_dist.py`，`robodata/_frontend_dist/assets/` 从 188 个历史堆积文件（`8.55 MB`）净化为 20 个纯净产物（`~890 KB`，体积下降约 90%）；新增内联 SVG favicon 消除浏览器 `/favicon.ico` 404 噪音。
+- **高倍速播放（4x / 5x）与真机浏览流畅度根治**：
+  - **单通道原子切图防冻帧（`LatestFrameImage.tsx`）**：为 HDF5 / MCAP / RLDS / ROS1 / PyAV 逐帧流引入单通道离屏加载锁（每路相机同一时刻至多 1 个在途请求），4x/5x 或快速拖动进度条时不再掐断在途请求，自动跳过过期中间帧直追最新帧，彻底消除画面冻死与 6 连接池拥堵；
+  - **共享播放引擎与 MP4 防 Seek 锁死（`useStudioPlayback.ts`）**：统一 `SimpleVideoPlayer` 与 `CameraStage` 播放时钟，MP4 `<video>` 增加 `!seeking` 守卫、`350 ms` 纠偏冷却与按倍速缩放容差，修复单路放大重挂载暂停、首帧负 `dt` 倒退、单帧裁剪 60Hz 刷 seek 与专业版逐帧步进冲突；暂停态预取增加 `120 ms` 防抖；
+  - **后端单帧 HDF5 同帧多相机共享读取预热（`hdf5_per_frame.py`）**：`PerFrameHdf5FrameProvider.link_siblings()` 让同一帧的多路相机只打开 1 次 `.hdf5` 文件即预热同帧全部相机 LRU 缓存（容量扩至 160 帧），大幅减少并发 HDF5 全局锁争用；
+  - **3D 轨迹离屏缓存（`SpatialTrajectory3D.tsx`）**：静态 3D 坐标系与轨迹预渲染至离屏 Canvas，播放时仅做 `drawImage` + `O(log N)` 播放头叠加，深度伪彩同步接入 `LatestFrameImage`。
+- **可维护性、可观测性与界面减负**：
+  - **全仓模块瘦身与复杂度治理**：后端全部 49 个 Studio 模块 `< 600` 行且全仓 Ruff 圈复杂度 `C901 <= 20`（拆解 24 个超复杂函数，最高复杂度由 93 降至 ≤20）；前端所有组件/Hook `< 600` 行；
+  - **顶栏减负、两级设置与 100% 双语收口**：简版/专业版顶栏共享「工具箱」下拉菜单（资产库 / 多库合并 / 批处理队列 / VLM 助手）；设置弹窗重构为「常用设置」与「高级与集成」两级页签并补齐加载失败显式错误态；全量 28 个含中文前端组件 100% 接入 `useI18n`；
+  - **结构化脱敏轮转日志（`logging_utils.py`）**：清零后端 22 处宽泛 `except Exception: pass/continue`，统一写入 `~/.robodata/logs/studio.log`（5 MB × 3 轮转），采用 `_RedactingFormatter` 对日志正文、JSON 带引号密钥、Base64 Bearer Token 与异常堆栈全量脱敏；`Dockerfile` 补齐 `--extra all` 开箱支持 HDF5 与 MCAP。
+- **自动化防退化门禁与开源社区基础设施**：
+  - 接入 **Ruff `C901 <= 20` + Vulture + Knip + 6 项架构硬契约守卫测试（`tests/test_architecture_guards.py`）+ 零 Mock 真实后端 Playwright E2E（`live-backend.spec.ts`）** 并配置进 GitHub Actions；
+  - 仓库默认主页切回英文 `README.md`（顶部显眼切换 `README.zh-CN.md`），新增公开路线图 [docs/ROADMAP.md](docs/ROADMAP.md) 与贡献指南 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
 ## v2.0.1（2026-12-09）· 全仓功能审查、死代码清理与前后端一致性加固
 
 - **数据安全与核心功能缺陷修复（后端）**：

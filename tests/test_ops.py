@@ -2,12 +2,10 @@
 from __future__ import annotations
 
 import json
-import shutil
 from pathlib import Path
 
 from robodata.gc import apply, scan
 from robodata.layout import Layout
-from robodata.process_plan import _disk_preflight
 from robodata.status import status
 
 
@@ -51,24 +49,10 @@ def test_gc_keep_last_keeps_newest_candidates(tmp_path):
     assert any(item["run_id"] == "20260102T000000_new" for item in plan["kept"])
 
 
-def test_status_reports_queue_and_disk(tmp_path):
+def test_status_reports_runs_and_disk(tmp_path):
     layout = Layout.current(tmp_path / "business", tmp_path / "runs").ensure()
     _run(layout.runs, "20260101T000000_done", "completed")
     value = status(layout.business, layout.runs)
-    assert value["queue"]["total"] == 0
     assert value["runs"]["counts"]["completed"] == 1
     assert value["disk"]["free_bytes"] > 0
     assert value["gc"]["candidate_count"] == 0
-
-
-def test_disk_preflight_fails_before_a_run(tmp_path, monkeypatch):
-    plan = {"input": {"path": str(tmp_path / "input")}}
-    (tmp_path / "input").mkdir()
-    monkeypatch.setenv("ROBODATA_SKIP_DISK_CHECK", "0")
-
-    class Usage:
-        free = 1
-
-    monkeypatch.setattr(shutil, "disk_usage", lambda path: Usage())
-    message = _disk_preflight(plan, tmp_path / "business", tmp_path / "runs")
-    assert message and "磁盘空间不足" in message

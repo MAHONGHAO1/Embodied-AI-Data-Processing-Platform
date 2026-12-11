@@ -8,7 +8,6 @@ import pytest
 from robodata.matching import (ACTION_FIELD, CAMERAS, DEPTH_CAMERAS, STATE_FIELD,
                                assert_source_unchanged, capabilities_from_fields, discover_episodes,
                                file_records, parse_episode_selection, raw_frames)
-from robodata.web import RunRequest
 
 
 def base_fields(cameras=(0,), depth=(), optional=()):
@@ -55,11 +54,6 @@ def test_discover_matching_single_episode_and_frame_limit(tmp_path, monkeypatch)
     assert len(episodes) == 1
     assert episodes[0]["source_episode_id"] == 73
     assert [path.name for path in episodes[0]["frames"]] == ["0.hdf5", "1.hdf5"]
-
-
-def test_run_request_accepts_matching_source():
-    request = RunRequest(operation="import", source_kind="matching_cable", path="/tmp/data", label="matching")
-    assert request.source_kind == "matching_cable"
 
 
 def test_feature_definitions_only_include_present_cameras_and_optional_fields():

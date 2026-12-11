@@ -1,9 +1,4 @@
-"""Shared, adapter-agnostic helpers.
-
-These helpers were previously private to ``robodata.importing``. They are
-stable enough to be reused by every adapter; nothing here knows about a
-particular input format.
-"""
+"""Shared, adapter-agnostic helpers reused by format adapters."""
 
 from __future__ import annotations
 

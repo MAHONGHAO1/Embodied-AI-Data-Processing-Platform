@@ -548,5 +548,38 @@ def test_hdf5_string_and_uint8_non_image_datasets_not_misclassified_as_cameras(t
     assert _is_single_frame_hdf5_file(sf_file) is True
 
 
+def test_per_frame_hdf5_sibling_warmup_opens_file_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Reading 4 cameras from the same per-frame HDF5 file must open the file once and warm siblings."""
+    from robodata.studio.hdf5_per_frame import PerFrameHdf5FrameProvider
+
+    ep_dir = tmp_path / "ep0"
+    ep_dir.mkdir()
+    frame_file = ep_dir / "0.hdf5"
+    with h5py.File(frame_file, "w") as hf:
+        for idx, color in enumerate([(20, 40, 60), (80, 100, 120), (140, 160, 180), (200, 220, 240)]):
+            hf.create_dataset(f"observations/rgb_images/camera_{idx}", data=np.void(_make_jpeg_bytes(color)))
+
+    provs = [
+        PerFrameHdf5FrameProvider([frame_file], f"observations/rgb_images/camera_{i}", compressed=True, width=64, height=48)
+        for i in range(4)
+    ]
+    PerFrameHdf5FrameProvider.link_siblings(provs)
+
+    open_calls = 0
+    real_file = h5py.File
+
+    def counting_file(*args, **kwargs):
+        nonlocal open_calls
+        open_calls += 1
+        return real_file(*args, **kwargs)
+
+    monkeypatch.setattr(h5py, "File", counting_file)
+    jpegs = [p.get_jpeg(0) for p in provs]
+    assert open_calls == 1
+    assert all(b[:2] == b"\xff\xd8" for b in jpegs)
+    assert len(set(jpegs)) == 4
+
+
+
 
 

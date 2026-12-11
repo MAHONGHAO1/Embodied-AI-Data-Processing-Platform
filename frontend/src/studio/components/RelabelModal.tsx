@@ -3,6 +3,7 @@ import { Loader2, Tags } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../../components/ui/dialog';
 import { Input } from '../../components/ui/input';
+import { useI18n } from '../i18n';
 
 interface RelabelModalProps {
   open: boolean;
@@ -16,6 +17,7 @@ interface RelabelModalProps {
 }
 
 export function RelabelModal({ open, onOpenChange, keptCount, onApply }: RelabelModalProps) {
+  const { t } = useI18n();
   const [mode, setMode] = useState<'set' | 'replace'>('set');
   const [taskText, setTaskText] = useState('');
   const [findText, setFindText] = useState('');
@@ -35,11 +37,11 @@ export function RelabelModal({ open, onOpenChange, keptCount, onApply }: Relabel
   const handleSubmit = async () => {
     setError('');
     if (mode === 'set' && !taskText.trim()) {
-      setError('请输入新的统一任务指令');
+      setError(t('请输入新的统一任务指令', 'Please enter a new unified task instruction'));
       return;
     }
     if (mode === 'replace' && !findText) {
-      setError('请输入要查找替换的文本');
+      setError(t('请输入要查找替换的文本', 'Please enter the text to find and replace'));
       return;
     }
     setBusy(true);
@@ -51,7 +53,7 @@ export function RelabelModal({ open, onOpenChange, keptCount, onApply }: Relabel
       );
       onOpenChange(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : '批量改指令失败');
+      setError(err instanceof Error ? err.message : t('批量改指令失败', 'Batch relabel failed'));
     } finally {
       setBusy(false);
     }
@@ -63,40 +65,53 @@ export function RelabelModal({ open, onOpenChange, keptCount, onApply }: Relabel
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Tags className="h-4 w-4 text-sky-400" />
-            <span>批量修改任务语言指令（{keptCount} 条未剔除轨迹）</span>
+            <span>{t(`批量修改任务语言指令（${keptCount} 条未剔除轨迹）`, `Batch Relabel Task Instructions (${keptCount} kept episodes)`)}</span>
           </DialogTitle>
           <DialogDescription>
-            无损记录在 recipe.json，导出 LeRobot v3.0 时自动重建 meta/tasks.parquet 与 task_index，原目录 100% 只读。
+            {t(
+              '无损记录在 recipe.json，导出 LeRobot v3.0 时自动重建 meta/tasks.parquet 与 task_index，原目录 100% 只读。',
+              'Non-destructively saved in recipe.json. Exporting to LeRobot v3.0 automatically rebuilds meta/tasks.parquet and task_index while keeping the source directory 100% read-only.',
+            )}
           </DialogDescription>
         </DialogHeader>
 
         <div className="mb-3 grid grid-cols-2 gap-2">
           <Button variant={mode === 'set' ? 'default' : 'secondary'} size="sm" onClick={() => setMode('set')}>
-            统一设为新指令
+            {t('统一设为新指令', 'Set Unified Instruction')}
           </Button>
           <Button variant={mode === 'replace' ? 'default' : 'secondary'} size="sm" onClick={() => setMode('replace')}>
-            查找并替换错别字
+            {t('查找并替换错别字', 'Find & Replace Text')}
           </Button>
         </div>
 
         {mode === 'set' ? (
           <div className="mb-4 space-y-1.5">
-            <label className="text-xs text-[var(--fg-secondary)]">新的任务指令（应用到所有未剔除轨迹）</label>
+            <label className="text-xs text-[var(--fg-secondary)]">
+              {t('新的任务指令（应用到所有未剔除轨迹）', 'New Task Instruction (applied to all kept episodes)')}
+            </label>
             <Input
               value={taskText}
               onChange={(e) => setTaskText(e.target.value)}
-              placeholder="例如：pick up the red mug and place it on the tray"
+              placeholder={t('例如：pick up the red mug and place it on the tray', 'e.g. pick up the red mug and place it on the tray')}
             />
           </div>
         ) : (
           <div className="mb-4 space-y-2.5">
             <div className="space-y-1">
-              <label className="text-xs text-[var(--fg-secondary)]">查找旧词</label>
-              <Input value={findText} onChange={(e) => setFindText(e.target.value)} placeholder="例如：Robot Demonstration" />
+              <label className="text-xs text-[var(--fg-secondary)]">{t('查找旧词', 'Find Text')}</label>
+              <Input
+                value={findText}
+                onChange={(e) => setFindText(e.target.value)}
+                placeholder={t('例如：Robot Demonstration', 'e.g. Robot Demonstration')}
+              />
             </div>
             <div className="space-y-1">
-              <label className="text-xs text-[var(--fg-secondary)]">替换为</label>
-              <Input value={replaceText} onChange={(e) => setReplaceText(e.target.value)} placeholder="例如：pick cube into bin" />
+              <label className="text-xs text-[var(--fg-secondary)]">{t('替换为', 'Replace With')}</label>
+              <Input
+                value={replaceText}
+                onChange={(e) => setReplaceText(e.target.value)}
+                placeholder={t('例如：pick cube into bin', 'e.g. pick cube into bin')}
+              />
             </div>
           </div>
         )}
@@ -109,11 +124,11 @@ export function RelabelModal({ open, onOpenChange, keptCount, onApply }: Relabel
 
         <div className="flex justify-end gap-2">
           <Button variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
-            取消
+            {t('取消', 'Cancel')}
           </Button>
           <Button variant="default" size="sm" disabled={busy} onClick={() => void handleSubmit()}>
             {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-            <span>应用批量改指令</span>
+            <span>{t('应用批量改指令', 'Apply Batch Relabel')}</span>
           </Button>
         </div>
       </DialogContent>

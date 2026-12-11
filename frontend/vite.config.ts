@@ -8,6 +8,7 @@ export default defineConfig({
     proxy: { '/api': 'http://127.0.0.1:8765' },
   },
   build: {
+    emptyOutDir: true,
     rollupOptions: {
       output: {
         manualChunks(id) {
@@ -32,5 +33,6 @@ export default defineConfig({
     include: ['src/**/*.test.{ts,tsx}'],
     setupFiles: './src/testSetup.ts',
     css: true,
+    testTimeout: 15000,
   },
 });

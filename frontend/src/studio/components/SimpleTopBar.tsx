@@ -1,9 +1,10 @@
-import { Bot, Check, Database, Layers, Moon, Settings, SlidersHorizontal, Sun, Zap } from 'lucide-react';
+import { Check, Moon, Settings, SlidersHorizontal, Sun, Zap } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { cn } from '../../lib/utils';
 import { useI18n } from '../i18n';
 import { formatSessionLabel, type WizardStep } from '../quality';
 import type { StudioSessionSnapshot } from '../types';
+import { ToolboxDropdown } from './ToolboxDropdown';
 
 interface SimpleTopBarProps {
   session: StudioSessionSnapshot | null;
@@ -14,6 +15,7 @@ interface SimpleTopBarProps {
   onStepChange: (next: WizardStep) => void;
   onToggleTheme: () => void;
   onSwitchToPro: () => void;
+  onOpenMergeClick?: () => void;
   onOpenBatchClick?: () => void;
   onOpenCatalogClick?: () => void;
   onOpenVlmClick?: () => void;
@@ -47,6 +49,7 @@ export function SimpleTopBar({
   onStepChange,
   onToggleTheme,
   onSwitchToPro,
+  onOpenMergeClick,
   onOpenBatchClick,
   onOpenCatalogClick,
   onOpenVlmClick,
@@ -75,9 +78,7 @@ export function SimpleTopBar({
 
   return (
     <header className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)]">
-      {/* Row 1: Brand + Desktop Center Stepper + Right Controls */}
       <div className="flex h-13 items-center justify-between gap-2 px-3 sm:px-5">
-        {/* Brand */}
         <div className="flex min-w-0 items-center gap-2.5">
           <button
             type="button"
@@ -112,8 +113,7 @@ export function SimpleTopBar({
           )}
         </div>
 
-        {/* Desktop 4-Step Pipeline Bar (md+) */}
-        <nav aria-label="数据后处理四步流程" className="hidden md:flex items-center gap-1">
+        <nav aria-label={t('数据后处理四步流程', '4-step data workflow')} className="hidden md:flex items-center gap-1">
           {STEPS.map((item, idx) => {
             const active = step === item.id;
             const done = isDone(item.id) && !active;
@@ -159,54 +159,20 @@ export function SimpleTopBar({
                     )}
                   />
                 </button>
-                {idx < STEPS.length - 1 && (
-                  <div className="h-px w-4 bg-[var(--border-subtle)]" />
-                )}
+                {idx < STEPS.length - 1 && <div className="h-px w-4 bg-[var(--border-subtle)]" />}
               </div>
             );
           })}
         </nav>
 
-        {/* Right Controls */}
         <div className="flex shrink-0 items-center gap-1.5">
-          {onOpenVlmClick && (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={onOpenVlmClick}
-              title={t('VLM AI 数据助手（语义检索、视觉复核、自动切分子任务）', 'VLM AI Assistant (Search, Triage, Auto-Segment)')}
-              className="h-8 gap-1.5 px-2 text-xs"
-            >
-              <Bot className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
-              <span className="hidden lg:inline">{t('AI 助手', 'AI')}</span>
-            </Button>
-          )}
-
-          {onOpenCatalogClick && (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={onOpenCatalogClick}
-              title={t('多数据集资产库与数据血缘追踪', 'Dataset Asset Library & Lineage')}
-              className="h-8 gap-1.5 px-2 text-xs"
-            >
-              <Database className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
-              <span className="hidden lg:inline">{t('资产库', 'Catalog')}</span>
-            </Button>
-          )}
-
-          {onOpenBatchClick && (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={onOpenBatchClick}
-              title={t('多目录批处理队列与共享清洗模板', 'Batch Queue Pipeline & Templates')}
-              className="h-8 gap-1.5 px-2 text-xs"
-            >
-              <Layers className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
-              <span className="hidden lg:inline">{t('批处理队列', 'Batch')}</span>
-            </Button>
-          )}
+          <ToolboxDropdown
+            accent="indigo"
+            onOpenCatalogClick={onOpenCatalogClick}
+            onOpenMergeClick={onOpenMergeClick}
+            onOpenBatchClick={onOpenBatchClick}
+            onOpenVlmClick={onOpenVlmClick}
+          />
 
           <Button
             variant="outline"
@@ -254,9 +220,8 @@ export function SimpleTopBar({
         </div>
       </div>
 
-      {/* Row 2: Mobile Portrait (<md) Compact 4-Column Step Bar (Zero Horizontal Overflow) */}
       <nav
-        aria-label="移动端四步导航"
+        aria-label={t('移动端四步导航', 'Mobile 4-step navigation')}
         className="grid grid-cols-4 gap-1 border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 px-2 py-1.5 md:hidden"
       >
         {STEPS.map((item) => {

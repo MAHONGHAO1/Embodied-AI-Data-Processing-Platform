@@ -189,7 +189,6 @@ class ToyAdapter(SourceAdapter):
 
 
 def test_toy_adapter_needs_no_core_edits(tmp_path):
-    from robodata import importing
     source = tmp_path / "input"
     source.mkdir()
     (source / "toy.txt").write_text("source", encoding="utf-8")
@@ -198,14 +197,13 @@ def test_toy_adapter_needs_no_core_edits(tmp_path):
         assert "toy" in [item["adapter_id"] for item in descriptors()]
         assert get_adapter("toy").detect(source).supported is True
         managed = tmp_path / "managed"
+        raw = managed / "source"
+        raw.mkdir(parents=True)
         request = {"source_kind": "toy", "input_path": str(source), "label": "toy batch",
                    "test_label": None, "managed_dir": str(managed)}
-        copied = importing._copy(request, tmp_path / "run")
-        assert copied["input_fingerprint"]
-        assert (managed / "source/toy.txt").read_text(encoding="utf-8") == "copied"
-        assert importing._preview(request, tmp_path / "run")["episode_indices"] == [0]
-        inventory = importing._inventory(request, tmp_path / "run")
-        assert inventory["episodes"][0]["row_count"] == 1
+        prepared = get_adapter("toy").prepare(request, raw, managed)
+        assert prepared.files and (raw / "toy.txt").read_text(encoding="utf-8") == "copied"
+        assert get_adapter("toy").preview(request, managed, tmp_path / "run")["episode_indices"] == [0]
     finally:
         unregister("toy")
 
