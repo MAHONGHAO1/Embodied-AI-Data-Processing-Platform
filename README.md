@@ -12,7 +12,10 @@ Inspect, repair, trim, and merge robot teleoperation datasets locally before bur
 
 - **Policy gain (tested against fair drop-only):** Across 3 seeds of official LeRobot `ACTPolicy` on 3D ALOHA, zero-label repair raised peak transfer from **`20.0%` to `48.0%`** (`2.40×`, `p = 9.61e-8`), beat dropping faulty episodes (`42.0%`) by **`+6.0 pp` on every seed** at peak, and led by **`+8.3 pp`** across all 5k–20k checkpoints (`N = 600`, `p = 4.64e-4`).
 - **Zero heavy runtimes, fast read-only open:** Pure-Python readers for **LeRobot v2/v3, HuggingFace repos, HDF5, RLDS (no TensorFlow), ROS 2 `.mcap`, and ROS 1 `.bag` (no ROS 1; recovers unindexed crashed bags)**. Opened 9 public HF sets in **`< 500 ms`** each; `1,000` episodes / 100k frames loaded in `1.43 s` (`+38.3 MB` RSS).
-- **Single-command local delivery (`v2.1.0`):** One `pip install` bundles the streamlined `EN / 中文` browser Studio (~890 KB dist, smooth 4×/5× multi-cam playback & scrubbing, 3D EEF/PCA trajectory canvas, Turbo/Inferno depth colormaps, local asset lineage catalog, and an optional OpenAI-compatible VLM helper that works offline without a key).
+- **Single-command local delivery (`v2.1`):** One isolated install bundles the streamlined `EN / 中文` browser Studio (~890 KB dist, smooth 4×/5× multi-cam playback, dual-arm multi-topic MCAP auto-alignment, before/after spike repair diff overlay, 3D EEF/PCA trajectory canvas, multi-core parallel export, and an offline-capable VLM helper).
+
+![RoboData Studio 15-second live workflow demo](docs/assets/robodata-studio-demo.gif)
+*Live local Studio walkthrough: open dataset read-only → 17-rule inspection & triage → one-click geometric spike repair with before/after curve diff → zero-copy export with Before/After report.*
 
 ![Same-seed 3D ALOHA 2x2 closed-loop comparison on held-out pose #1042](docs/assets/aloha-3d-2x2-eval1042.gif)
 *Held-out pose `#1042` rollout: top row raw dirty (Arm A) and drop-only (Arm D) both fail mid-task; bottom row RoboData auto-rescue (Arm B) and clean ceiling (Arm C) finish the full bimanual transfer.*
@@ -172,7 +175,7 @@ We are building RoboData into the neutral, local-first **Data-Centric Hub for Em
 <details>
 <summary>Chinese Community Group / 中文具身数据交流群（小红书扫码加入）</summary>
 
-打开 **小红书** 扫描下方二维码加入 **「具身数据交流群」**（有效期至 `2027-01-08`，若过期请在 [Discussions](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/discussions) 提醒更新）：
+打开 **小红书** 扫描下方二维码加入 **「具身数据交流群」**（有效期至 `2027-01-08`，永久讨论入口见 [Discussions #24 免费数据集体检](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/discussions/24) 与 [Discussions #25 v2.2 投票](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/discussions/25)）：
 
 <img src="docs/assets/community-xhs-group-qr.jpg" alt="Xiaohongshu Embodied Data Community Group QR" width="220" />
 

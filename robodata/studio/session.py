@@ -163,6 +163,56 @@ def _sort_episodes_bad_first(episodes: list[dict[str, Any]]) -> list[dict[str, A
     )
 
 
+def _repair_point_semantics(entry: dict[str, Any], dim: int) -> str:
+    for grp in entry.get("quat_groups") or ():
+        if isinstance(grp, list) and dim in grp:
+            return "slerp"
+    if dim in (entry.get("euler_dims") or ()):
+        return "euler"
+    if dim in (entry.get("discrete_dims") or ()):
+        return "discrete"
+    return "linear"
+
+
+def _build_repair_overlay(
+    raw_state: np.ndarray,
+    raw_action: np.ndarray,
+    state_mat: np.ndarray,
+    action_mat: np.ndarray,
+    ep_repairs: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Build sparse before/after diff points for repaired spikes (zero payload bloat)."""
+    if not ep_repairs:
+        return []
+    overlay: list[dict[str, Any]] = []
+    for entry in ep_repairs:
+        col = str(entry.get("column") or "")
+        frame = int(entry.get("frame", -1))
+        raw_m, rep_m = (raw_state, state_mat) if col == "observation.state" else (raw_action, action_mat)
+        if col not in {"observation.state", "action"} or raw_m.ndim != 2 or rep_m.ndim != 2:
+            continue
+        if frame <= 0 or frame >= min(raw_m.shape[0], rep_m.shape[0]) - 1:
+            continue
+        for raw_d in entry.get("dims") or ():
+            dim = int(raw_d)
+            if dim < 0 or dim >= min(raw_m.shape[1], rep_m.shape[1]):
+                continue
+            b_val, a_val = float(raw_m[frame, dim]), float(rep_m[frame, dim])
+            if not (math.isfinite(b_val) and math.isfinite(a_val)):
+                continue
+            if abs(b_val - a_val) <= 1e-7:
+                continue
+            overlay.append({
+                "column": col,
+                "dim": dim,
+                "frame": frame,
+                "before": round(b_val, 4),
+                "after": round(a_val, 4),
+                "semantics": _repair_point_semantics(entry, dim),
+            })
+    return overlay
+
+
 @dataclass
 class StudioSession:
     session_id: str
@@ -297,6 +347,9 @@ class StudioSession:
                 cached["action"],
                 ep_repairs,
             )
+            repair_overlay = _build_repair_overlay(
+                cached["state"], cached["action"], state_mat, action_mat, ep_repairs,
+            )
             ts_arr: np.ndarray = cached["timestamps"]
             fi_arr: np.ndarray = cached["frame_indices"]
             n_frames = int(ep["row_count"])
@@ -368,6 +421,7 @@ class StudioSession:
                 "task_override": task_override,
                 "segments": segments,
                 "spike_repairs": ep_repairs,
+                "repair_overlay": repair_overlay,
                 "channel_names": channel_names,
                 "timestamps": ts_list,
                 "frame_indices": fi_list,

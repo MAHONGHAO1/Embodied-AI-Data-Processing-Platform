@@ -1,5 +1,19 @@
 # 变更记录
 
+## v2.1.3（2026-12-11）· 双臂多 Topic 嵌套 MCAP 对齐、修复前后波形叠图、CI `numpy 1.26` 矩阵与实操演示
+
+- **真机双臂多 Topic 原生 `.mcap` 全链路打通（`mcap_mapping.py` + `mcap_loader.py` + `MappingModal.tsx`）**：
+  - **支持嵌套 `ros2 bag record` 目录**：`detect_local_format` 与 `discover_mcap_files` 自动向下扫描单层轨迹子目录，直接打开整批父目录即可识别全部 `.mcap`；
+  - **多 Topic 横向拼接与双臂自动预设**：新增 `state_keys` / `action_keys` 列表契约（100% 向后兼容单 Topic）与 `dual_arm_mcap` 自动识别，支持 AZ1 / Galaxea HDAS 等将左右臂与夹爪拆分在 4~8 个 Topic 中的真机遥操包，并自动生成带 `gripper_*` 前缀的语义通道名；
+  - **高频关节 → 相机基准时钟对齐（`clock_mode`）**：当关节反馈频率（如 200 Hz）高于主相机频率（如 15 Hz）2 倍以上时，默认按主相机时间戳对齐（告别同一帧图片重复 13 倍与 FPS 虚高），映射弹窗支持一键切换相机/状态时钟。
+- **前端毛刺修复前/后波形叠图对比（`session.py` + `TimelinePlot.tsx`）**：
+  - 后端 `episode_detail` 新增轻量稀疏 `repair_overlay`，仅返回修复前后发生变化的离群点；
+  - 前端时间轴新增「修复对比」开关，在 uPlot 曲线上同屏叠加**修复前原毛刺虚线（橙红）**与**修复后落点圆点（翠绿）**。
+- **CI 最低依赖矩阵与测试质量加固**：
+  - `.github/workflows/tests.yml` 新增 `legacy-compat-matrix`（`Python 3.10 + numpy>=1.26,<2 + pyarrow>=16,<19`），对一线 ROS 2 Humble / 旧版训练容器做持续自动化实测；
+  - 修复 `metrics_rules.py` 极端时间戳相减的 `RuntimeWarning: overflow` 告警，新增专项单测将 `ros1_bag_codec.py`、`export_accel.py`、`router.py` 覆盖率显著拉升；
+  - 录制并嵌入 15 秒本地工作台实操演示 GIF（`docs/assets/robodata-studio-demo.gif`）至中英文 README 首屏。
+
 ## v2.1.2（2026-12-11）· 多格式并行导出（ALOHA HDF5 / LeRobot v2.1 / 变换 v3.0）与大批量 ROS/RLDS 多进程导入
 
 - **多格式导出多核并行引擎（`export_parallel.py` + `exporters_extra.py` + `exporter_aloha.py`）**：

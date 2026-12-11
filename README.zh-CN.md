@@ -12,7 +12,10 @@
 
 - **策略收益（有公平删数据对照）**：3D 双臂 ALOHA 官方 `ACTPolicy` 3 随机种子实测，零标注自动修复把峰值成功率从 **`20.0%` 拉到 `48.0%`**（`2.40×`，`p = 9.61e-8`）；对比“有问题直接整条删”（`42.0%`），3 个种子**每次峰值都高 `+6.0 pp`**，全检查点均值高 **`+8.3 pp`**（`N = 600`，`p = 4.64e-4`）。
 - **底层零依赖与性能**：不改原文件，纯 Python 读取 **LeRobot v2/v3、HuggingFace、HDF5、RLDS（免装 TF）、ROS 2 `.mcap`、ROS 1 `.bag`（免装 ROS 1 且可救残包）**；9 个公开 HF 集首屏全部 **`< 500 ms`**，`1,000` 条 / 10 万帧加载 `1.43 s`、`+38.3 MB` 内存。
-- **开箱交付（`v2.1.0`）**：单条 `pip install` 内置轻量化的中英双语工作台（~890 KB 静态产物、流畅 4x/5x 多摄高倍速浏览与拖动、3D 末端/PCA 轨迹、Turbo/Inferno 深度伪彩、资产库血缘与可选 VLM 助手，无 Key 完全离线）。
+- **开箱交付（`v2.1`）**：单条隔离命令即装即用，内置轻量化中英双语工作台（~890 KB 静态产物、流畅 4x/5x 多摄浏览、双臂多 Topic 原生 MCAP 自动对齐、毛刺修复前后波形叠图、多核并行导出、3D 末端轨迹与离线可选 VLM 助手）。
+
+![RoboData Studio 15 秒实操工作流演示](docs/assets/robodata-studio-demo.gif)
+*本地工作台 15 秒实操：只读秒开数据集 → 17 项体检与异常定位 → 一键几何保真修复与修复前后波形叠图对比 → 零拷贝清洗导出与交付报告。*
 
 ![3D 双臂 ALOHA 同场景 2×2 闭环对比（保留位姿 #1042）](docs/assets/aloha-3d-2x2-eval1042.gif)
 *保留场景 `#1042` 同位姿闭环对比：上排原始脏数据（Arm A）与有问题直接删（Arm D）双双失败；下排 RoboData 自动修复（Arm B）与纯净上限（Arm C）顺利完成双臂交接。*
@@ -170,7 +173,8 @@ flowchart LR
 - **查看完整路线图**：[docs/ROADMAP.md](docs/ROADMAP.md)
 - **免费数据集体检 / 提你的真机格式适配**：欢迎直接在 [GitHub Discussions](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/discussions) 或 [Issues](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/issues) 贴出你正在用的公开数据集或私有 HDF5/MCAP 结构，我们会协助跑体检与适配预设。
 - **参与共建**：查看 [CONTRIBUTING.md](CONTRIBUTING.md)（5 分钟贡献机器人格式预设或自定义质检规则）。
-- **国内同行交流（小红书「具身数据交流群」）**：欢迎打开 **小红书** 扫码入群，一起交流真机数采、脏数据清洗、LeRobot 合并避坑与 `v2.2` 共创需求（二维码有效期至 `2027-01-08`，若过期请在 Discussions 留言提醒更新）：
+- **永久讨论入口**：[Discussions #24 免费数据集体检 & 征集真机格式预设](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/discussions/24) · [Discussions #25 v2.2 路线图投票](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/discussions/25)
+- **国内同行交流（小红书「具身数据交流群」）**：欢迎打开 **小红书** 扫码入群，一起交流真机数采、脏数据清洗、LeRobot 合并避坑与 `v2.2` 共创需求（二维码有效期至 `2027-01-08`，若过期请直接走上方永久 Discussions 入口或留言更新）：
 
 <img src="docs/assets/community-xhs-group-qr.jpg" alt="小红书 具身数据交流群 二维码" width="220" />
 

@@ -107,6 +107,30 @@ def _require_mcap():
         ) from exc
 
 
+def _detect_nested_subdir_format(resolved: Path) -> str | None:
+    """Detect per-frame HDF5, nested ROS 2 MCAP / ROS 1 bag, or versioned RLDS subdirectories."""
+    for child in resolved.iterdir():
+        if not child.is_dir() or child.name.startswith("."):
+            continue
+        try:
+            with os.scandir(child) as sit:
+                for sub in sit:
+                    if not sub.is_file():
+                        continue
+                    low = sub.name.lower()
+                    if low.endswith((".hdf5", ".h5")):
+                        return "hdf5"
+                    if low.endswith(".mcap"):
+                        return "mcap"
+                    if low.endswith(".bag"):
+                        return "rosbag"
+                    if _TFRECORD_SUFFIX_RE.search(sub.name):
+                        return "rlds"
+        except OSError:
+            continue
+    return None
+
+
 def detect_local_format(root: Path) -> str:
     """Detect whether a local path is LeRobot v2/v3, HDF5, ROS 2 MCAP, ROS 1 .bag, or RLDS TFRecord."""
     resolved = Path(root).expanduser().resolve()
@@ -137,21 +161,9 @@ def detect_local_format(root: Path) -> str:
         return "rosbag"
     if any(_TFRECORD_SUFFIX_RE.search(p.name) for p in files):
         return "rlds"
-    # Support per-frame HDF5 episode subdirectories OR versioned TFDS/RLDS subdirectories (<ds>/1.0.0/*.tfrecord*)
-    for child in resolved.iterdir():
-        if child.is_dir() and not child.name.startswith("."):
-            try:
-                with os.scandir(child) as sit:
-                    for sub in sit:
-                        if not sub.is_file():
-                            continue
-                        low = sub.name.lower()
-                        if low.endswith((".hdf5", ".h5")):
-                            return "hdf5"
-                        if _TFRECORD_SUFFIX_RE.search(sub.name):
-                            return "rlds"
-            except OSError:
-                continue
+    nested = _detect_nested_subdir_format(resolved)
+    if nested is not None:
+        return nested
     raise ValueError(
         f"目录 {resolved.name} 中未识别到 meta/info.json（LeRobot）、.hdf5/.h5、.mcap、.bag 或 RLDS .tfrecord 文件"
     )

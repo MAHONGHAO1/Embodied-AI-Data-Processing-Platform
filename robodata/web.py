@@ -83,7 +83,7 @@ def create_app() -> FastAPI:
     scope = "loopback" if bind_host in {"127.0.0.1", "localhost", "::1"} else "container"
     app = FastAPI(
         title="RoboData local workbench",
-        version="2.1.2",
+        version="2.1.3",
         docs_url=None,
         redoc_url=None,
         redirect_slashes=False,
@@ -118,7 +118,7 @@ def create_app() -> FastAPI:
 
     @app.get("/api/health")
     def health():
-        return {"status": "ok", "app": "RoboData Workbench", "version": "2.1.2", "scope": scope}
+        return {"status": "ok", "app": "RoboData Workbench", "version": "2.1.3", "scope": scope}
 
     @app.get("/api/status")
     def status_endpoint():

@@ -112,3 +112,23 @@ jobs:
           uv run --locked --no-dev --no-sync robodata --help
           uv run --locked --no-dev --no-sync robodata doctor
           uv run --locked --no-dev --no-sync robodata verify-fixtures
+
+  legacy-compat-matrix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Set up Python 3.10 + numpy 1.26 + pyarrow < 19 (ROS 2 Humble / legacy env)
+        run: |
+          uv python install 3.10
+          uv venv --python 3.10 .venv-compat
+          uv pip install --python .venv-compat -e ".[all,dev]" "numpy>=1.26,<2" "pyarrow>=16,<19"
+      - name: Verify dependency floor & core test suite
+        run: |
+          .venv-compat/bin/python -c "import sys, numpy, pyarrow; print(sys.version.split()[0], numpy.__version__, pyarrow.__version__); assert numpy.__version__.startswith('1.26')"
+          .venv-compat/bin/robodata verify-fixtures
+          .venv-compat/bin/python -m pytest -q \
+            tests/test_quality.py \
+            tests/test_studio_api.py \
+            tests/test_v211_semantics_and_multimodal_triage.py \
+            tests/test_v212_parallel_export_and_ingest.py

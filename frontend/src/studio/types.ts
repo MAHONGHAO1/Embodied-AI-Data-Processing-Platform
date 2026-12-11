@@ -74,12 +74,22 @@ export interface StudioCameraStream {
   missing: boolean;
 }
 
+export interface SpikeRepairOverlayItem {
+  column: 'observation.state' | 'action';
+  dim: number;
+  frame: number;
+  before: number;
+  after: number;
+  semantics?: string;
+}
+
 export interface StudioEpisodeDetail extends StudioEpisodeSummary {
   decision: DecisionState;
   trim: [number, number] | null;
   task_override?: string | null;
   segments?: SubtaskSegment[];
   spike_repairs?: SpikeRepairEntry[];
+  repair_overlay?: SpikeRepairOverlayItem[];
   channel_names: string[];
   timestamps: number[];
   frame_indices: number[];
@@ -138,7 +148,10 @@ export interface DeepScanStatus {
 export interface FieldMapping {
   state_key: string;
   action_key: string;
+  state_keys?: string[];
+  action_keys?: string[];
   camera_keys: string[];
+  clock_mode?: 'auto' | 'camera' | 'state';
   timestamp_key?: string | null;
   fps: number;
 }

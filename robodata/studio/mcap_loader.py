@@ -16,8 +16,13 @@ from .export_parallel import select_ingest_process_workers
 from .formats_common import (
     _bytes_to_rgb,
     _get_mcap,
-    _natural_sort_key,
     _rgb_to_jpeg,
+)
+from .mcap_mapping import (
+    assemble_multi_topic_mcap_payload,
+    discover_mcap_files,
+    infer_mcap_mapping,
+    resolve_mcap_topic_lists,
 )
 
 
@@ -146,16 +151,7 @@ class McapFrameProvider:
 
 
 def _discover_mcap_files(root: Path) -> list[Path]:
-    resolved = Path(root).expanduser().resolve()
-    if resolved.is_file():
-        return [resolved]
-    files = sorted(
-        [p for p in resolved.iterdir() if p.is_file() and p.suffix.lower() == ".mcap"],
-        key=lambda p: _natural_sort_key(p.name),
-    )
-    if not files:
-        raise ValueError(f"目录 {resolved.name} 中未找到 .mcap 文件")
-    return files
+    return discover_mcap_files(root)
 
 
 def _extract_ros_vector(ros_msg: Any, schema_name: str) -> tuple[np.ndarray | None, list[str]]:
@@ -203,7 +199,6 @@ def probe_mcap(root: Path) -> dict[str, Any]:
 
     numeric: list[dict[str, Any]] = []
     images: list[dict[str, Any]] = []
-    est_fps = 20.0
 
     try:
         with sample_file.open("rb") as stream:
@@ -252,45 +247,16 @@ def probe_mcap(root: Path) -> dict[str, Any]:
                 "length": count,
             })
 
-    # Smart auto-sniffing
-    state_key: str | None = None
-    action_key: str | None = None
-    for item in numeric:
-        low = item["key"].lower()
-        if state_key is None and any(tok in low for tok in ("joint_state", "puppet", "follower", "state", "qpos", "obs")):
-            state_key = item["key"]
-        if action_key is None and any(tok in low for tok in ("action", "leader", "cmd", "command", "target")):
-            action_key = item["key"]
-
-    confident = bool(state_key and action_key and state_key != action_key and images)
-    if state_key is None and numeric:
-        state_key = numeric[0]["key"]
-    if action_key is None and numeric:
-        action_key = numeric[1]["key"] if len(numeric) > 1 else numeric[0]["key"]
-
-    ref_count = 0
-    for item in numeric:
-        if item["key"] == state_key:
-            ref_count = item["length"]
-            break
-    if duration_s > 0.1 and ref_count > 2:
-        est_fps = round(max(1.0, min(120.0, (ref_count - 1) / duration_s)), 1)
-
+    inferred = infer_mcap_mapping(numeric, images, duration_s)
     return {
         "format_kind": "mcap",
         "layout": "mcap_dir" if len(files) > 1 else "mcap_single",
-        "preset": "ros2_mcap" if confident else "custom_mcap",
+        "preset": inferred["preset"],
         "episode_count": len(files),
-        "confident": confident,
+        "confident": inferred["confident"],
         "numeric_candidates": numeric,
         "image_candidates": images,
-        "suggested_mapping": {
-            "state_key": state_key,
-            "action_key": action_key,
-            "camera_keys": [img["key"] for img in images],
-            "timestamp_key": None,
-            "fps": est_fps,
-        },
+        "suggested_mapping": inferred["suggested_mapping"],
     }
 
 
@@ -310,31 +276,20 @@ def _build_mcap_camera_map(cam_topics: list[str]) -> dict[str, str]:
     return cam_topic_to_name
 
 
-def _nearest_ts_indices(src_ts: np.ndarray, target_ts: np.ndarray) -> np.ndarray:
-    pos = np.clip(np.searchsorted(src_ts, target_ts), 0, len(src_ts) - 1)
-    prev_pos = np.clip(pos - 1, 0, len(src_ts) - 1)
-    choose_prev = np.abs(src_ts[prev_pos] - target_ts) < np.abs(src_ts[pos] - target_ts)
-    return np.where(choose_prev, prev_pos, pos)
-
-
 def _read_mcap_episode_streams(
     mcap_file: Path,
     *,
     numeric_topics: list[str],
-    state_topic: str,
-    action_topic: str,
     cam_topics: list[str],
     make_reader: Any,
     decoder_factory: Any,
-) -> tuple[dict[str, Any], list[str]]:
-    state_ts: list[int] = []
-    state_vecs: list[np.ndarray] = []
-    action_ts: list[int] = []
-    action_vecs: list[np.ndarray] = []
+) -> dict[str, Any]:
+    topic_streams: dict[str, tuple[list[int], list[np.ndarray], list[str]]] = {
+        t: ([], [], []) for t in numeric_topics
+    }
     cam_log_times: dict[str, list[int]] = {t: [] for t in cam_topics}
     cam_schemas: dict[str, str] = {}
     cam_dims: dict[str, tuple[int, int]] = {}
-    discovered_names: list[str] = []
 
     try:
         with mcap_file.open("rb") as stream:
@@ -343,14 +298,11 @@ def _read_mcap_episode_streams(
                 vec, names = _extract_ros_vector(ros_msg, schema.name if schema else "")
                 if vec is None:
                     continue
-                if names and not discovered_names:
-                    discovered_names = names
-                if channel.topic == state_topic:
-                    state_ts.append(int(message.log_time))
-                    state_vecs.append(vec)
-                if channel.topic == action_topic:
-                    action_ts.append(int(message.log_time))
-                    action_vecs.append(vec)
+                ts_buf, vec_buf, name_buf = topic_streams[channel.topic]
+                ts_buf.append(int(message.log_time))
+                vec_buf.append(vec)
+                if names and not name_buf:
+                    name_buf.extend(names)
 
         if cam_topics:
             with mcap_file.open("rb") as stream:
@@ -376,87 +328,10 @@ def _read_mcap_episode_streams(
             cam_dims[topic] = (0, 0)
 
     return {
-        "state_ts": state_ts,
-        "state_vecs": state_vecs,
-        "action_ts": action_ts,
-        "action_vecs": action_vecs,
+        "topic_streams": topic_streams,
         "cam_log_times": cam_log_times,
         "cam_schemas": cam_schemas,
         "cam_dims": cam_dims,
-    }, discovered_names
-
-
-def _assemble_mcap_episode_payload(
-    ep_idx: int,
-    mcap_file: Path,
-    streams: dict[str, Any],
-    *,
-    state_topic: str,
-    action_topic: str,
-    cam_topics: list[str],
-    cam_topic_to_name: dict[str, str],
-    fps: float,
-) -> dict[str, Any]:
-    """Assemble compact picklable episode arrays and camera pointer specs (zero Lock objects)."""
-    state_vecs: list[np.ndarray] = streams["state_vecs"]
-    if not state_vecs:
-        raise ValueError(f"{mcap_file.name} 中 Topic {state_topic} 没有可解码数值消息")
-
-    primary_dim = int(state_vecs[0].size)
-    paired_state = sorted(
-        [(t, v) for t, v in zip(streams["state_ts"], state_vecs) if int(v.size) == primary_dim],
-        key=lambda x: x[0],
-    )
-    state_ts = [p[0] for p in paired_state]
-    state_mat = np.vstack([p[1] for p in paired_state]).astype(np.float32)
-    n_frames = len(paired_state)
-    t0_ns = state_ts[0]
-    ts_arr = np.asarray([(t - t0_ns) * 1e-9 for t in state_ts], dtype=np.float64)
-    s_ts_np = np.asarray(state_ts, dtype=np.int64)
-
-    action_vecs: list[np.ndarray] = streams["action_vecs"]
-    if action_topic == state_topic or not action_vecs:
-        action_mat = state_mat.copy()
-    else:
-        act_dim = int(action_vecs[0].size)
-        paired_act = sorted(
-            [(t, v) for t, v in zip(streams["action_ts"], action_vecs) if int(v.size) == act_dim],
-            key=lambda x: x[0],
-        )
-        a_ts_np = np.asarray([p[0] for p in paired_act], dtype=np.int64)
-        aligned_idx = _nearest_ts_indices(a_ts_np, s_ts_np)
-        action_mat = np.vstack([paired_act[int(i)][1] for i in aligned_idx]).astype(np.float32)
-
-    cam_specs: dict[str, tuple[str, str, list[int], int, int]] = {}
-    cam_meta: dict[str, dict[str, Any]] = {}
-    for topic in cam_topics:
-        cname = cam_topic_to_name[topic]
-        raw_cam_ts = streams["cam_log_times"][topic]
-        if not raw_cam_ts:
-            cam_meta[cname] = {"width": 0, "height": 0, "fps": fps, "codec": "missing", "missing": True}
-            continue
-        aligned_idx = _nearest_ts_indices(np.asarray(raw_cam_ts, dtype=np.int64), s_ts_np)
-        aligned_cam_ts = [raw_cam_ts[int(i)] for i in aligned_idx]
-        w, h = streams["cam_dims"].get(topic, (0, 0))
-        schema_name = streams["cam_schemas"].get(topic, "")
-        cam_specs[cname] = (topic, schema_name, aligned_cam_ts, w, h)
-        cam_meta[cname] = {
-            "width": w,
-            "height": h,
-            "fps": fps,
-            "codec": "jpeg" if "CompressedImage" in schema_name else "raw_rgb",
-            "missing": False,
-        }
-
-    return {
-        "episode_index": ep_idx,
-        "task": mcap_file.stem,
-        "state": state_mat,
-        "action": action_mat,
-        "timestamps": ts_arr,
-        "n_frames": n_frames,
-        "cam_specs": cam_specs,
-        "camera_meta": cam_meta,
     }
 
 
@@ -478,43 +353,38 @@ def _hydrate_mcap_episode(mcap_file: Path, payload: dict[str, Any]) -> dict[str,
 
 
 def _mcap_file_worker(
-    args: tuple[int, str, list[str], str, str, list[str], dict[str, str], float],
+    args: tuple[int, str, list[str], list[str], list[str], list[str], dict[str, str], str, float],
 ) -> tuple[int, dict[str, Any], list[str]]:
     """Top-level spawn-safe worker returning compact stacked NumPy arrays (no per-msg IPC overhead)."""
-    ep_idx, file_str, numeric_topics, state_topic, action_topic, cam_topics, cam_topic_to_name, fps = args
+    ep_idx, file_str, numeric_topics, state_topics, action_topics, cam_topics, cam_topic_to_name, clock_mode, fps = args
     make_reader, DecoderFactory = _get_mcap()
     mcap_file = Path(file_str)
-    streams, ep_names = _read_mcap_episode_streams(
+    streams = _read_mcap_episode_streams(
         mcap_file,
         numeric_topics=numeric_topics,
-        state_topic=state_topic,
-        action_topic=action_topic,
         cam_topics=cam_topics,
         make_reader=make_reader,
         decoder_factory=DecoderFactory,
     )
-    payload = _assemble_mcap_episode_payload(
+    payload, ep_names = assemble_multi_topic_mcap_payload(
         ep_idx, mcap_file, streams,
-        state_topic=state_topic, action_topic=action_topic,
-        cam_topics=cam_topics, cam_topic_to_name=cam_topic_to_name, fps=fps,
+        state_topics=state_topics, action_topics=action_topics,
+        cam_topics=cam_topics, cam_topic_to_name=cam_topic_to_name,
+        clock_mode=clock_mode, fps=fps,
     )
     return ep_idx, payload, ep_names
 
 
 def load_mcap_dataset(root: Path, mapping: dict[str, Any]) -> dict[str, Any]:
-    """Decode numeric topics & build lazy chunk-indexed McapFrameProviders for every .mcap file."""
+    """Decode single- or multi-topic numeric streams & build lazy McapFrameProviders for every `.mcap`."""
     make_reader, DecoderFactory = _get_mcap()
     files = _discover_mcap_files(root)
-    state_topic = str(mapping.get("state_key") or "").strip()
-    action_topic = str(mapping.get("action_key") or state_topic).strip()
-    cam_topics: list[str] = [str(k) for k in (mapping.get("camera_keys") or []) if str(k).strip()]
+    state_topics, action_topics, cam_topics, clock_mode = resolve_mcap_topic_lists(mapping)
     fps = float(mapping.get("fps") or 20.0)
-    if not state_topic:
-        raise ValueError("请指定状态 Topic (state_key)")
 
     cam_topic_to_name = _build_mcap_camera_map(cam_topics)
     cameras = [cam_topic_to_name[t] for t in cam_topics]
-    numeric_topics = sorted({state_topic, action_topic})
+    numeric_topics = sorted(set(state_topics + action_topics))
     episodes_loaded: list[dict[str, Any]] = []
     discovered_names: list[str] = []
 
@@ -522,7 +392,7 @@ def load_mcap_dataset(root: Path, mapping: dict[str, Any]) -> dict[str, Any]:
     mp_workers = select_ingest_process_workers(files)
     if mp_workers > 1:
         tasks = [
-            (ep_idx, str(mcap_file), numeric_topics, state_topic, action_topic, cam_topics, cam_topic_to_name, fps)
+            (ep_idx, str(mcap_file), numeric_topics, state_topics, action_topics, cam_topics, cam_topic_to_name, clock_mode, fps)
             for ep_idx, mcap_file in enumerate(files)
         ]
         try:
@@ -534,19 +404,18 @@ def load_mcap_dataset(root: Path, mapping: dict[str, Any]) -> dict[str, Any]:
     if raw_results is None:
         raw_results = []
         for ep_idx, mcap_file in enumerate(files):
-            streams, ep_names = _read_mcap_episode_streams(
+            streams = _read_mcap_episode_streams(
                 mcap_file,
                 numeric_topics=numeric_topics,
-                state_topic=state_topic,
-                action_topic=action_topic,
                 cam_topics=cam_topics,
                 make_reader=make_reader,
                 decoder_factory=DecoderFactory,
             )
-            payload = _assemble_mcap_episode_payload(
+            payload, ep_names = assemble_multi_topic_mcap_payload(
                 ep_idx, mcap_file, streams,
-                state_topic=state_topic, action_topic=action_topic,
-                cam_topics=cam_topics, cam_topic_to_name=cam_topic_to_name, fps=fps,
+                state_topics=state_topics, action_topics=action_topics,
+                cam_topics=cam_topics, cam_topic_to_name=cam_topic_to_name,
+                clock_mode=clock_mode, fps=fps,
             )
             raw_results.append((ep_idx, payload, ep_names))
 

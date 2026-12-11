@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import uPlot from 'uplot';
-import { AlertCircle, RotateCcw, Scissors } from 'lucide-react';
+import { AlertCircle, GitCompare, RotateCcw, Scissors } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { cn } from '../../lib/utils';
 import { useI18n } from '../i18n';
@@ -27,14 +27,17 @@ export function TimelinePlot({
 }: TimelinePlotProps) {
   const { t } = useI18n();
   const [seriesMode, setSeriesMode] = useState<'action' | 'state'>('action');
+  const [showRepairDiff, setShowRepairDiff] = useState(true);
   const containerRef = useRef<HTMLDivElement>(null);
   const plotRef = useRef<uPlot | null>(null);
   const currentFrameRef = useRef(currentFrame);
   const trimRef = useRef(trim);
+  const showRepairDiffRef = useRef(showRepairDiff);
   const onSeekRef = useRef(onSeekFrame);
 
   currentFrameRef.current = currentFrame;
   trimRef.current = trim;
+  showRepairDiffRef.current = showRepairDiff;
   onSeekRef.current = onSeekFrame;
 
   const maxFrame = Math.max(0, episode.row_count - 1);
@@ -79,6 +82,13 @@ export function TimelinePlot({
 
   // Show up to 6 channels simultaneously for crisp legibility
   const shownCount = Math.min(6, rawChannels.length);
+
+  const activeRepairs = useMemo(() => {
+    const colKey = seriesMode === 'action' && episode.action_series.length > 0 ? 'action' : 'observation.state';
+    return (episode.repair_overlay ?? []).filter((r) => r.column === colKey && r.dim < shownCount);
+  }, [episode.repair_overlay, episode.action_series.length, seriesMode, shownCount]);
+
+  const totalRepairCount = (episode.repair_overlay ?? []).length;
 
   const issueMarkers = useMemo(() => {
     const unique = new Map<number, { frame: number; severity: 'error' | 'warning'; label: string }>();
@@ -210,6 +220,45 @@ export function TimelinePlot({
             }
             ctx.setLineDash([]);
 
+            // 3b. Draw Before/After spike repair ghost overlay (dashed original spike + emerald repaired dot)
+            if (showRepairDiffRef.current && activeRepairs.length > 0) {
+              for (const rep of activeRepairs) {
+                const ch = rawChannels[rep.dim];
+                if (!ch || rep.frame <= 0 || rep.frame >= ch.length - 1) continue;
+                const prevV = ch[rep.frame - 1];
+                const nextV = ch[rep.frame + 1];
+                if (prevV === null || nextV === null) continue;
+                const xPrev = u.valToPos(rep.frame - 1, 'x', true);
+                const xCur = u.valToPos(rep.frame, 'x', true);
+                const xNext = u.valToPos(rep.frame + 1, 'x', true);
+                const yPrev = u.valToPos(prevV, 'y', true);
+                const yBeforeRaw = u.valToPos(rep.before, 'y', true);
+                const yBefore = Math.max(top + 4 * devicePixelRatio, Math.min(top + height - 4 * devicePixelRatio, yBeforeRaw));
+                const yAfter = u.valToPos(rep.after, 'y', true);
+                const yNext = u.valToPos(nextV, 'y', true);
+
+                ctx.strokeStyle = isDark ? 'rgba(251, 113, 133, 0.90)' : 'rgba(225, 29, 72, 0.85)';
+                ctx.lineWidth = 1.6 * devicePixelRatio;
+                ctx.setLineDash([4 * devicePixelRatio, 3 * devicePixelRatio]);
+                ctx.beginPath();
+                ctx.moveTo(xPrev, yPrev);
+                ctx.lineTo(xCur, yBefore);
+                ctx.lineTo(xNext, yNext);
+                ctx.stroke();
+                ctx.setLineDash([]);
+
+                ctx.fillStyle = isDark ? '#fb7185' : '#e11d48';
+                ctx.beginPath();
+                ctx.arc(xCur, yBefore, 2.8 * devicePixelRatio, 0, Math.PI * 2);
+                ctx.fill();
+
+                ctx.fillStyle = isDark ? '#34d399' : '#059669';
+                ctx.beginPath();
+                ctx.arc(xCur, yAfter, 3.2 * devicePixelRatio, 0, Math.PI * 2);
+                ctx.fill();
+              }
+            }
+
             // 4. Draw live playhead cursor
             const playX = u.valToPos(currentFrameRef.current, 'x', true);
             ctx.strokeStyle = isDark ? '#38bdf8' : '#0284c7';
@@ -280,13 +329,14 @@ export function TimelinePlot({
     theme,
     shownCount,
     issueMarkers,
+    activeRepairs,
     maxFrame,
   ]);
 
-  // Redraw playhead & trim overlay at 60fps without recreating uPlot
+  // Redraw playhead, trim & repair overlay at 60fps without recreating uPlot
   useEffect(() => {
     plotRef.current?.redraw(false, true);
-  }, [currentFrame, trim]);
+  }, [currentFrame, trim, showRepairDiff]);
 
   return (
     <section className="flex h-[245px] shrink-0 flex-col border-t border-[var(--border-subtle)] bg-[var(--bg-panel)]">
@@ -330,8 +380,24 @@ export function TimelinePlot({
           </div>
         </div>
 
-        {/* Clickable Red Anomaly Jumpers */}
+        {/* Clickable Red Anomaly Jumpers + Repair Before/After Toggle */}
         <div className="flex items-center gap-1.5 overflow-x-auto">
+          {totalRepairCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowRepairDiff((v) => !v)}
+              className={cn(
+                'inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium cursor-pointer transition-colors whitespace-nowrap',
+                showRepairDiff
+                  ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-400'
+                  : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--fg-muted)]',
+              )}
+              title={t('切换毛刺修复前（红虚线）与修复后（绿点）叠图对比', 'Toggle original spike (red dashed) vs repaired curve (green dot) overlay')}
+            >
+              <GitCompare className="h-2.5 w-2.5" />
+              <span>{t(`修复对比 (${totalRepairCount})`, `Repair Diff (${totalRepairCount})`)}</span>
+            </button>
+          )}
           {issueMarkers.slice(0, 4).map((mk) => (
             <button
               key={`${mk.frame}-${mk.label}`}

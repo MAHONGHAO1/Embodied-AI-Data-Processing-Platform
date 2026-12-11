@@ -310,7 +310,8 @@ def _validate_timestamps(
     if row_count < 2:
         return duration_s
 
-    dt = np.diff(ts_arr)
+    with np.errstate(over="ignore", invalid="ignore"):
+        dt = np.diff(ts_arr)
     non_mono = np.flatnonzero(dt <= 0)
     if non_mono.size > 0:
         r = int(non_mono[0] + 1)
@@ -323,7 +324,8 @@ def _validate_timestamps(
         )
         return duration_s
 
-    raw_dur = float(ts_arr[-1] - ts_arr[0])
+    with np.errstate(over="ignore", invalid="ignore"):
+        raw_dur = float(ts_arr[-1] - ts_arr[0])
     if math.isfinite(raw_dur) and raw_dur >= 0:
         duration_s = raw_dur
     expected_dt = 1.0 / max(fps, 1.0)
