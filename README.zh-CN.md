@@ -115,9 +115,19 @@ robodata merge ./day1_am ./day2_pm -o ./merged_v3 \
 
 - **对比脏数据（A）**：峰值 **`2.40×`**（`+28.0 pp`，`p = 9.61e-8`），全节点均值 **`3.31×`**（`p = 3.54e-28`）。
 - **对比直接删（D）**：3 个种子峰值**全部稳高 `+6.0 pp`**，全检查点均值显著领先 **`+8.3 pp`**（`p = 4.64e-4`），`10k` 步早期高 **`+13.3 pp`**（`p = 0.0039`）。
-- **2D PushT（`DiffusionPolicy`）与真机 6-DoF SO-101（`ACTPolicy`）**：同样跑通 4 组对照，PushT 峰值覆盖率达 `69.3%`（追回纯净上限 `88.4%`），真机 SO-101 4 项指标全胜盲删。[完整统计与 3 份 Colab Notebook →](docs/BENCHMARKS_CLOUD.md)
+- **2D PushT（`DiffusionPolicy`）与真机 6-DoF SO-101（`ACTPolicy`）**：同样跑通 4 组对照，PushT 峰值覆盖率达 `69.3%`（追回纯净上限 `88.4%`），注噪真机 SO-101 4 项指标全胜盲删。
+- **不人工注噪，直接洗官方真机 `lerobot/svla_so101_pickplace`（3 种子、`8k` 步、双 T4）**：保留全部 `40/40` 条轨迹，只修了 `3` 处原生单帧毛刺（`action[5]`），裁掉 `1,320` 帧头尾发呆（`-13.7%`，均分 `89.8 → 97.8`）。**看真正在干活的动作区间（`active_span`，`N=30`）**：3 颗种子全部压低了 `L1`（`4.67° → 4.58°`，`p=0.080`）、**`RMSE`（`7.43° → 7.31°`，`p=0.045`）**、全局 `p99`（`27.34° → 26.59°`）和**动作抖动（`-3.48%`，`p=0.017`）**。**也坦诚说另一面**：如果连着 ~13% 静止头尾一起算分（`full_span`），没裁剪的原始数据更贴合静止边界（`L1 4.36° vs 4.55°`，`p=0.0017`），但清洗组动作依然更稳（`-4.66%`，`p=0.0071`）。顺手只读扫了 30 条真实触觉 `TAPTIC` 数据，2.5 秒定位 `27/30` 条里的 `98` 处孤立单帧毛刺（均分 `55.0 → 80.7`，5 条连续多帧异常保守不动）。[完整双窗口统计与 4 份 Colab Notebook →](docs/BENCHMARKS_CLOUD.md)
 
 ![3D 双臂 ALOHA 三种子学习曲线、峰值成功率与平滑度](docs/assets/aloha-3d-3seed-benchmark.png)
+
+<details>
+<summary>展开：零注噪真机 SO-101 三种子双窗口对比图（NB-04）</summary>
+
+![零注噪真机 SO-101 三种子双窗口对比图](docs/assets/so101-native-3seed-benchmark.png)
+
+一键复现：[notebooks/colab_04_so101_native_real.ipynb](notebooks/colab_04_so101_native_real.ipynb)
+
+</details>
 
 ### 2. `v2.2.0` 质检精确度、真机低误报与多核吞吐实测
 

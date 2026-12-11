@@ -115,9 +115,19 @@ Unmodified official HuggingFace LeRobot `ACTPolicy` on **3D Bimanual ALOHA** (`4
 
 - **vs. Raw dirty:** `2.40×` peak (`+28.0 pp`, `p = 9.61e-8`) and `3.31×` across all checkpoints (`p = 3.54e-28`).
 - **vs. Fair drop-only:** `+6.0 pp` on **all 3 seeds** at peak, **`+8.3 pp` across 5k–20k** (`p = 4.64e-4`), and **`+13.3 pp` at 10k** (`p = 0.0039`).
-- **2D PushT (`DiffusionPolicy`) & Real 6-DoF SO-101 (`ACTPolicy`):** Same trend — `69.3%` peak IoU on PushT (`88.4%` of clean ceiling) and 4/4 metric sweep over drop-only on real SO-101. [Full stats & Colab notebooks →](docs/BENCHMARKS_CLOUD.md)
+- **2D PushT (`DiffusionPolicy`) & Real 6-DoF SO-101 (`ACTPolicy`):** Same trend — `69.3%` peak IoU on PushT (`88.4%` of clean ceiling) and 4/4 metric sweep over drop-only on fault-injected real SO-101.
+- **Zero-injection native real SO-101 (`lerobot/svla_so101_pickplace`, 3 seeds, `8k` steps, twin T4s):** No synthetic faults added — RoboData kept `40/40` demos, patched `3` real single-frame spikes (`action[5]`), and trimmed `1,320` native idle border frames (`-13.7%`, score `89.8 → 97.8`). Inside the **active motion window** (`N = 30`), it lowered `L1` (`4.67° → 4.58°`, `3/3` seeds, `p = 0.080`), **`RMSE` (`7.43° → 7.31°`, `3/3` seeds, `p = 0.045`)**, pooled `p99` (`27.34° → 26.59°`, `3/3` seeds), and **accel jitter (`-3.48%`, `3/3` seeds, `p = 0.017`)**. *Honest flip side:* on **untrimmed** full clips (~13% dead-air start/end), raw fit the motionless borders tighter (`L1 4.36° vs 4.55°`, `p = 0.0017`), though RoboData stayed smoother (`-4.66%`, `p = 0.0071`). In a read-only audit of real haptic `TAPTIC` (`30` eps), it also isolated `98` single-frame spikes across `27/30` eps (`55.0 → 80.7`, leaving 5 multi-frame jumps untouched). [Full dual-window stats & 4 Colab notebooks →](docs/BENCHMARKS_CLOUD.md)
 
 ![3-seed 3D Bimanual ALOHA learning curve, peak success, and smoothness](docs/assets/aloha-3d-3seed-benchmark.png)
+
+<details>
+<summary>Expand zero-injection native real SO-101 3-seed dual-window chart (NB-04)</summary>
+
+![Zero-injection native real SO-101 3-seed benchmark](docs/assets/so101-native-3seed-benchmark.png)
+
+Reproduce: [notebooks/colab_04_so101_native_real.ipynb](notebooks/colab_04_so101_native_real.ipynb)
+
+</details>
 
 ### B. `v2.2.0` Embodied QC Accuracy & Parallel Throughput
 
