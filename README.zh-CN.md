@@ -163,6 +163,9 @@ flowchart LR
 - **查看完整路线图**：[docs/ROADMAP.md](docs/ROADMAP.md)
 - **免费数据集体检 / 提你的真机格式适配**：欢迎直接在 [GitHub Discussions](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/discussions) 或 [Issues](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/issues) 贴出你正在用的公开数据集或私有 HDF5/MCAP 结构，我们会协助跑体检与适配预设。
 - **参与共建**：查看 [CONTRIBUTING.md](CONTRIBUTING.md)（5 分钟贡献机器人格式预设或自定义质检规则）。
+- **国内同行交流（小红书「具身数据交流群」）**：欢迎打开 **小红书** 扫码入群，一起交流真机数采、脏数据清洗、LeRobot 合并避坑与 `v2.2` 共创需求（二维码有效期至 `2027-01-08`，若过期请在 Discussions 留言提醒更新）：
+
+<img src="docs/assets/community-xhs-group-qr.jpg" alt="小红书 具身数据交流群 二维码" width="220" />
 
 ---
 

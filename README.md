@@ -162,6 +162,15 @@ We are building RoboData into the neutral, local-first **Data-Centric Hub for Em
 - **Want a free quality audit on your public dataset or support for your robot's HDF5 / MCAP layout?** Open a thread in [GitHub Discussions](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/discussions) or an [Issue](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/issues) — we actively help adapt real-robot formats!
 - **Want to contribute a robot format preset or inspection rule?** See [CONTRIBUTING.md](CONTRIBUTING.md).
 
+<details>
+<summary>Chinese Community Group / 中文具身数据交流群（小红书扫码加入）</summary>
+
+打开 **小红书** 扫描下方二维码加入 **「具身数据交流群」**（有效期至 `2027-01-08`，若过期请在 [Discussions](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/discussions) 提醒更新）：
+
+<img src="docs/assets/community-xhs-group-qr.jpg" alt="Xiaohongshu Embodied Data Community Group QR" width="220" />
+
+</details>
+
 ---
 
 <details>
