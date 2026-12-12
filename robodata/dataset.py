@@ -204,6 +204,123 @@ def _legacy_tasks(root: Path) -> dict[int, dict]:
     raise FileNotFoundError("缺少 meta/tasks.jsonl 或 meta/tasks.parquet")
 
 
+def _validate_pinned_aloha_header(info: dict, declared_source: dict, aloha_profile: str | None) -> None:
+    from .aloha import ALOHA_CAMERAS, ALOHA_REVISION
+
+    cameras = _v30_cameras(info) if info.get('codebase_version') == 'v3.0' else []
+    if info.get('codebase_version') != 'v3.0':
+        raise ValueError('固定 ALOHA Coffee 来源只支持 LeRobot v3.0')
+    if declared_source.get('revision') != ALOHA_REVISION:
+        raise ValueError('ALOHA Coffee revision 不符合已固定版本')
+    if declared_source.get('license') != 'MIT（固定版本数据集页面声明）':
+        raise ValueError('ALOHA Coffee 许可声明不符合固定来源配置')
+    if set(cameras) != set(ALOHA_CAMERAS):
+        raise ValueError('ALOHA Coffee 相机特征不符合固定四相机配置')
+    if float(info['fps']) != 50.0:
+        raise ValueError('ALOHA Coffee 帧率不符合固定 50 FPS 配置')
+    if declared_source.get('camera') != ALOHA_CAMERAS[0]:
+        raise ValueError('ALOHA Coffee 默认相机与固定来源配置不一致')
+    if aloha_profile not in (None, 'aloha_static_coffee_reviewed_v1'):
+        raise ValueError('ALOHA Coffee 派生数据集 profile 未在固定配置中注册')
+
+
+def _validate_pinned_aloha_episodes(
+    info: dict,
+    manifest: dict,
+    episodes: dict[int, dict],
+    indices: list[int],
+    aloha_profile: str | None,
+) -> None:
+    from .aloha import ALOHA_EPISODES
+
+    if aloha_profile == 'aloha_static_coffee_reviewed_v1':
+        records = manifest.get('episodes')
+        if not isinstance(records, list) or len(records) != len(ALOHA_EPISODES):
+            raise ValueError('ALOHA Coffee 审核子集清单必须精确记录 Episode 0–4')
+        dict_records = [item for item in records if isinstance(item, dict)]
+        source_indices = [item.get('source_episode_index') for item in dict_records]
+        output_indices = [item.get('output_episode_index') for item in dict_records]
+        row_counts = {item.get('output_episode_index'): item.get('row_count') for item in dict_records}
+        expected_indices = list(range(len(ALOHA_EPISODES)))
+        valid_subset = (
+            len(source_indices) == len(records)
+            and sorted(source_indices) == list(ALOHA_EPISODES)
+            and sorted(output_indices) == expected_indices
+            and indices == expected_indices
+            and info.get('total_episodes') == len(expected_indices)
+            and info.get('total_frames') == sum(row_counts.values())
+            and all(episodes[idx].get('length') == row_counts.get(idx) for idx in expected_indices)
+        )
+        if not valid_subset:
+            raise ValueError('ALOHA Coffee 审核子集元数据与 Episode 0–4 清单不一致')
+    elif info.get('total_episodes') not in (None, 50) or len(episodes) != 50 or indices != list(range(50)):
+        raise ValueError('ALOHA Coffee 原始数据必须符合固定 50 条任务配置')
+
+
+def _load_v30_tables(
+    root: Path,
+    info: dict,
+    manifest: dict,
+    *,
+    is_pinned_aloha: bool,
+    aloha_profile: str | None,
+    allow_no_video: bool,
+) -> tuple[dict[int, dict], dict[int, dict], list[int]]:
+    cameras = _v30_cameras(info, allow_empty=allow_no_video)
+    if any(camera not in info['features'] for camera in cameras):
+        raise ValueError('v3.0 元数据未声明相机 video 字段')
+    files = sorted((root / 'meta/episodes').glob('chunk-*/file-*.parquet'))
+    if not files:
+        raise FileNotFoundError('缺少 v3.0 任务索引 meta/episodes')
+    episode_table = pd.concat([pd.read_parquet(p) for p in files], ignore_index=True)
+    if episode_table['episode_index'].duplicated().any():
+        raise ValueError('v3.0 任务编号重复')
+    episodes = {int(row['episode_index']): row for row in episode_table.to_dict('records')}
+    task_table = pd.read_parquet(root / 'meta/tasks.parquet')
+    if 'task' in task_table.columns:
+        tasks = {
+            int(row['task_index']): {'task_index': int(row['task_index']), 'task': str(row['task'])}
+            for _, row in task_table.iterrows()
+        }
+    else:
+        tasks = {
+            int(row['task_index']): {'task_index': int(row['task_index']), 'task': str(name)}
+            for name, row in task_table.iterrows()
+        }
+    indices = sorted(episodes)
+    if is_pinned_aloha:
+        _validate_pinned_aloha_episodes(info, manifest, episodes, indices, aloha_profile)
+    return episodes, tasks, indices
+
+
+def _load_v2_tables(root: Path, info: dict, manifest: dict, *, generic: bool) -> tuple[dict[int, dict], dict[int, dict], list[int]]:
+    version = info.get('codebase_version', 'v2.0')
+    if generic:
+        if version not in {'v2.0', 'v2.1'}:
+            raise ValueError(f'通用 LeRobot 输入只支持 v2.0/v2.1，检测到 {version!r}')
+    else:
+        if version != 'v2.0':
+            raise ValueError('当前仅验证 SO-100 v2.0 和本项目 Panda/Lift v3.0 数据配置')
+        if manifest and (manifest.get('repo_id') != REPO_ID or manifest.get('revision') != REVISION):
+            raise ValueError('SO-100 来源清单的仓库或 revision 与固定配置不一致')
+    episodes = _legacy_episodes(root)
+    tasks = _legacy_tasks(root)
+    declared = manifest.get('episodes')
+    if declared is None:
+        return episodes, tasks, (sorted(episodes) if generic else list(EPISODES))
+    if (
+        not isinstance(declared, list)
+        or not declared
+        or any(isinstance(i, bool) or not isinstance(i, int) for i in declared)
+        or len(set(declared)) != len(declared)
+    ):
+        raise ValueError('来源清单的 episode 范围无效')
+    absent = sorted(set(declared) - set(episodes))
+    if absent:
+        raise ValueError(f'来源清单引用了元数据中不存在的 episode：{absent}')
+    return episodes, tasks, sorted(declared)
+
+
 def load_metadata(root: Path, *, allow_generic_v2: bool = False, allow_no_video: bool = False) -> dict:
     root = Path(root)
     info = json.loads((root / "meta/info.json").read_text(encoding="utf-8"))
@@ -221,91 +338,33 @@ def load_metadata(root: Path, *, allow_generic_v2: bool = False, allow_no_video:
     declared_source = manifest.get('source', {})
     aloha_profile = manifest.get('profile')
     fetched_via_hf = manifest.get('fetched_via') == 'hf_hub'
-    if not generic and not fetched_via_hf and declared_source.get('repo_id') == 'lerobot/aloha_static_coffee':
-        from .aloha import ALOHA_CAMERAS, ALOHA_EPISODES, ALOHA_REVISION
-        cameras = _v30_cameras(info) if info.get('codebase_version') == 'v3.0' else []
-        if info.get('codebase_version') != 'v3.0':
-            raise ValueError('固定 ALOHA Coffee 来源只支持 LeRobot v3.0')
-        if declared_source.get('revision') != ALOHA_REVISION:
-            raise ValueError('ALOHA Coffee revision 不符合已固定版本')
-        if declared_source.get('license') != 'MIT（固定版本数据集页面声明）':
-            raise ValueError('ALOHA Coffee 许可声明不符合固定来源配置')
-        if set(cameras) != set(ALOHA_CAMERAS):
-            raise ValueError('ALOHA Coffee 相机特征不符合固定四相机配置')
-        if float(info['fps']) != 50.0:
-            raise ValueError('ALOHA Coffee 帧率不符合固定 50 FPS 配置')
-        if declared_source.get('camera') != ALOHA_CAMERAS[0]:
-            raise ValueError('ALOHA Coffee 默认相机与固定来源配置不一致')
-        if aloha_profile not in (None, 'aloha_static_coffee_reviewed_v1'):
-            raise ValueError('ALOHA Coffee 派生数据集 profile 未在固定配置中注册')
+    is_pinned_aloha = (
+        not generic
+        and not fetched_via_hf
+        and declared_source.get('repo_id') == 'lerobot/aloha_static_coffee'
+    )
+    if is_pinned_aloha:
+        _validate_pinned_aloha_header(info, declared_source, aloha_profile)
     if info.get('codebase_version') == 'v3.0':
-        cameras = _v30_cameras(info, allow_empty=allow_no_video)
-        if any(camera not in info['features'] for camera in cameras):
-            raise ValueError('v3.0 元数据未声明相机 video 字段')
-        files = sorted((root / 'meta/episodes').glob('chunk-*/file-*.parquet'))
-        if not files:
-            raise FileNotFoundError('缺少 v3.0 任务索引 meta/episodes')
-        episode_table = pd.concat([pd.read_parquet(p) for p in files], ignore_index=True)
-        if episode_table['episode_index'].duplicated().any():
-            raise ValueError('v3.0 任务编号重复')
-        episodes = {int(row['episode_index']): row for row in episode_table.to_dict('records')}
-        task_table = pd.read_parquet(root / 'meta/tasks.parquet')
-        if 'task' in task_table.columns:
-            tasks = {int(row['task_index']): {'task_index': int(row['task_index']), 'task': str(row['task'])}
-                     for _, row in task_table.iterrows()}
-        else:
-            tasks = {int(row['task_index']): {'task_index': int(row['task_index']), 'task': str(name)}
-                     for name, row in task_table.iterrows()}
-        indices = sorted(episodes)
-        if not generic and not fetched_via_hf and declared_source.get('repo_id') == 'lerobot/aloha_static_coffee':
-            if aloha_profile == 'aloha_static_coffee_reviewed_v1':
-                records = manifest.get('episodes')
-                if not isinstance(records, list) or len(records) != len(ALOHA_EPISODES):
-                    raise ValueError('ALOHA Coffee 审核子集清单必须精确记录 Episode 0–4')
-                source_indices = [item.get('source_episode_index') for item in records
-                                  if isinstance(item, dict)]
-                output_indices = [item.get('output_episode_index') for item in records
-                                  if isinstance(item, dict)]
-                row_counts = {item.get('output_episode_index'): item.get('row_count')
-                              for item in records if isinstance(item, dict)}
-                expected_indices = list(range(len(ALOHA_EPISODES)))
-                if (len(source_indices) != len(records) or sorted(source_indices) != list(ALOHA_EPISODES)
-                        or sorted(output_indices) != expected_indices or indices != expected_indices
-                        or info.get('total_episodes') != len(expected_indices)
-                        or info.get('total_frames') != sum(row_counts.values())
-                        or any(episodes[index].get('length') != row_counts.get(index)
-                               for index in expected_indices)):
-                    raise ValueError('ALOHA Coffee 审核子集元数据与 Episode 0–4 清单不一致')
-            elif (info.get('total_episodes') not in (None, 50)
-                  or len(episodes) != 50 or indices != list(range(50))):
-                raise ValueError('ALOHA Coffee 原始数据必须符合固定 50 条任务配置')
+        episodes, tasks, indices = _load_v30_tables(
+            root,
+            info,
+            manifest,
+            is_pinned_aloha=is_pinned_aloha,
+            aloha_profile=aloha_profile,
+            allow_no_video=allow_no_video,
+        )
     else:
-        version = info.get('codebase_version', 'v2.0')
-        if generic:
-            if version not in {'v2.0', 'v2.1'}:
-                raise ValueError(f'通用 LeRobot 输入只支持 v2.0/v2.1，检测到 {version!r}')
-        else:
-            if version != 'v2.0':
-                raise ValueError('当前仅验证 SO-100 v2.0 和本项目 Panda/Lift v3.0 数据配置')
-            if manifest and (manifest.get('repo_id') != REPO_ID or manifest.get('revision') != REVISION):
-                raise ValueError('SO-100 来源清单的仓库或 revision 与固定配置不一致')
-        episodes = _legacy_episodes(root)
-        tasks = _legacy_tasks(root)
-        declared = manifest.get('episodes')
-        if declared is not None:
-            if (not isinstance(declared, list) or not declared
-                    or any(isinstance(i, bool) or not isinstance(i, int) for i in declared)
-                    or len(set(declared)) != len(declared)):
-                raise ValueError('来源清单的 episode 范围无效')
-            absent = sorted(set(declared) - set(episodes))
-            if absent:
-                raise ValueError(f'来源清单引用了元数据中不存在的 episode：{absent}')
-            indices = sorted(declared)
-        else:
-            indices = sorted(episodes) if generic else list(EPISODES)
-    return {'info': info, 'episodes': episodes, 'tasks': tasks, 'manifest': manifest,
-            'source': _source(info, manifest, generic=generic, allow_no_video=allow_no_video), 'episode_indices': indices,
-            'generic': generic}
+        episodes, tasks, indices = _load_v2_tables(root, info, manifest, generic=generic)
+    return {
+        'info': info,
+        'episodes': episodes,
+        'tasks': tasks,
+        'manifest': manifest,
+        'source': _source(info, manifest, generic=generic, allow_no_video=allow_no_video),
+        'episode_indices': indices,
+        'generic': generic,
+    }
 
 
 def load_episode(root: Path, index: int) -> Episode:

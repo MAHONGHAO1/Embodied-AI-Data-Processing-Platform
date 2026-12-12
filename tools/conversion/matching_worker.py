@@ -140,10 +140,12 @@ def _preview_meta(preview: Path) -> dict[int, dict]:
     return {int(row["episode_index"]): row for _, row in table.iterrows()}
 
 
-def _preview_reuse_context(preview: Path, manifest: dict, records: dict[int, dict], raw_ids: dict[int, int],
-                           candidates: list[dict], cameras: list[str], capabilities: dict,
-                           shapes: dict[str, tuple[int, int, int]]) -> dict:
-    import numpy as np
+def _validate_reuse_header_and_info(
+    preview: Path,
+    manifest: dict,
+    capabilities: dict,
+    shapes: dict[str, tuple[int, int, int]],
+) -> tuple[dict, dict, dict]:
     from matching_preview import feature_definitions
 
     reuse = manifest.get("reuse")
@@ -155,15 +157,13 @@ def _preview_reuse_context(preview: Path, manifest: dict, records: dict[int, dic
         raise PreviewReuseUnavailable("预览不是一集一相机一个 MP4 的布局")
     if float(reuse.get("fps", 0)) != float(FPS):
         raise PreviewReuseUnavailable("预览复用清单帧率不是 20 FPS")
-
     for item in reuse.get("meta_files", []):
         _verify_file_record(preview, item, "预览元数据")
 
     info = _load_json(preview / "meta/info.json")
     expected_features = feature_definitions(shapes, capabilities["optional_present"])
     expected_keys = set(expected_features) | {"timestamp", "frame_index", "episode_index", "index", "task_index"}
-    actual_keys = set(info.get("features", {}))
-    if actual_keys != expected_keys:
+    if set(info.get("features", {})) != expected_keys:
         raise PreviewReuseUnavailable("预览特征集与当前源字段不一致")
     for key, expected in expected_features.items():
         actual = info["features"].get(key, {})
@@ -175,27 +175,111 @@ def _preview_reuse_context(preview: Path, manifest: dict, records: dict[int, dic
         raise PreviewReuseUnavailable("预览 info.total_episodes 与清单不一致")
     if int(info.get("total_frames", -1)) != int(manifest["total_frames"]):
         raise PreviewReuseUnavailable("预览 info.total_frames 与清单不一致")
+    return reuse, info, expected_features
 
+
+def _validate_reuse_episode_videos(
+    source_index: int,
+    entry: dict,
+    meta_row: dict,
+    record: dict,
+    cameras: list[str],
+    shapes: dict[str, tuple[int, int, int]],
+    seen_videos: set[str],
+) -> None:
+    videos = entry.get("videos")
+    if not isinstance(videos, dict) or set(videos) != set(cameras):
+        raise PreviewReuseUnavailable(f"预览 Episode {source_index} 相机视频不完整")
+    for camera in cameras:
+        video = videos[camera]
+        relative = video["path"]
+        if relative in seen_videos:
+            raise PreviewReuseUnavailable(f"预览视频被多个 Episode 共用：{relative}")
+        seen_videos.add(relative)
+        expected_video = (
+            f"videos/{camera}/chunk-{int(meta_row[f'videos/{camera}/chunk_index']):03d}/"
+            f"file-{int(meta_row[f'videos/{camera}/file_index']):03d}.mp4"
+        )
+        if relative != expected_video:
+            raise PreviewReuseUnavailable(f"预览 Episode {source_index} {camera} 视频路径元数据不一致")
+        if float(video["from_timestamp"]) != 0.0 or float(video["to_timestamp"]) <= 0.0:
+            raise PreviewReuseUnavailable(f"预览 Episode {source_index} {camera} 视频不是单集")
+        if float(video["to_timestamp"]) != float(meta_row[f"videos/{camera}/to_timestamp"]):
+            raise PreviewReuseUnavailable(f"预览 Episode {source_index} {camera} 视频终点时间不一致")
+        if int(video["frame_count"]) != int(record["length"]):
+            raise PreviewReuseUnavailable(f"预览 Episode {source_index} {camera} 视频帧数不一致")
+        expected_height, expected_width = [int(value) for value in shapes[camera][:2]]
+        if (int(video["height"]), int(video["width"])) != (expected_height, expected_width):
+            raise PreviewReuseUnavailable(f"预览 Episode {source_index} {camera} 视频分辨率不一致")
+        if video.get("has_audio"):
+            raise PreviewReuseUnavailable(f"预览 Episode {source_index} {camera} 视频含音频轨")
+        for key in ("min", "max", "mean", "std", "count", "q01", "q10", "q50", "q90", "q99"):
+            if f"stats/{camera}/{key}" not in meta_row:
+                raise PreviewReuseUnavailable(f"预览 Episode {source_index} {camera} 缺 {key} 统计")
+
+
+def _load_and_validate_reuse_table(
+    source_index: int,
+    data_path: Path,
+    expected_length: int,
+    expected_features: dict,
+):
+    import numpy as np
+    import pandas as pd
+
+    try:
+        table = pd.read_parquet(data_path)
+    except Exception as exc:
+        raise PreviewReuseUnavailable(f"预览 Episode {source_index} 数值 parquet 无法读取：{exc}") from exc
+    table = table[table["episode_index"].astype(int) == source_index].reset_index(drop=True)
+    if len(table) != expected_length:
+        raise PreviewReuseUnavailable(f"预览 Episode {source_index} 数值行数不一致")
+    frame_index = table["frame_index"].to_numpy(dtype="int64")
+    if not np.array_equal(frame_index, np.arange(len(table), dtype="int64")):
+        raise PreviewReuseUnavailable(f"预览 Episode {source_index} frame_index 不连续")
+    expected_timestamp = frame_index.astype("float64") / float(FPS)
+    if not (abs(table["timestamp"].to_numpy(dtype="float64") - expected_timestamp) <= 1e-4).all():
+        raise PreviewReuseUnavailable(f"预览 Episode {source_index} timestamp 不是 20 FPS 派生值")
+    if table["index"].duplicated().any():
+        raise PreviewReuseUnavailable(f"预览 Episode {source_index} 全局 index 重复")
+    for key, feature in expected_features.items():
+        if feature["dtype"] == "video":
+            continue
+        if key not in table:
+            raise PreviewReuseUnavailable(f"预览 Episode {source_index} 缺少字段 {key}")
+        try:
+            arrays = np.stack([np.asarray(value, dtype=np.float32) for value in table[key].to_numpy()])
+        except ValueError as exc:
+            raise PreviewReuseUnavailable(f"预览 Episode {source_index} 字段 {key} 形状不一致") from exc
+        if not np.isfinite(arrays).all():
+            raise PreviewReuseUnavailable(f"预览 Episode {source_index} 字段 {key} 含非有限值")
+    return table
+
+
+def _preview_reuse_context(preview: Path, manifest: dict, records: dict[int, dict], raw_ids: dict[int, int],
+                           candidates: list[dict], cameras: list[str], capabilities: dict,
+                           shapes: dict[str, tuple[int, int, int]]) -> dict:
+    reuse, info, expected_features = _validate_reuse_header_and_info(preview, manifest, capabilities, shapes)
     entries = {int(item["episode_index"]): item for item in reuse.get("episodes", [])}
     meta = _preview_meta(preview)
     tables = {}
     selected = {}
-    seen_videos = set()
+    seen_videos: set[str] = set()
     for candidate in candidates:
         source_index = int(candidate["source_episode_index"])
         output_index = int(candidate["output_episode_index"])
         record = records[source_index]
         entry = entries.get(source_index)
-        if entry is None:
-            raise PreviewReuseUnavailable(f"预览复用清单缺少 Episode {source_index}")
-        if int(entry["length"]) != int(record["length"]):
-            raise PreviewReuseUnavailable(f"预览 Episode {source_index} 长度与清单不一致")
-        if int(entry["source_episode_id"]) != int(raw_ids[source_index]):
+        if entry is None or int(entry["length"]) != int(record["length"]) or int(entry["source_episode_id"]) != int(raw_ids[source_index]):
+            if entry is None:
+                raise PreviewReuseUnavailable(f"预览复用清单缺少 Episode {source_index}")
+            if int(entry["length"]) != int(record["length"]):
+                raise PreviewReuseUnavailable(f"预览 Episode {source_index} 长度与清单不一致")
             raise PreviewReuseUnavailable(f"预览 Episode {source_index} 源编号与清单不一致")
         meta_row = meta.get(source_index)
-        if meta_row is None:
-            raise PreviewReuseUnavailable(f"预览 meta/episodes 缺少 Episode {source_index}")
-        if int(meta_row["length"]) != int(record["length"]):
+        if meta_row is None or int(meta_row["length"]) != int(record["length"]):
+            if meta_row is None:
+                raise PreviewReuseUnavailable(f"预览 meta/episodes 缺少 Episode {source_index}")
             raise PreviewReuseUnavailable(f"预览 meta/episodes Episode {source_index} 长度不一致")
 
         data_path = _verify_file_record(preview, entry["data"], "预览数值 parquet")
@@ -203,63 +287,8 @@ def _preview_reuse_context(preview: Path, manifest: dict, records: dict[int, dic
         if entry["data"]["path"] != expected_data:
             raise PreviewReuseUnavailable(f"预览 Episode {source_index} 数值 parquet 元数据不一致")
 
-        videos = entry.get("videos")
-        if not isinstance(videos, dict) or set(videos) != set(cameras):
-            raise PreviewReuseUnavailable(f"预览 Episode {source_index} 相机视频不完整")
-        for camera in cameras:
-            video = videos[camera]
-            relative = video["path"]
-            if relative in seen_videos:
-                raise PreviewReuseUnavailable(f"预览视频被多个 Episode 共用：{relative}")
-            seen_videos.add(relative)
-            expected_video = f"videos/{camera}/chunk-{int(meta_row[f'videos/{camera}/chunk_index']):03d}/" \
-                             f"file-{int(meta_row[f'videos/{camera}/file_index']):03d}.mp4"
-            if relative != expected_video:
-                raise PreviewReuseUnavailable(f"预览 Episode {source_index} {camera} 视频路径元数据不一致")
-            if float(video["from_timestamp"]) != 0.0 or float(video["to_timestamp"]) <= 0.0:
-                raise PreviewReuseUnavailable(f"预览 Episode {source_index} {camera} 视频不是单集")
-            if float(video["to_timestamp"]) != float(meta_row[f"videos/{camera}/to_timestamp"]):
-                raise PreviewReuseUnavailable(f"预览 Episode {source_index} {camera} 视频终点时间不一致")
-            if int(video["frame_count"]) != int(record["length"]):
-                raise PreviewReuseUnavailable(f"预览 Episode {source_index} {camera} 视频帧数不一致")
-            expected_height, expected_width = [int(value) for value in shapes[camera][:2]]
-            if (int(video["height"]), int(video["width"])) != (expected_height, expected_width):
-                raise PreviewReuseUnavailable(f"预览 Episode {source_index} {camera} 视频分辨率不一致")
-            if video.get("has_audio"):
-                raise PreviewReuseUnavailable(f"预览 Episode {source_index} {camera} 视频含音频轨")
-            for key in ("min", "max", "mean", "std", "count", "q01", "q10", "q50", "q90", "q99"):
-                if f"stats/{camera}/{key}" not in meta_row:
-                    raise PreviewReuseUnavailable(f"预览 Episode {source_index} {camera} 缺 {key} 统计")
-
-        try:
-            import pandas as pd
-            table = pd.read_parquet(data_path)
-        except Exception as exc:
-            raise PreviewReuseUnavailable(f"预览 Episode {source_index} 数值 parquet 无法读取：{exc}") from exc
-        table = table[table["episode_index"].astype(int) == source_index].reset_index(drop=True)
-        if len(table) != int(record["length"]):
-            raise PreviewReuseUnavailable(f"预览 Episode {source_index} 数值行数不一致")
-        frame_index = table["frame_index"].to_numpy(dtype="int64")
-        if not np.array_equal(frame_index, np.arange(len(table), dtype="int64")):
-            raise PreviewReuseUnavailable(f"预览 Episode {source_index} frame_index 不连续")
-        expected_timestamp = frame_index.astype("float64") / float(FPS)
-        # The preview stores timestamps as float32; at ~100 s the spacing is
-        # already ~8e-6 s, so a 1e-6 s check would reject valid long episodes.
-        if not (abs(table["timestamp"].to_numpy(dtype="float64") - expected_timestamp) <= 1e-4).all():
-            raise PreviewReuseUnavailable(f"预览 Episode {source_index} timestamp 不是 20 FPS 派生值")
-        if table["index"].duplicated().any():
-            raise PreviewReuseUnavailable(f"预览 Episode {source_index} 全局 index 重复")
-        for key, feature in expected_features.items():
-            if feature["dtype"] == "video":
-                continue
-            if key not in table:
-                raise PreviewReuseUnavailable(f"预览 Episode {source_index} 缺少字段 {key}")
-            try:
-                arrays = np.stack([np.asarray(value, dtype=np.float32) for value in table[key].to_numpy()])
-            except ValueError as exc:
-                raise PreviewReuseUnavailable(f"预览 Episode {source_index} 字段 {key} 形状不一致") from exc
-            if not np.isfinite(arrays).all():
-                raise PreviewReuseUnavailable(f"预览 Episode {source_index} 字段 {key} 含非有限值")
+        _validate_reuse_episode_videos(source_index, entry, meta_row, record, cameras, shapes, seen_videos)
+        table = _load_and_validate_reuse_table(source_index, data_path, int(record["length"]), expected_features)
         tables[source_index] = table
         selected[source_index] = {"candidate": candidate, "entry": entry, "meta": meta_row,
                                   "data_path": data_path, "table": table, "output_index": output_index}
@@ -406,15 +435,100 @@ def _conversion_document(capabilities: dict, cameras: list[str], strategy: str, 
     )
 
 
+def _verify_single_reuse_frame(
+    frame_path: Path,
+    row,
+    source_index: int,
+    source_id: int,
+    row_index: int,
+    previous: float | None,
+    cameras: list[str],
+    capabilities: dict,
+) -> float:
+    import h5py
+    import numpy as np
+    from matching_preview import ACTION_FIELD, STATE_FIELD, read_numeric
+
+    with h5py.File(frame_path, "r") as handle:
+        state = read_numeric(handle, STATE_FIELD, 16)
+        action = read_numeric(handle, ACTION_FIELD, 16)
+        if "timestamps" not in handle or np.asarray(handle["timestamps"]).size != 1:
+            raise ValueError(f"{frame_path.name} 缺少单值 /timestamps")
+        source_ms = float(handle["timestamps"][0])
+        if not math.isfinite(source_ms) or source_ms < 0:
+            raise ValueError(f"{frame_path.name} 的时间戳无效")
+        if previous is not None and abs((source_ms - previous) - 50.0) > 10.0:
+            raise ValueError(
+                f"Episode {source_id} 的 {frame_path.name} 时间戳间隔为 "
+                f"{source_ms - previous:.1f} ms，超出 50±10 ms；不静默按 20 FPS 继续"
+            )
+        preview_state = np.asarray(row["observation.state"], dtype=np.float32)
+        preview_action = np.asarray(row["action"], dtype=np.float32)
+        preview_ms = float(np.asarray(row["source.timestamp_ms"], dtype=np.float32).reshape(-1)[0])
+        if not np.array_equal(state, preview_state):
+            raise PreviewReuseUnavailable(f"Episode {source_index} 行 {row_index} state 与源不一致")
+        if not np.array_equal(action, preview_action):
+            raise PreviewReuseUnavailable(f"Episode {source_index} 行 {row_index} action 与源不一致")
+        if np.float32(source_ms) != np.float32(preview_ms):
+            raise PreviewReuseUnavailable(f"Episode {source_index} 行 {row_index} 时间戳与源不一致")
+        _verify_frame_optional_and_stream_presence(handle, frame_path, row, source_index, row_index, cameras, capabilities)
+    return source_ms
+
+
+def _verify_frame_optional_and_stream_presence(
+    handle,
+    frame_path: Path,
+    row,
+    source_index: int,
+    row_index: int,
+    cameras: list[str],
+    capabilities: dict,
+) -> None:
+    import numpy as np
+    from matching_preview import read_numeric
+
+    for field in capabilities["optional_present"]:
+        if field not in handle:
+            raise ValueError(f"可选字段 /{field} 在首帧存在，但 {frame_path.name} 缺失")
+        current = read_numeric(handle, field, OPTIONAL_NUMERIC_FIELDS[field])
+        preview_value = np.asarray(row[OPTIONAL_FEATURE_KEYS[field]], dtype=np.float32)
+        if not np.array_equal(current, preview_value):
+            raise PreviewReuseUnavailable(f"Episode {source_index} 行 {row_index} 可选字段 {field} 与源不一致")
+    for field in capabilities["optional_missing"]:
+        if field in handle:
+            raise ValueError(f"可选字段 /{field} 在首帧缺失，但 {frame_path.name} 出现")
+    for camera in cameras:
+        if CAMERA_SOURCE_FIELDS[camera] not in handle:
+            raise ValueError(f"{camera} 在首帧存在，但 {frame_path.name} 缺失")
+    for camera in capabilities["missing_cameras"]:
+        if CAMERA_SOURCE_FIELDS[camera] in handle:
+            raise ValueError(f"{camera} 在首帧缺失，但 {frame_path.name} 出现")
+    for depth_field in capabilities["depth_present"]:
+        if depth_field not in handle:
+            raise ValueError(f"深度字段 /{depth_field} 在首帧存在，但 {frame_path.name} 缺失")
+    for depth_field in capabilities["depth_missing"]:
+        if depth_field in handle:
+            raise ValueError(f"深度字段 /{depth_field} 在首帧缺失，但 {frame_path.name} 出现")
+
+
+def _extract_candidate_tasks(candidates: list[dict]) -> list[str]:
+    tasks: list[str] = []
+    for candidate in candidates:
+        task = str(candidate["annotation"]["task"]).strip()
+        if not task:
+            raise ValueError("审核后的任务描述不能为空")
+        if task not in tasks:
+            tasks.append(task)
+    return tasks
+
+
 def _write_dataset_reuse(preview: Path, output: Path, spec: dict, manifest: dict,
                          source_root: Path, records: dict[int, dict], raw_ids: dict[int, int],
                          candidates: list[dict], cameras: list[str], capabilities: dict,
                          shapes: dict[str, tuple[int, int, int]]) -> dict:
-    import h5py
     import numpy as np
     from lerobot.datasets.lerobot_dataset import LeRobotDataset
-    from matching_preview import (ACTION_FIELD, STATE_FIELD, assert_lerobot_compatibility,
-                                  feature_definitions, read_numeric)
+    from matching_preview import assert_lerobot_compatibility, feature_definitions
 
     assert_lerobot_compatibility()
     from lerobot_stats import patch_running_quantile_stats
@@ -438,27 +552,16 @@ def _write_dataset_reuse(preview: Path, output: Path, spec: dict, manifest: dict
             metadata_buffer_size=1, streaming_encoding=False,
         )
         dataset.meta.update_chunk_settings(data_files_size_in_mb=0.001, video_files_size_in_mb=0.001)
-        tasks = []
-        for candidate in candidates:
-            task = str(candidate["annotation"]["task"]).strip()
-            if not task:
-                raise ValueError("审核后的任务描述不能为空")
-            if task not in tasks:
-                tasks.append(task)
-        dataset.meta.save_episode_tasks(tasks)
+        dataset.meta.save_episode_tasks(_extract_candidate_tasks(candidates))
 
-        output_episodes = []
-        source_files = []
-        data_reuse = []
-        video_reuse = []
+        output_episodes, source_files, data_reuse, video_reuse = [], [], [], []
         global_index = 0
-        previous_ms = {}
+        previous_ms: dict[int, float | None] = {}
         for candidate in candidates:
             source_index = int(candidate["source_episode_index"])
             output_index = int(candidate["output_episode_index"])
             source_id = int(raw_ids[source_index])
-            record = records[source_index]
-            length = int(record["length"])
+            length = int(records[source_index]["length"])
             task = str(candidate["annotation"]["task"]).strip()
             task_index = dataset.meta.get_task_index(task)
             if task_index is None:
@@ -473,52 +576,9 @@ def _write_dataset_reuse(preview: Path, output: Path, spec: dict, manifest: dict
                 source_record = source_by_path.get(relative)
                 if source_record is None:
                     raise PreviewReuseUnavailable(f"源文件记录缺失：{relative}")
-                with h5py.File(frame_path, "r") as handle:
-                    state = read_numeric(handle, STATE_FIELD, 16)
-                    action = read_numeric(handle, ACTION_FIELD, 16)
-                    if "timestamps" not in handle or np.asarray(handle["timestamps"]).size != 1:
-                        raise ValueError(f"{frame_path.name} 缺少单值 /timestamps")
-                    source_ms = float(handle["timestamps"][0])
-                    if not math.isfinite(source_ms) or source_ms < 0:
-                        raise ValueError(f"{frame_path.name} 的时间戳无效")
-                    if previous is not None and abs((source_ms - previous) - 50.0) > 10.0:
-                        raise ValueError(
-                            f"Episode {source_id} 的 {frame_path.name} 时间戳间隔为 "
-                            f"{source_ms - previous:.1f} ms，超出 50±10 ms；不静默按 20 FPS 继续")
-                    previous = source_ms
-                    row = table.iloc[row_index]
-                    preview_state = np.asarray(row["observation.state"], dtype=np.float32)
-                    preview_action = np.asarray(row["action"], dtype=np.float32)
-                    preview_ms = float(np.asarray(row["source.timestamp_ms"], dtype=np.float32).reshape(-1)[0])
-                    if not np.array_equal(state, preview_state):
-                        raise PreviewReuseUnavailable(f"Episode {source_index} 行 {row_index} state 与源不一致")
-                    if not np.array_equal(action, preview_action):
-                        raise PreviewReuseUnavailable(f"Episode {source_index} 行 {row_index} action 与源不一致")
-                    if np.float32(source_ms) != np.float32(preview_ms):
-                        raise PreviewReuseUnavailable(f"Episode {source_index} 行 {row_index} 时间戳与源不一致")
-                    for field in capabilities["optional_present"]:
-                        if field not in handle:
-                            raise ValueError(f"可选字段 /{field} 在首帧存在，但 {frame_path.name} 缺失")
-                        current = read_numeric(handle, field, OPTIONAL_NUMERIC_FIELDS[field])
-                        preview_value = np.asarray(row[OPTIONAL_FEATURE_KEYS[field]], dtype=np.float32)
-                        if not np.array_equal(current, preview_value):
-                            raise PreviewReuseUnavailable(
-                                f"Episode {source_index} 行 {row_index} 可选字段 {field} 与源不一致")
-                    for field in capabilities["optional_missing"]:
-                        if field in handle:
-                            raise ValueError(f"可选字段 /{field} 在首帧缺失，但 {frame_path.name} 出现")
-                    for camera in cameras:
-                        if CAMERA_SOURCE_FIELDS[camera] not in handle:
-                            raise ValueError(f"{camera} 在首帧存在，但 {frame_path.name} 缺失")
-                    for camera in capabilities["missing_cameras"]:
-                        if CAMERA_SOURCE_FIELDS[camera] in handle:
-                            raise ValueError(f"{camera} 在首帧缺失，但 {frame_path.name} 出现")
-                    for depth_field in capabilities["depth_present"]:
-                        if depth_field not in handle:
-                            raise ValueError(f"深度字段 /{depth_field} 在首帧存在，但 {frame_path.name} 缺失")
-                    for depth_field in capabilities["depth_missing"]:
-                        if depth_field in handle:
-                            raise ValueError(f"深度字段 /{depth_field} 在首帧缺失，但 {frame_path.name} 出现")
+                previous = _verify_single_reuse_frame(
+                    frame_path, table.iloc[row_index], source_index, source_id, row_index, previous, cameras, capabilities
+                )
                 source_files.append(dict(source_record))
             previous_ms[source_id] = previous
 
@@ -527,13 +587,9 @@ def _write_dataset_reuse(preview: Path, output: Path, spec: dict, manifest: dict
                                "path": data_record["path"], "sha256": data_record["sha256"],
                                "preview_path": selected[source_index]["entry"]["data"]["path"],
                                "preview_sha256": selected[source_index]["entry"]["data"]["sha256"]})
-            episode_metadata = {
-                "data/chunk_index": output_index // 1000,
-                "data/file_index": output_index % 1000,
-            }
+            episode_metadata = {"data/chunk_index": output_index // 1000, "data/file_index": output_index % 1000}
             for camera in cameras:
-                video = _copy_video(preview, temp, output_index, camera,
-                                    selected[source_index]["entry"]["videos"][camera], length)
+                video = _copy_video(preview, temp, output_index, camera, selected[source_index]["entry"]["videos"][camera], length)
                 video_reuse.append({"output_episode_index": output_index, "source_episode_index": source_index,
                                     "source_episode_id": source_id, "camera": camera, **video})
                 episode_metadata.update({
@@ -546,9 +602,7 @@ def _write_dataset_reuse(preview: Path, output: Path, spec: dict, manifest: dict
             stats_table["episode_index"] = output_index
             stats_table["index"] = np.arange(global_index, global_index + length, dtype=np.int64)
             stats_table["task_index"] = task_index
-            numeric_stats = _numeric_stats(stats_table, context["info"]["features"])
-            video_stats = _preview_video_stats(selected[source_index]["meta"], cameras)
-            episode_stats = {**numeric_stats, **video_stats}
+            episode_stats = {**_numeric_stats(stats_table, context["info"]["features"]), **_preview_video_stats(selected[source_index]["meta"], cameras)}
             dataset.meta.save_episode(output_index, length, [task], episode_stats, episode_metadata)
             output_episodes.append({"episode_index": output_index, "source_episode_index": source_index,
                                     "source_episode_id": source_id, "length": length, "task": task})
@@ -558,9 +612,13 @@ def _write_dataset_reuse(preview: Path, output: Path, spec: dict, manifest: dict
             dataset.meta.update_video_info(camera)
         dataset.finalize()
 
+        manifest_sha = sha256(preview / "source_manifest.json")
         final_manifest = {
             "schema_version": 1, "profile": PROFILE, "format_version": "v3.0",
-            "source": {key: value for key, value in manifest["source"].items() if key != "source_root"},
+            "source": {
+                **{k: v for k, v in manifest["source"].items() if k != "source_root"},
+                "episode_mapping": {str(item["episode_index"]): item["source_episode_id"] for item in output_episodes},
+            },
             "episodes": output_episodes, "total_episodes": len(output_episodes),
             "total_frames": sum(item["length"] for item in output_episodes),
             "camera_metadata": manifest["camera_metadata"], "source_files": source_files,
@@ -573,16 +631,13 @@ def _write_dataset_reuse(preview: Path, output: Path, spec: dict, manifest: dict
                 "source_numeric_check": "full per-frame source HDF5 vs preview parquet",
                 "preview_video_hashes_verified": True, "preview_data_hashes_verified": True,
                 "video_files_reused": len(video_reuse), "fallback_reason": None,
-                "preview_manifest_sha256": sha256(preview / "source_manifest.json"),
+                "preview_manifest_sha256": manifest_sha,
             },
             "data_reuse": data_reuse, "video_reuse": video_reuse,
         }
-        final_manifest["source"]["episode_mapping"] = {
-            str(item["episode_index"]): item["source_episode_id"] for item in output_episodes}
         write_json(temp / "source_manifest.json", final_manifest)
         write_json(temp / "annotations.json", {"episodes": spec["episodes"]})
-        (temp / "CONVERSION.md").write_text(
-            _conversion_document(capabilities, cameras, "preview_video_reuse"), encoding="utf-8")
+        (temp / "CONVERSION.md").write_text(_conversion_document(capabilities, cameras, "preview_video_reuse"), encoding="utf-8")
         if output.exists():
             output.rmdir()
         temp.replace(output)
@@ -599,7 +654,7 @@ def _write_dataset_reuse(preview: Path, output: Path, spec: dict, manifest: dict
             "source_numeric_consistency_rechecked": True,
             "preview_video_hashes_verified": True, "preview_data_hashes_verified": True,
             "video_files_reused": len(video_reuse), "fallback_reason": None,
-            "preview_manifest_sha256": sha256(preview / "source_manifest.json"),
+            "preview_manifest_sha256": manifest_sha,
         }
     finally:
         if temp.exists():

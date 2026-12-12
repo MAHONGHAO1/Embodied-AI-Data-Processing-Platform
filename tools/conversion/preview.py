@@ -32,10 +32,97 @@ def safe(value):
     return value
 
 
-def preview_episode(source, data, demo, expected_length, output):
-    import h5py
+def _check_preview_numeric_fields(values, length, covered, skipped, issue):
+    import numpy as np
+
+    numeric_fields = {**STATE_FIELDS, "actions": 7}
+    if all(field in values for field in numeric_fields):
+        covered("vector_shape")
+        covered("numeric_finite")
+    else:
+        skipped("vector_shape", "状态或动作字段缺失，维度检查覆盖不完整。")
+        skipped("numeric_finite", "状态或动作字段缺失，数值检查覆盖不完整；已检查可读字段。")
+    for field, dim in numeric_fields.items():
+        if field not in values:
+            continue
+        array = values[field]
+        if array.shape != (length, dim):
+            issue(
+                "vector_shape",
+                "原始状态／动作数组的维度或记录长度不符合映射。",
+                field,
+                evidence={"expected_shape": [length, dim], "actual_shape": list(array.shape)},
+            )
+        if array.dtype.kind not in "fiu":
+            issue("numeric_finite", "原始状态／动作字段不是数值数组。", field, evidence={"dtype": str(array.dtype)})
+            continue
+        bad = np.argwhere(~np.isfinite(array))
+        for location in bad[:100]:
+            loc = tuple(int(v) for v in location)
+            issue(
+                "numeric_finite",
+                "原始状态／动作包含 NaN 或无穷值。",
+                field,
+                loc[0] if loc else None,
+                evidence={"column": loc[1] if len(loc) > 1 else None, "value": str(array[loc])},
+            )
+        if len(bad) > 100:
+            issue("numeric_finite", "该字段异常数量较多，逐行证据显示前 100 个。", field, evidence={"total_invalid_values": len(bad)})
+
+
+def _write_preview_table_and_images(values, actions, length, episode_index, output, result, covered, skipped, issue):
     import numpy as np
     import pandas as pd
+
+    frame_index = np.arange(length, dtype=np.int64)
+    timestamps = frame_index.astype(np.float64) / FPS
+    table = {"episode_index": np.full(length, episode_index), "frame_index": frame_index, "timestamp": timestamps}
+    for rule in ("frame_index", "timestamp_monotonic", "timestamp_interval"):
+        if length:
+            covered(rule, "检查派生预览坐标：frame_index 从 0 开始，timestamp = frame_index / 20；不验证源硬件时间。")
+        else:
+            skipped(rule, "没有可读样本，无法生成和检查预览索引／时间。")
+    if all(field in values and values[field].shape == (length, dim) and values[field].dtype.kind in "fiu" for field, dim in STATE_FIELDS.items()):
+        table["observation.state"] = list(np.concatenate([values[field] for field in STATE_FIELDS], axis=1))
+    if actions is not None and actions.shape == (length, 7) and actions.dtype.kind in "fiu":
+        table["action"] = list(actions)
+    table_path = Path("episodes") / f"episode_{episode_index:06d}.parquet"
+    (output / table_path).parent.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(table).to_parquet(output / table_path, index=False)
+    result["table_path"] = table_path.as_posix()
+
+    images = values.get(IMAGE_FIELD)
+    if images is None:
+        for rule in ("image_read", "image_shape", "image_frame_count"):
+            skipped(rule, "相机数组缺失或无法读取，此项未检查。")
+        return
+    covered("image_read", "已读取全部所选任务原始图像数组。")
+    covered("image_shape")
+    covered("image_frame_count")
+    valid_shape = images.ndim == 4 and images.shape[1:] == (84, 84, 3) and images.dtype == np.dtype("uint8")
+    if not valid_shape:
+        issue(
+            "image_shape",
+            "主相机必须为 N × 84 × 84 × 3 的 uint8 RGB 数组。",
+            IMAGE_FIELD,
+            evidence={"actual_shape": list(images.shape), "dtype": str(images.dtype)},
+        )
+    if images.ndim == 0 or len(images) != length:
+        issue(
+            "image_frame_count",
+            "相机图像数与动作记录数不一致。",
+            IMAGE_FIELD,
+            evidence={"expected": length, "actual": len(images) if images.ndim else 0},
+        )
+    if valid_shape:
+        images_path = Path("images") / f"episode_{episode_index:06d}.npz"
+        (output / images_path).parent.mkdir(parents=True, exist_ok=True)
+        np.savez_compressed(output / images_path, images=images)
+        result["images_path"] = images_path.as_posix()
+
+
+def preview_episode(source, data, demo, expected_length, output):
+    import h5py
 
     episode_index = int(demo.split("_")[1])
     issues, coverage, values = [], {}, {}
@@ -97,69 +184,8 @@ def preview_episode(source, data, demo, expected_length, output):
     else:
         skipped("row_count", "动作字段不可读，无法确认原始任务记录数。")
 
-    numeric_fields = {**STATE_FIELDS, "actions": 7}
-    if all(field in values for field in numeric_fields):
-        covered("vector_shape")
-        covered("numeric_finite")
-    else:
-        skipped("vector_shape", "状态或动作字段缺失，维度检查覆盖不完整。")
-        skipped("numeric_finite", "状态或动作字段缺失，数值检查覆盖不完整；已检查可读字段。")
-    for field, dim in numeric_fields.items():
-        if field not in values:
-            continue
-        array = values[field]
-        if array.shape != (length, dim):
-            issue("vector_shape", "原始状态／动作数组的维度或记录长度不符合映射。", field,
-                  evidence={"expected_shape": [length, dim], "actual_shape": list(array.shape)})
-        if array.dtype.kind not in "fiu":
-            issue("numeric_finite", "原始状态／动作字段不是数值数组。", field, evidence={"dtype": str(array.dtype)})
-            continue
-        bad = np.argwhere(~np.isfinite(array))
-        for location in bad[:100]:
-            location = tuple(int(v) for v in location)
-            issue("numeric_finite", "原始状态／动作包含 NaN 或无穷值。", field, location[0] if location else None,
-                  evidence={"column": location[1] if len(location) > 1 else None, "value": str(array[location])})
-        if len(bad) > 100:
-            issue("numeric_finite", "该字段异常数量较多，逐行证据显示前 100 个。", field, evidence={"total_invalid_values": len(bad)})
-
-    # These indices and times are clearly derived preview coordinates, not source clocks.
-    frame_index = np.arange(length, dtype=np.int64)
-    timestamps = frame_index.astype(np.float64) / FPS
-    table = {"episode_index": np.full(length, episode_index), "frame_index": frame_index, "timestamp": timestamps}
-    for rule in ("frame_index", "timestamp_monotonic", "timestamp_interval"):
-        if length:
-            covered(rule, "检查派生预览坐标：frame_index 从 0 开始，timestamp = frame_index / 20；不验证源硬件时间。")
-        else:
-            skipped(rule, "没有可读样本，无法生成和检查预览索引／时间。")
-    if all(field in values and values[field].shape == (length, dim) and values[field].dtype.kind in "fiu" for field, dim in STATE_FIELDS.items()):
-        table["observation.state"] = list(np.concatenate([values[field] for field in STATE_FIELDS], axis=1))
-    if actions is not None and actions.shape == (length, 7) and actions.dtype.kind in "fiu":
-        table["action"] = list(actions)
-    table_path = Path("episodes") / f"episode_{episode_index:06d}.parquet"
-    (output / table_path).parent.mkdir(parents=True, exist_ok=True)
-    pd.DataFrame(table).to_parquet(output / table_path, index=False)
-    result["table_path"] = table_path.as_posix()
-
-    images = values.get(IMAGE_FIELD)
-    if images is None:
-        for rule in ("image_read", "image_shape", "image_frame_count"):
-            skipped(rule, "相机数组缺失或无法读取，此项未检查。")
-    else:
-        covered("image_read", "已读取全部所选任务原始图像数组。")
-        covered("image_shape")
-        covered("image_frame_count")
-        valid_shape = images.ndim == 4 and images.shape[1:] == (84, 84, 3) and images.dtype == np.dtype("uint8")
-        if not valid_shape:
-            issue("image_shape", "主相机必须为 N × 84 × 84 × 3 的 uint8 RGB 数组。", IMAGE_FIELD,
-                  evidence={"actual_shape": list(images.shape), "dtype": str(images.dtype)})
-        if images.ndim == 0 or len(images) != length:
-            issue("image_frame_count", "相机图像数与动作记录数不一致。", IMAGE_FIELD,
-                  evidence={"expected": length, "actual": len(images) if images.ndim else 0})
-        if valid_shape:
-            images_path = Path("images") / f"episode_{episode_index:06d}.npz"
-            (output / images_path).parent.mkdir(parents=True, exist_ok=True)
-            np.savez_compressed(output / images_path, images=images)
-            result["images_path"] = images_path.as_posix()
+    _check_preview_numeric_fields(values, length, covered, skipped, issue)
+    _write_preview_table_and_images(values, actions, length, episode_index, output, result, covered, skipped, issue)
     return finish()
 
 

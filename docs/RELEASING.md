@@ -1,6 +1,6 @@
 # 发布到 PyPI
 
-第一次发布前必须把 Trusted Publishing 凭据配好；本仓库的 [.github/workflows/release.yml](../.github/workflows/release.yml) 采用手动触发（`workflow_dispatch`），防止未就绪的 tag 自动触发发布报错。
+第一次发布前必须把 Trusted Publishing 凭据配好；本仓库的 [.github/workflows/release.yml](../.github/workflows/release.yml) 支持推送 `v*` tag 自动触发及手动 `workflow_dispatch` 触发。
 
 ## 一次性配置（由仓库所有者操作，不需要把密码或 token 交给任何人）
 
@@ -17,11 +17,10 @@ Trusted Publishing 用 OIDC 换临时凭据，不需要在 GitHub 里存 token�
 
 ## 每次发版
 
-1. 同步全部版本链位置（由 `tests/test_version_consistency.py` 强制校验）：
+1. 同步全部版本链位置（由 `tests/test_version_consistency.py` 强制校验，`robodata/web.py` 自动读取 `robodata.__version__` 严禁硬编码版本号）：
    - `pyproject.toml` 的 `version`（并执行 `uv lock` 更新锁文件）
-   - `robodata/config.py` 的 `APP_VERSION`
-   - `robodata/web.py` 的 `FastAPI(..., version=...)` 与 `/api/health` 返回的 `version`
-   - `frontend/package.json` 的 `version` 与 `frontend/src/App.tsx` 顶栏版本号
+   - `robodata/config.py` 的 `APP_VERSION` 与 `RULE_VERSION`
+   - `frontend/package.json` 的 `version`（并同步 `frontend/package-lock.json`）
 2. 在 [CHANGELOG.md](../CHANGELOG.md) 顶部新增对应 `## vX.Y.Z` 章节。
 3. 本地完整跑一遍门禁：
 

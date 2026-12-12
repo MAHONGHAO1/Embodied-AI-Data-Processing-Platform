@@ -306,7 +306,7 @@ def coordinate(directory: Path) -> None:
     try:
         if state["request"]["kind"] != "quality":
             from .conversion import coordinate_conversion
-            coordinate_conversion(directory, state, _supervise)
+            coordinate_conversion(directory, state)
             return
         if not _supervise(directory, state, "prepare"):
             state.update(status="failed", message="输入核验失败，未开始任务检查；请查看输入节点日志")

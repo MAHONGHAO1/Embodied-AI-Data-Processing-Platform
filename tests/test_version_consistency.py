@@ -1,4 +1,4 @@
-"""The version chain must agree everywhere it is published.
+"""The version chain and optional dependency sets must agree everywhere they are published.
 
 The workbench writes ``APP_VERSION`` into every quality report. If that value
 drifts from pyproject metadata, the FastAPI service, the frontend build, or the
@@ -10,11 +10,15 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
 import re
 import subprocess
-from pathlib import Path
+import tomllib
 
 import pytest
+
+import robodata
+from robodata.web import create_app
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -30,28 +34,39 @@ def _search(pattern: str, text: str, label: str) -> str:
 
 
 def collect_versions() -> dict[str, str]:
-    pyproject = _read("pyproject.toml")
+    pyproject = tomllib.loads(_read("pyproject.toml"))
     config = _read("robodata/config.py")
-    web = _read("robodata/web.py")
     frontend = json.loads(_read("frontend/package.json"))
+    frontend_lock = json.loads(_read("frontend/package-lock.json"))
     changelog = _read("CHANGELOG.md")
+    app = create_app()
 
     return {
-        "pyproject.toml": _search(
-            r'^version\s*=\s*"(\d+\.\d+\.\d+)"', pyproject, "pyproject.toml"
-        ),
-        "robodata/config.py": _search(
+        "pyproject.toml": pyproject["project"]["version"],
+        "robodata/config.py APP_VERSION": _search(
             r'^APP_VERSION\s*=\s*"(\d+\.\d+\.\d+)"', config, "robodata/config.py"
         ),
-        "robodata/web.py FastAPI": _search(
-            r'FastAPI\([^)]*version="(\d+\.\d+\.\d+)"', web, "robodata/web.py"
-        ),
-        "robodata/web.py health": _search(
-            r'"version": "(\d+\.\d+\.\d+)"', web, "robodata/web.py health"
-        ),
+        "robodata.__version__": robodata.__version__,
+        "robodata/web.py FastAPI": app.version,
         "frontend/package.json": frontend["version"],
+        "frontend/package-lock.json": frontend_lock["version"],
         "CHANGELOG.md": _search(r"^## v(\d+\.\d+\.\d+)", changelog, "CHANGELOG.md"),
     }
+
+
+def test_web_py_has_no_hardcoded_semver_literals() -> None:
+    web = _read("robodata/web.py")
+    hardcoded = re.findall(r'"\d+\.\d+\.\d+"', web)
+    assert not hardcoded, f"robodata/web.py 不得硬编码版本号字符串，应统一引用 robodata.__version__：{hardcoded}"
+
+
+def test_optional_dependencies_all_equals_union_of_extras() -> None:
+    pyproject = tomllib.loads(_read("pyproject.toml"))
+    opt = pyproject["project"]["optional-dependencies"]
+    expected_union = set(opt["web"]) | set(opt["formats"])
+    actual_all = set(opt["all"])
+    assert actual_all == expected_union, f"[project.optional-dependencies].all 与 web+formats 不一致：{actual_all ^ expected_union}"
+    assert len(opt["all"]) == len(expected_union), "[project.optional-dependencies].all 存在重复依赖项"
 
 
 def test_version_chain_agrees() -> None:
@@ -66,7 +81,7 @@ def test_latest_git_tag_matches_release_version() -> None:
     if os.environ.get("CHECK_RELEASE_TAG") != "1":
         pytest.skip("仅在发布校验时设置 CHECK_RELEASE_TAG=1")
 
-    version = collect_versions()["robodata/config.py"]
+    version = collect_versions()["robodata/config.py APP_VERSION"]
     try:
         tag = subprocess.check_output(
             ["git", "describe", "--tags", "--abbrev=0"],

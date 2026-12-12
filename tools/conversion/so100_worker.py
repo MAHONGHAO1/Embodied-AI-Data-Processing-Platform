@@ -569,15 +569,7 @@ def _output_files(output: Path) -> list[dict]:
 # ------------------------------------------------------------ 官方加载验证
 
 
-def verify_dataset(output: Path, artifacts: Path, provenance: dict, spec: dict | None,
-                   *, archive_only: bool = False) -> dict:
-    """用官方 LeRobotDataset 离线加载，核对帧数、维度、索引、时间与任务文本。"""
-    import numpy as np
-    import pandas as pd
-    import torch
-    from torch.utils.data import DataLoader
-    from lerobot.datasets.lerobot_dataset import LeRobotDataset
-
+def _verify_so100_manifest_and_files(output: Path, provenance: dict, spec: dict | None) -> tuple[dict, list[dict]]:
     if os.environ.get("HF_HUB_OFFLINE") != "1" or os.environ.get("HF_DATASETS_OFFLINE") != "1":
         fail("offline_mode_required", "官方加载验收必须使用离线进程，不能自动补下载缺失文件。", file=str(output))
     manifest_path = output / "source_manifest.json"
@@ -597,11 +589,92 @@ def verify_dataset(output: Path, artifacts: Path, provenance: dict, spec: dict |
     if not expected_files or expected_files != actual_files:
         expected_map = {entry.get("path"): entry for entry in expected_files or []}
         actual_map = {entry.get("path"): entry for entry in actual_files}
-        changed = [key for key in sorted(set(expected_map) | set(actual_map))
-                   if expected_map.get(key) != actual_map.get(key)]
-        fail("output_hash_mismatch", "输出文件已缺失或发生变化，官方加载前的完整性检查未通过。",
-             file=str(output / changed[0]) if changed else str(output), evidence={"changed_files": changed})
+        changed = [key for key in sorted(set(expected_map) | set(actual_map)) if expected_map.get(key) != actual_map.get(key)]
+        fail(
+            "output_hash_mismatch",
+            "输出文件已缺失或发生变化，官方加载前的完整性检查未通过。",
+            file=str(output / changed[0]) if changed else str(output),
+            evidence={"changed_files": changed},
+        )
+    return manifest, actual_files
 
+
+def _spot_check_so100_samples(dataset, output: Path, record_by_index: dict[int, dict]) -> tuple[list[dict], list]:
+    import numpy as np
+    import torch
+
+    samples, decoded_images = [], []
+    global_index = 0
+    for episode_index in sorted(record_by_index):
+        length = record_by_index[episode_index]["length"]
+        for row in sorted({0, length // 2, length - 1}):
+            position = global_index + row
+            item = dataset[position]
+            for key, dim in (("observation.state", 6), ("action", 6)):
+                value = item[key].numpy()
+                if value.shape != (dim,) or not np.isfinite(value).all():
+                    fail(
+                        "official_sample_numeric",
+                        "官方读取的状态或动作数值不正确。",
+                        file=str(output),
+                        demo=f"episode_{episode_index:06d}",
+                        field=key,
+                        row=row,
+                        evidence={"shape": list(value.shape)},
+                    )
+            if int(item["episode_index"]) != episode_index or int(item["frame_index"]) != row or int(item["index"]) != position:
+                fail(
+                    "official_sample_identity",
+                    "官方读取的样本身份不正确。",
+                    file=str(output),
+                    demo=f"episode_{episode_index:06d}",
+                    row=row,
+                    evidence={
+                        "episode_index": int(item["episode_index"]),
+                        "frame_index": int(item["frame_index"]),
+                        "index": int(item["index"]),
+                    },
+                )
+            image = item[SOURCE_CAMERA]
+            if image.dtype != torch.float32 or tuple(image.shape) != (3, 480, 640):
+                fail(
+                    "official_sample_image",
+                    "官方读取图像的类型或尺寸不正确。",
+                    file=str(output),
+                    demo=f"episode_{episode_index:06d}",
+                    field=SOURCE_CAMERA,
+                    row=row,
+                    evidence={"dtype": str(image.dtype), "shape": list(image.shape)},
+                )
+            if not torch.isfinite(image).all() or float(image.min()) < 0 or float(image.max()) > 1:
+                fail("official_sample_image", "官方读取图像的数值范围不正确。", file=str(output), demo=f"episode_{episode_index:06d}", field=SOURCE_CAMERA, row=row)
+            pixels = np.rint(image.permute(1, 2, 0).numpy() * 255).astype(np.uint8)
+            decoded_images.append(pixels)
+            samples.append(
+                {
+                    "episode": episode_index,
+                    "source_episode": episode_index,
+                    "row": row,
+                    "global_index": position,
+                    "timestamp": float(item["timestamp"]),
+                    "decoded_image_sha256": hashlib.sha256(pixels.tobytes()).hexdigest(),
+                    "task": str(item["task"]),
+                }
+            )
+        global_index += length
+    return samples, decoded_images
+
+
+def verify_dataset(output: Path, artifacts: Path, provenance: dict, spec: dict | None,
+                   *, archive_only: bool = False) -> dict:
+    """用官方 LeRobotDataset 离线加载，核对帧数、维度、索引、时间与任务文本。"""
+    import numpy as np
+    import pandas as pd
+    import torch
+    from torch.utils.data import DataLoader
+    from lerobot.datasets.lerobot_dataset import LeRobotDataset
+
+    manifest, actual_files = _verify_so100_manifest_and_files(output, provenance, spec)
     dataset = LeRobotDataset(repo_id=REPO_ID, root=output, video_backend="pyav")
     total_frames = manifest["total_frames"]
     total_episodes = manifest["total_episodes"]
@@ -622,7 +695,6 @@ def verify_dataset(output: Path, artifacts: Path, provenance: dict, spec: dict |
         fail("verification_table_inventory", "实际表格总量或任务编号集合与输出清单不一致。", file=str(output / "data"))
 
     record_by_index = {r["episode_index"]: r for r in provenance["episodes"]}
-    samples, decoded_images = [], []
     for episode_index in sorted(record_by_index):
         length = record_by_index[episode_index]["length"]
         rows = table[table["episode_index"] == episode_index].sort_values("frame_index")
@@ -643,40 +715,7 @@ def verify_dataset(output: Path, artifacts: Path, provenance: dict, spec: dict |
             fail("verification_time_mismatch", f"输出派生时间与帧序号 / {SOURCE_FPS} Hz 不一致。",
                  file=str(output), demo=f"episode_{episode_index:06d}", field="timestamp")
 
-    # 官方加载抽查：每条任务的首、中、末帧，核对维度、范围与索引身份。
-    global_index = 0
-    for episode_index in sorted(record_by_index):
-        length = record_by_index[episode_index]["length"]
-        for row in sorted({0, length // 2, length - 1}):
-            position = global_index + row
-            item = dataset[position]
-            for key, dim in (("observation.state", 6), ("action", 6)):
-                value = item[key].numpy()
-                if value.shape != (dim,) or not np.isfinite(value).all():
-                    fail("official_sample_numeric", "官方读取的状态或动作数值不正确。", file=str(output),
-                         demo=f"episode_{episode_index:06d}", field=key, row=row,
-                         evidence={"shape": list(value.shape)})
-            if int(item["episode_index"]) != episode_index or int(item["frame_index"]) != row or int(item["index"]) != position:
-                fail("official_sample_identity", "官方读取的样本身份不正确。", file=str(output),
-                     demo=f"episode_{episode_index:06d}", row=row,
-                     evidence={"episode_index": int(item["episode_index"]),
-                               "frame_index": int(item["frame_index"]), "index": int(item["index"])})
-            image = item[SOURCE_CAMERA]
-            if image.dtype != torch.float32 or tuple(image.shape) != (3, 480, 640):
-                fail("official_sample_image", "官方读取图像的类型或尺寸不正确。", file=str(output),
-                     demo=f"episode_{episode_index:06d}", field=SOURCE_CAMERA, row=row,
-                     evidence={"dtype": str(image.dtype), "shape": list(image.shape)})
-            if not torch.isfinite(image).all() or float(image.min()) < 0 or float(image.max()) > 1:
-                fail("official_sample_image", "官方读取图像的数值范围不正确。", file=str(output),
-                     demo=f"episode_{episode_index:06d}", field=SOURCE_CAMERA, row=row)
-            pixels = np.rint(image.permute(1, 2, 0).numpy() * 255).astype(np.uint8)
-            decoded_images.append(pixels)
-            samples.append({"episode": episode_index, "source_episode": episode_index, "row": row,
-                            "global_index": position, "timestamp": float(item["timestamp"]),
-                            "decoded_image_sha256": hashlib.sha256(pixels.tobytes()).hexdigest(),
-                            "task": str(item["task"])})
-        global_index += length
-
+    samples, decoded_images = _spot_check_so100_samples(dataset, output, record_by_index)
     batch = next(iter(DataLoader(dataset, batch_size=2, num_workers=0, shuffle=False)))
     if (tuple(batch["observation.state"].shape) != (2, 6) or tuple(batch["action"].shape) != (2, 6)
             or tuple(batch[SOURCE_CAMERA].shape) != (2, 3, 480, 640)):

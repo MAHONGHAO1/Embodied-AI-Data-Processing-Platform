@@ -1,6 +1,6 @@
 [project]
 name = "robodata-workbench"
-version = "2.3.1"
+version = "2.3.2"
 description = "Zero-copy embodied AI dataset doctor, visual trimmer, and LeRobot v3.0 refinery (LeRobot, HDF5, RLDS, ROS 2 MCAP, ROS 1 bag)"
 readme = "README.md"
 license = "MIT"
@@ -70,18 +70,6 @@ max-complexity = 20
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["F811", "F401", "C901"]  # tests may shadow fixture imports or check module importability
-"scripts/**" = ["C901"]
-"tools/**" = ["C901"]
-"robodata/cli.py" = ["C901"]
-"robodata/dataset.py" = ["C901"]
-"robodata/quality.py" = ["C901"]
-"robodata/runtime.py" = ["C901"]
-"robodata/runtime_worker.py" = ["C901"]
-"robodata/source.py" = ["C901"]
-"robodata/conversion.py" = ["C901"]
-"robodata/hf_hub.py" = ["C901"]
-"robodata/errors.py" = ["C901"]
-"robodata/adapters/**" = ["C901"]
 
 [project.scripts]
 robodata = "robodata.cli:main"

@@ -139,7 +139,7 @@ def test_all_studio_components_with_chinese_text_use_i18n():
 
 
 def test_studio_module_size_error_handling_and_legacy_isolation():
-    """Guard 5: All studio/*.py files < 600 LOC, zero bare `except Exception: pass/continue`, zero removed-legacy imports."""
+    """Guard 5: All robodata/**/*.py & frontend/src/**/*.{ts,tsx,css} files < 600 LOC, zero bare `except Exception: pass/continue`, zero removed-legacy imports."""
     removed_legacy = (
         "robodata_business",
         "robodata.business",
@@ -158,17 +158,19 @@ def test_studio_module_size_error_handling_and_legacy_isolation():
     bare_broad_excepts: list[str] = []
     legacy_leaks: list[str] = []
 
-    for py in sorted(STUDIO_PY_DIR.glob("*.py")):
+    for py in sorted((ROOT / "robodata").rglob("*.py")):
         src = py.read_text(encoding="utf-8", errors="ignore")
         lines = src.splitlines()
+        rel = py.relative_to(ROOT).as_posix()
         if len(lines) >= 600:
-            oversized.append((py.name, len(lines)))
-        tree = ast.parse(src)
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ExceptHandler):
-                if len(node.body) == 1 and isinstance(node.body[0], (ast.Pass, ast.Continue)):
-                    if "Exception" in lines[node.lineno - 1]:
-                        bare_broad_excepts.append(f"{py.name}:{node.lineno}")
+            oversized.append((rel, len(lines)))
+        if py.parent == STUDIO_PY_DIR:
+            tree = ast.parse(src)
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ExceptHandler):
+                    if len(node.body) == 1 and isinstance(node.body[0], (ast.Pass, ast.Continue)):
+                        if "Exception" in lines[node.lineno - 1]:
+                            bare_broad_excepts.append(f"{py.name}:{node.lineno}")
 
     scan_dirs = [ROOT / "robodata", ROOT / "scripts", ROOT / "tools" / "conversion"]
     for scan_root in scan_dirs:
@@ -185,7 +187,7 @@ def test_studio_module_size_error_handling_and_legacy_isolation():
 
     oversized_frontend: list[tuple[str, int]] = []
     for ts_file in sorted(FRONTEND_SRC.rglob("*")):
-        if not ts_file.is_file() or ts_file.suffix not in {".ts", ".tsx"}:
+        if not ts_file.is_file() or ts_file.suffix not in {".ts", ".tsx", ".css"}:
             continue
         if ts_file.name.endswith((".test.ts", ".test.tsx")):
             continue
@@ -193,7 +195,7 @@ def test_studio_module_size_error_handling_and_legacy_isolation():
         if len(ts_lines) >= 600:
             oversized_frontend.append((ts_file.relative_to(ROOT).as_posix(), len(ts_lines)))
 
-    assert not oversized, f"Studio Python modules >= 600 LOC: {oversized}"
+    assert not oversized, f"Python modules in robodata/ >= 600 LOC: {oversized}"
     assert not oversized_frontend, f"Studio Frontend modules >= 600 LOC: {oversized_frontend}"
     assert not bare_broad_excepts, f"Bare `except Exception: pass/continue` found: {bare_broad_excepts}"
     assert not legacy_leaks, f"Removed legacy modules referenced: {legacy_leaks}"

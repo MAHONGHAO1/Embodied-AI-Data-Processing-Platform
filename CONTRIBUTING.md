@@ -39,7 +39,7 @@ Before opening a PR, please run the local gates:
 ```bash
 # Python lint, complexity (C901 <= 20), dead-code, fixtures & tests (>=80% Studio coverage)
 uv run ruff check .
-uv run vulture robodata/studio --min-confidence 80
+uv run vulture robodata scripts tools/conversion --exclude tools/conversion/.venv --min-confidence 80
 uv run robodata doctor --quiet
 uv run robodata verify-fixtures
 uv run pytest -q --cov=robodata.studio --cov-fail-under=80
@@ -52,7 +52,7 @@ npm test
 ```
 
 ### Guardrails enforced by `tests/test_architecture_guards.py`
-- Keep `robodata/studio/*.py` modules under **600 LOC** and functions under **C901 ≤ 20**.
+- Keep all `robodata/**/*.py` and `frontend/src/**/*.{ts,tsx,css}` production modules under **600 LOC** and all Python functions under **C901 ≤ 20** (zero non-test exemptions).
 - Never swallow broad exceptions silently (`except Exception: pass`); log via `get_studio_logger(__name__)` (auto-redacts secrets).
 - Every frontend component containing Chinese text must use `useI18n()` for full `EN / 中文` parity.
 - Keep `robodata/_frontend_dist/` clean using `scripts/sync_frontend_dist.py`.

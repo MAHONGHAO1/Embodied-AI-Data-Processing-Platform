@@ -120,7 +120,7 @@ LEGACY_VERIFY_SAMPLES = 9
 LEGACY_VERIFY_BATCH = 2
 
 
-def coordinate_conversion(directory: Path, state: dict, supervise=None) -> None:
+def coordinate_conversion(directory: Path, state: dict) -> None:
     """Called inside the persistent runtime coordinator, under its single-run lock."""
     from .dataset import dataset_fingerprint
     from .errors import error_details, explain_error

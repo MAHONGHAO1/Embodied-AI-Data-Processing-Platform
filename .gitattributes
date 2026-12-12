@@ -1,8 +1,5 @@
-# Linguist: 旧版 Streamlit 单文件入口是遗留实现，不参与语言统计，
-# 避免掩盖当前 React + TypeScript 工作台的技术栈构成。
-app.py linguist-detectable=false
-
 # Ensure OS-native line endings for double-click launchers across all platforms
 *.bat text eol=crlf
 *.command text eol=lf
+
 

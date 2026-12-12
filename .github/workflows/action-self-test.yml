@@ -2,6 +2,8 @@ name: action self-test
 
 on:
   push:
+    branches:
+      - main
     paths:
       - "action.yml"
       - ".github/workflows/action-self-test.yml"
@@ -11,11 +13,15 @@ on:
       - ".github/workflows/action-self-test.yml"
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   expect-failure-on-known-bad:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - id: gate
         uses: ./
@@ -37,7 +43,7 @@ jobs:
 
       - name: Upload the quality report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: robodata-report
           path: robodata-report/

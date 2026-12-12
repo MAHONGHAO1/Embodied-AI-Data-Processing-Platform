@@ -353,14 +353,7 @@ def write_dataset(source: Path, output: Path, provenance: dict, metadata: dict, 
     return {"format_version": "v3.0", "output": str(output), "episodes": metadata["selected_episodes"], "frames": metadata["selected_frames"], "source_manifest": "source_manifest.json", "file_count": len(manifest["files"]), "source_sha256": provenance["sha256"], "warnings": metadata["warnings"]}
 
 
-def verify_dataset(source: Path | None, output: Path, artifacts: Path, provenance: dict, metadata: dict,
-                   mapped: list[dict], *, archive_only: bool = False) -> dict:
-    import numpy as np
-    import pandas as pd
-    import torch
-    from torch.utils.data import DataLoader
-    from lerobot.datasets.lerobot_dataset import LeRobotDataset
-
+def _verify_lift_manifest_and_files(output: Path, provenance: dict, metadata: dict) -> list[dict]:
     if os.environ.get("HF_HUB_OFFLINE") != "1" or os.environ.get("HF_DATASETS_OFFLINE") != "1":
         fail("offline_mode_required", "官方加载验收必须使用离线进程，不能自动补下载缺失文件。", file=str(output))
     manifest_path = output / "source_manifest.json"
@@ -377,7 +370,62 @@ def verify_dataset(source: Path | None, output: Path, artifacts: Path, provenanc
         expected_map = {entry["path"]: entry for entry in expected_files or []}
         actual_map = {entry["path"]: entry for entry in actual_files}
         changed = [key for key in sorted(set(expected_map) | set(actual_map)) if expected_map.get(key) != actual_map.get(key)]
-        fail("output_hash_mismatch", "输出文件已缺失或发生变化，官方加载前的完整性检查未通过。", file=str(output / changed[0]) if changed else str(output), evidence={"changed_files": changed})
+        fail(
+            "output_hash_mismatch",
+            "输出文件已缺失或发生变化，官方加载前的完整性检查未通过。",
+            file=str(output / changed[0]) if changed else str(output),
+            evidence={"changed_files": changed},
+        )
+    return actual_files
+
+
+def _spot_check_lift_episode_samples(dataset, output: Path, episode: dict, global_start: int, archive_only: bool) -> tuple[list[dict], list]:
+    import numpy as np
+    import torch
+
+    demo, ep_index, length = episode["source_demo"], episode["episode_index"], episode["length"]
+    samples, decoded_images = [], []
+    for row in [0, length // 2, length - 1]:
+        index = global_start + row
+        item = dataset[index]
+        for key, expected in [("observation.state", episode["state"][row]), ("action", episode["action"][row])]:
+            if not np.array_equal(item[key].numpy(), expected):
+                fail("official_sample_numeric", "官方读取样本数值与源字段映射不一致。", file=str(output), demo=demo, field=key, row=row)
+        if int(item["episode_index"]) != ep_index or int(item["frame_index"]) != row or int(item["index"]) != index or item["task"] != episode["task"]:
+            fail("official_sample_identity", "官方读取的样本身份或任务文本不正确。", file=str(output), demo=demo, row=row)
+        image = item[CAMERA]
+        if image.dtype != torch.float32 or tuple(image.shape) != (3, 84, 84) or not torch.isfinite(image).all() or float(image.min()) < 0 or float(image.max()) > 1:
+            fail("official_sample_image", "官方读取图像的类型、尺寸或范围不正确。", file=str(output), demo=demo, field=CAMERA, row=row)
+        pixels = np.rint(image.permute(1, 2, 0).numpy() * 255).astype(np.uint8)
+        decoded_images.append(pixels)
+        sample = {
+            "episode": ep_index,
+            "source_demo": demo,
+            "row": row,
+            "global_index": index,
+            "timestamp": float(item["timestamp"]),
+            "decoded_image_sha256": hashlib.sha256(pixels.tobytes()).hexdigest(),
+        }
+        if not archive_only:
+            source_image = episode["images"][row]
+            sample.update(
+                source_image_sha256=hashlib.sha256(source_image.tobytes()).hexdigest(),
+                source_decoded_mean_absolute_error=float(np.abs(pixels.astype(np.float32) - source_image.astype(np.float32)).mean()),
+            )
+        samples.append(sample)
+    return samples, decoded_images
+
+
+def verify_dataset(source: Path | None, output: Path, artifacts: Path, provenance: dict, metadata: dict,
+                   mapped: list[dict], *, archive_only: bool = False) -> dict:
+    import numpy as np
+    import pandas as pd
+    import torch
+    from torch.utils.data import DataLoader
+    from lerobot.datasets.lerobot_dataset import LeRobotDataset
+
+    _ = source
+    actual_files = _verify_lift_manifest_and_files(output, provenance, metadata)
     dataset = LeRobotDataset(repo_id=REPO_ID, root=output, video_backend="pyav")
     if len(dataset) != metadata["selected_frames"] or dataset.meta.total_episodes != len(mapped) or dataset.meta.info.get("codebase_version") != "v3.0":
         fail("official_metadata_mismatch", "官方加载的任务数、帧数或格式版本与所选源数据不一致。", file=str(output / "meta/info.json"), evidence={"loaded_frames": len(dataset), "loaded_episodes": dataset.meta.total_episodes})
@@ -406,24 +454,9 @@ def verify_dataset(source: Path | None, output: Path, artifacts: Path, provenanc
                 fail("verification_index_mismatch", "输出样本索引不连续或与源顺序不一致。", file=str(output), demo=demo, field=key)
         if not np.allclose(rows["timestamp"].to_numpy(), episode["timestamp"], rtol=0, atol=1e-6):
             fail("verification_time_mismatch", "输出派生时间与帧序号 / 20 Hz 不一致。", file=str(output), demo=demo, field="timestamp")
-        for row in [0, length // 2, length - 1]:
-            index = global_start + row
-            item = dataset[index]
-            for key, expected in [("observation.state", episode["state"][row]), ("action", episode["action"][row])]:
-                if not np.array_equal(item[key].numpy(), expected):
-                    fail("official_sample_numeric", "官方读取样本数值与源字段映射不一致。", file=str(output), demo=demo, field=key, row=row)
-            if int(item["episode_index"]) != ep_index or int(item["frame_index"]) != row or int(item["index"]) != index or item["task"] != episode["task"]:
-                fail("official_sample_identity", "官方读取的样本身份或任务文本不正确。", file=str(output), demo=demo, row=row)
-            image = item[CAMERA]
-            if image.dtype != torch.float32 or tuple(image.shape) != (3, 84, 84) or not torch.isfinite(image).all() or float(image.min()) < 0 or float(image.max()) > 1:
-                fail("official_sample_image", "官方读取图像的类型、尺寸或范围不正确。", file=str(output), demo=demo, field=CAMERA, row=row)
-            pixels = np.rint(image.permute(1, 2, 0).numpy() * 255).astype(np.uint8)
-            decoded_images.append(pixels)
-            sample = {"episode": ep_index, "source_demo": demo, "row": row, "global_index": index, "timestamp": float(item["timestamp"]), "decoded_image_sha256": hashlib.sha256(pixels.tobytes()).hexdigest()}
-            if not archive_only:
-                source_image = episode["images"][row]
-                sample.update(source_image_sha256=hashlib.sha256(source_image.tobytes()).hexdigest(), source_decoded_mean_absolute_error=float(np.abs(pixels.astype(np.float32) - source_image.astype(np.float32)).mean()))
-            samples.append(sample)
+        ep_samples, ep_imgs = _spot_check_lift_episode_samples(dataset, output, episode, global_start, archive_only)
+        samples.extend(ep_samples)
+        decoded_images.extend(ep_imgs)
         global_start += length
     batch = next(iter(DataLoader(dataset, batch_size=2, num_workers=0, shuffle=False)))
     if tuple(batch["observation.state"].shape) != (2, 9) or tuple(batch["action"].shape) != (2, 7) or tuple(batch[CAMERA].shape) != (2, 3, 84, 84):

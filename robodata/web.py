@@ -18,6 +18,7 @@ except ImportError as exc:
         "Install with: pip install 'robodata-workbench[web]' (or uv sync --extra web)"
     ) from exc
 
+from . import __version__
 from .config import PROJECT_ROOT
 from .quality import json_safe
 
@@ -83,7 +84,7 @@ def create_app() -> FastAPI:
     scope = "loopback" if bind_host in {"127.0.0.1", "localhost", "::1"} else "container"
     app = FastAPI(
         title="RoboData local workbench",
-        version="2.3.1",
+        version=__version__,
         docs_url=None,
         redoc_url=None,
         redirect_slashes=False,
@@ -118,7 +119,7 @@ def create_app() -> FastAPI:
 
     @app.get("/api/health")
     def health():
-        return {"status": "ok", "app": "RoboData Workbench", "version": "2.3.1", "scope": scope}
+        return {"status": "ok", "app": "RoboData Workbench", "version": __version__, "scope": scope}
 
     @app.get("/api/status")
     def status_endpoint():

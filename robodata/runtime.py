@@ -501,7 +501,7 @@ def list_runs(runs_root: Path | None = None, *, mark_interrupted: bool = True) -
 
 
 def read_events(run_id: str, runs_root: Path | None = None, *, episode_index=None,
-                node_id=None, level=None, **filters) -> list[dict]:
+                node_id=None, level=None) -> list[dict]:
     path = _run_dir(run_id, runs_root) / "events.jsonl"
     if not path.is_file():
         return []

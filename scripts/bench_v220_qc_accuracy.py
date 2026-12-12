@@ -63,12 +63,9 @@ def _make_textured_frame(seed: int, *, blur: bool = False, over: bool = False, o
     return img
 
 
-def run_synthetic_benchmark() -> dict[str, Any]:
-    results: dict[str, Any] = {}
-
-    # 1. State-Action Control Lag (20 positive [3-5f lag] vs 20 negative [10 normal 0-1f + 10 delta space])
-    tp = fp = fn = 0
-    lag_rescued = 0
+def _bench_control_and_limits() -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    tp = fp = fn = lag_rescued = 0
     for i in range(20):
         a = _make_traj(100 + i)
         lag = 3 + (i % 3)
@@ -91,9 +88,8 @@ def run_synthetic_benchmark() -> dict[str, Any]:
         delta_a = np.vstack([np.diff(s, axis=0), np.zeros((1, s.shape[1]))])
         if detect_state_action_lag_and_stall(s, delta_a, 30.0)["lag_flagged"]:
             fp += 1
-    results["state_action_lag"] = {**_f1(tp, fp, fn), "lag_rescued": f"{lag_rescued}/{tp}"}
+    out["state_action_lag"] = {**_f1(tp, fp, fn), "lag_rescued": f"{lag_rescued}/{tp}"}
 
-    # 2. Action Tracking Stall (15 positive vs 15 negative)
     tp = fp = fn = 0
     for i in range(15):
         s = _make_traj(400 + i)
@@ -109,9 +105,8 @@ def run_synthetic_benchmark() -> dict[str, Any]:
         a = np.vstack([s[1:], s[-1:]])
         if detect_state_action_lag_and_stall(s, a, 30.0)["stall_flagged"]:
             fp += 1
-    results["action_tracking_stall"] = _f1(tp, fp, fn)
+    out["action_tracking_stall"] = _f1(tp, fp, fn)
 
-    # 3. Zero-config Joint Limit Clipping (15 positive vs 15 negative)
     tp = fp = fn = 0
     for i in range(15):
         s = _make_traj(500 + i)
@@ -127,32 +122,36 @@ def run_synthetic_benchmark() -> dict[str, Any]:
         s = _make_traj(550 + i)
         if detect_joint_limit_saturation(s, s.copy(), 30.0)["flagged"]:
             fp += 1
-    results["joint_limit_saturation"] = _f1(tp, fp, fn)
+    out["joint_limit_saturation"] = _f1(tp, fp, fn)
+    return out
 
-    # 4. Visual Blur / Exposure / Occlusion (12 pos + 12 neg each)
-    for kind in ("blur", "exposure", "occlusion"):
+
+def _make_visual_seq(kind: str, idx: int) -> list[tuple[int, np.ndarray]]:
+    if kind == "blur":
+        return [(f * 10, _make_textured_frame(600 + idx * 20 + f, blur=True)) for f in range(12)]
+    if kind == "exposure":
+        return [(f * 10, _make_textured_frame(700 + idx * 20 + f, over=True)) for f in range(12)]
+    return [(f * 10, _make_textured_frame(800 + idx * 20 + f, occlude=(f == 5))) for f in range(12)]
+
+
+def _bench_visual_and_smoothness() -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    rule_map = {"blur": "visual_blur", "exposure": "visual_exposure", "occlusion": "visual_occlusion_or_flash"}
+    for kind, rule_name in rule_map.items():
         tp = fp = fn = 0
-        rule_name = {"blur": "visual_blur", "exposure": "visual_exposure", "occlusion": "visual_occlusion_or_flash"}[kind]
         for i in range(12):
-            if kind == "blur":
-                seq = [(f * 10, _make_textured_frame(600 + i * 20 + f, blur=True)) for f in range(12)]
-            elif kind == "exposure":
-                seq = [(f * 10, _make_textured_frame(700 + i * 20 + f, over=True)) for f in range(12)]
-            else:
-                seq = [(f * 10, _make_textured_frame(800 + i * 20 + f, occlude=(f == 5))) for f in range(12)]
-            r = evaluate_visual_sequence(seq, camera_name="cam", fps=30.0)
+            r = evaluate_visual_sequence(_make_visual_seq(kind, i), camera_name="cam", fps=30.0)
             if any(it["rule"] == rule_name for it in r["issues"]):
                 tp += 1
             else:
                 fn += 1
         for i in range(12):
-            seq = [(f * 10, _make_textured_frame(900 + i * 20 + f)) for f in range(12)]
-            r = evaluate_visual_sequence(seq, camera_name="cam", fps=30.0)
+            clean_seq = [(f * 10, _make_textured_frame(900 + i * 20 + f)) for f in range(12)]
+            r = evaluate_visual_sequence(clean_seq, camera_name="cam", fps=30.0)
             if any(it["rule"] == rule_name for it in r["issues"]):
                 fp += 1
-        results[rule_name] = _f1(tp, fp, fn)
+        out[rule_name] = _f1(tp, fp, fn)
 
-    # 5. Geometry-Safe Smoothness Improvement (SPARC + accel RMS before/after)
     sparc_before, sparc_after = [], []
     for i in range(10):
         base = _make_traj(1100 + i, n=120, dims=4)
@@ -163,20 +162,26 @@ def run_synthetic_benchmark() -> dict[str, Any]:
         if sb is not None and sa is not None:
             sparc_before.append(sb)
             sparc_after.append(sa)
-    results["geometry_smooth_sparc_gain"] = {
+    out["geometry_smooth_sparc_gain"] = {
         "sparc_before_avg": round(float(np.mean(sparc_before)), 3),
         "sparc_after_avg": round(float(np.mean(sparc_after)), 3),
         "improvement": round(float(np.mean(sparc_after) - np.mean(sparc_before)), 3),
     }
+    return out
 
-    # 6. Multi-modal Action Conflict & Workspace Coverage sanity
+
+def run_synthetic_benchmark() -> dict[str, Any]:
+    results: dict[str, Any] = {**_bench_control_and_limits(), **_bench_visual_and_smoothness()}
     t = np.linspace(0.0, 1.0, 40)
     s_a = np.column_stack([t, np.zeros_like(t), np.zeros_like(t)])
     s_b = np.column_stack([-t, np.zeros_like(t), np.zeros_like(t)])
     eps = [{"episode_index": 0, "task": "pick"}, {"episode_index": 1, "task": "pick"}]
     eff_c = {0: (s_a, np.vstack([s_a[1:], s_a[-1:]])), 1: (s_b, np.vstack([s_b[1:], s_b[-1:]]))}
     conf_pos = compute_action_conflicts(eps, eff_c, {}, {}, ["eef_x", "eef_y", "eef_z"])
-    eff_clean = {0: (s_a, np.vstack([s_a[1:], s_a[-1:]])), 1: (s_a + np.array([0.0, 0.5, 0.0]), np.vstack([s_a[1:], s_a[-1:]]) + np.array([0.0, 0.5, 0.0]))}
+    eff_clean = {
+        0: (s_a, np.vstack([s_a[1:], s_a[-1:]])),
+        1: (s_a + np.array([0.0, 0.5, 0.0]), np.vstack([s_a[1:], s_a[-1:]]) + np.array([0.0, 0.5, 0.0])),
+    }
     conf_neg = compute_action_conflicts(eps, eff_clean, {}, {}, ["eef_x", "eef_y", "eef_z"])
     cov = compute_workspace_coverage(eps, eff_c, {}, ["eef_x", "eef_y", "eef_z"])
     results["dataset_toxicity"] = {

@@ -2,14 +2,21 @@ name: tests
 
 on:
   push:
+    branches:
+      - main
   pull_request:
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
@@ -18,15 +25,16 @@ jobs:
         run: uv python install 3.12
       - name: Install locked dependencies
         run: uv sync --locked --extra all
-      - name: Ruff (pyflakes + McCabe C901 <= 20)
+      - name: Ruff (pyflakes + zero-exemption McCabe C901 <= 20)
         run: uv run --locked --extra all ruff check .
-      - name: Vulture dead-code check
-        run: uv run --locked --extra all vulture robodata/studio --min-confidence 80
+      - name: Vulture full-repo dead-code check
+        run: uv run --locked --extra all vulture robodata scripts tools/conversion --exclude tools/conversion/.venv --min-confidence 80
 
   frontend-tests:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
@@ -35,7 +43,7 @@ jobs:
         run: |
           uv python install 3.12
           uv sync --locked --extra all
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
@@ -79,8 +87,9 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
@@ -115,8 +124,9 @@ jobs:
       matrix:
         python-version: ["3.10", "3.11", "3.12"]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
@@ -139,8 +149,9 @@ jobs:
 
   legacy-compat-matrix:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v6
       - name: Set up Python 3.10 + numpy 1.26 + pyarrow < 19 (ROS 2 Humble / legacy env)
         run: |

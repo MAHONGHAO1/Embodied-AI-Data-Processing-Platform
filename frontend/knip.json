@@ -1,18 +1,15 @@
 {
-  "$schema": "https://unpkg.com/knip@5/schema.json",
+  "$schema": "https://unpkg.com/knip@6/schema.json",
   "entry": [
     "src/main.tsx",
     "e2e/*.spec.ts"
   ],
   "project": [
-    "src/**/*.{ts,tsx}",
+    "src/**/*.{ts,tsx,css}",
     "e2e/**/*.ts"
   ],
   "ignoreExportsUsedInFile": {
     "interface": true,
     "type": true
-  },
-  "ignoreDependencies": [
-    "tailwindcss"
-  ]
+  }
 }

@@ -1,5 +1,16 @@
 # 变更记录
 
+## v2.3.2（2026-12-12）· 全库零豁免代码质量收敛、历史边角料大扫除与自动化流水线防挤爆治理
+
+- **全代码库抹平「新老双标」，取消全部复杂度白名单**：
+  - 将早期核心模块 `robodata/quality.py`（原 666 行）与超长高分支函数（`robodata/cli.py:main`、`robodata/dataset.py:load_metadata`、`robodata/errors.py:explain_error`、`scripts/bench_v220_qc_accuracy.py` 及 `tools/conversion/*.py`）拆分为职责单一的子模块（`quality_checks.py`、`quality_video_checks.py`、`cli_handlers.py`），保持对外 CLI 命令、参数、退出码与导入路径 100% 原样兼容；
+  - 删除 `pyproject.toml` 中除 `tests/**` 外的所有 `C901` 复杂度豁免项；将 `< 600` 行源码红线守护扩大至整个 `robodata/**/*.py` 与 `frontend/src/**/*.{ts,tsx,css}`，并将 Vulture 死代码门禁扩大至 `robodata`、`scripts` 与 `tools/conversion` 全范围（同步清除 `conversion.py` 与 `runtime.py` 中 2 处历史死参数）。
+- **仓库历史僵尸资产与冗余配置大扫除（瘦身逾 13 MB）**：
+  - 核验公开站点零引用后，清退 `docs/assets/` 下 41 个早期无引用截图/动图及时间轴清单、根目录遗留草稿 `spec.md`、`examples/v04-evidence/`、`scripts/windows/*` 旧启动脚本与 `scripts/upgrade.*`，并移除 `.gitattributes` 中旧 `app.py` 残留规则。
+- **自动化流水线防挤爆治理与版本号单一事实源收口**：
+  - 精简 `.github/workflows/` 为 4 条有效流水线（移除与主流水线完全重复的 `linux-smoke.yml` 及引用已删除脚本的 `aloha-integration.yml`），新增同分支/PR 并发自动取消旧排队规则并避免打 `v*` 发版标签时重复跑测试；
+  - 收紧 `.github/dependabot.yml`（切换为原生 `uv` 生态同步锁文件、按周合并提单并限制并发打开上限），保护 `tools/conversion` 冻结转换环境与 `Python 3.10 + numpy 1.26` 最低兼容底线；消除 `robodata/web.py` 硬编码版本号字符串并由一致性测试锁死版本链与 `[all] == [web] + [formats]`。
+
 ## v2.3.1（2026-12-11）· 红队代码质量审查加固、前后端算分单一事实源与 `<600` 行架构死门禁
 
 - **前后端模块瘦身与 `<600` 行自动化架构门禁（`test_architecture_guards.py`）**：

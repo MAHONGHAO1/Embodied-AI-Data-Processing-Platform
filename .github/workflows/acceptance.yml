@@ -17,12 +17,16 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   source-linux:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
@@ -32,7 +36,7 @@ jobs:
       - name: Install locked dependencies
         run: uv sync --locked
       - name: Restore pinned sample
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: work/samples/so100-e0-1
           key: so100-e0-1-54141acb
@@ -55,7 +59,7 @@ jobs:
           uv run --locked robodata check work/samples/so100-e0-1 --json --out work/acceptance/check-source.json
       - name: Upload acceptance report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: robodata-acceptance-source
           path: |
@@ -66,7 +70,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
@@ -90,7 +94,7 @@ jobs:
             --output work/linux-preview-resume
       - name: Upload Linux conversion evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: robodata-linux-conversion
           path: |
@@ -103,7 +107,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
@@ -115,7 +119,7 @@ jobs:
       - name: Install isolated conversion environment
         run: uv sync --project tools/conversion --locked
       - name: Restore pinned sample
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: work/samples/so100-e0-1
           key: so100-e0-1-54141acb
@@ -137,7 +141,7 @@ jobs:
         run: tools\conversion\.venv\Scripts\python.exe scripts\verify_preview_resume.py --output work\preview-resume
       - name: Upload acceptance report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: robodata-acceptance-full
           path: |
@@ -148,7 +152,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build Linux image
         run: docker build -t robodata-workbench:ci .
       - name: Start container on loopback
