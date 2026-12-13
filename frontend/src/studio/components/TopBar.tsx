@@ -5,6 +5,7 @@ import {
   Moon,
   PanelRightClose,
   PanelRightOpen,
+  Power,
   Settings,
   SlidersHorizontal,
   Sparkles,
@@ -41,6 +42,9 @@ interface TopBarProps {
   onSaveSidecar?: () => Promise<void>;
   onImportRecipe?: (raw: unknown) => Promise<boolean | void>;
   onDownloadRecipe?: () => void;
+  desktopApp?: boolean;
+  quittingDesktop?: boolean;
+  onQuitDesktopApp?: () => void;
 }
 
 export function TopBar({
@@ -64,6 +68,9 @@ export function TopBar({
   onSaveSidecar,
   onImportRecipe,
   onDownloadRecipe,
+  desktopApp,
+  quittingDesktop,
+  onQuitDesktopApp,
 }: TopBarProps) {
   const { lang, toggleLang, t } = useI18n();
   const deepScan = session?.deep_scan;
@@ -233,6 +240,21 @@ export function TopBar({
             aria-label={t('切换右侧诊断面板', 'Toggle inspector')}
           >
             {inspectorOpen ? <PanelRightClose className="h-4 w-4" /> : <PanelRightOpen className="h-4 w-4" />}
+          </Button>
+        )}
+
+        {desktopApp && onQuitDesktopApp && (
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={quittingDesktop}
+            onClick={onQuitDesktopApp}
+            title={t('安全停止后台服务并关闭软件', 'Safely stop background server and quit')}
+            aria-label={t('退出软件', 'Quit')}
+            className="h-8 gap-1.5 border-rose-500/30 px-2.5 text-xs text-rose-600 hover:bg-rose-500/10 dark:text-rose-400"
+          >
+            <Power className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">{quittingDesktop ? t('退出中…', 'Quitting…') : t('退出软件', 'Quit')}</span>
           </Button>
         )}
       </div>

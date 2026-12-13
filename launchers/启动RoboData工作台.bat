@@ -3,22 +3,21 @@ setlocal EnableExtensions
 chcp 65001 >nul
 set "ROBODATA_RUNNING_LAUNCHER=%~f0"
 title RoboData Studio 本地数据质检工作台
+set "PATH=%USERPROFILE%\.local\bin;%USERPROFILE%\.cargo\bin;%PATH%"
+
+if /I "%~1"=="--upgrade" goto :ensure_uv
+
+where robodata >nul 2>nul
+if %errorlevel% neq 0 goto :ensure_uv
+call robodata open --app --detach --notify-error %*
+goto :end
+
+:ensure_uv
 echo ====================================================================
 echo   RoboData Studio 具身数据本地质检工作台（免敲命令一键启动器）
 echo   提示：首次在全新电脑双击时会自动配置一次环境并在桌面生成快捷图标；
-echo         配置好一次后，断网也能随时双击离线秒开（传 --upgrade 可更新版本）。
+echo         配置好一次后，断网也能随时双击无黑框秒开（传 --upgrade 可更新版本）。
 echo ====================================================================
-
-set "PATH=%USERPROFILE%\.local\bin;%USERPROFILE%\.cargo\bin;%PATH%"
-
-if /I "%~1"=="--upgrade" goto :install_or_upgrade
-
-where robodata >nul 2>nul
-if %errorlevel% equ 0 (
-    call robodata open %*
-    goto :end
-)
-
 echo [1/2] 未检测到已安装的 RoboData，正在准备独立运行工具链...
 where uv >nul 2>nul
 if %errorlevel% equ 0 goto :install_or_upgrade
@@ -60,12 +59,19 @@ if %errorlevel% neq 0 (
 
 call robodata desktop-shortcut --quiet >nul 2>nul
 echo.
-echo 安装完成！桌面快捷图标已就绪，正在为你打开网页工作台...
-if /I "%~1"=="--upgrade" (
-    call robodata open
-) else (
-    call robodata open %*
-)
+echo 安装完成！桌面无黑框快捷图标已就绪，正在为你打开独立软件窗口...
+if /I not "%~1"=="--upgrade" goto :run_with_all_args
+set "_UPG_ARGS="
+:collect_upg_args
+shift
+if "%~1"=="" goto :run_upg_args
+set "_UPG_ARGS=%_UPG_ARGS% "%~1""
+goto :collect_upg_args
+:run_upg_args
+call robodata open --app --detach --notify-error %_UPG_ARGS%
+goto :end
+:run_with_all_args
+call robodata open --app --detach --notify-error %*
 
 :end
 if errorlevel 1 (

@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any
+from typing import Any, Literal
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from .curation import compute_before_after_summary
 from .desktop_launcher import create_desktop_shortcut
+from .desktop_window import get_desktop_lifecycle, require_loopback_desktop_control
 from .engine import get_studio_manager
 from .fs import is_remote_browse_allowed
 from .metrics import compute_quality_score
@@ -27,6 +28,45 @@ class DeepVisualScanRequest(BaseModel):
 
 class RecipeImportRequest(BaseModel):
     recipe: dict[str, Any]
+
+
+class DesktopHeartbeatRequest(BaseModel):
+    client_id: str = Field(default="default", max_length=80)
+    event: Literal["ping", "closing"] = "ping"
+
+
+class DesktopShutdownRequest(BaseModel):
+    confirm: bool = True
+
+
+@router_qc.post("/desktop/heartbeat")
+def desktop_heartbeat_endpoint(payload: DesktopHeartbeatRequest, request: Request) -> dict[str, Any]:
+    try:
+        require_loopback_desktop_control(
+            origin=request.headers.get("origin"),
+            client_host=request.client.host if request.client else None,
+            sec_fetch_site=request.headers.get("sec-fetch-site"),
+            referer=request.headers.get("referer"),
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    return get_desktop_lifecycle().record_heartbeat(payload.client_id, payload.event)
+
+
+@router_qc.post("/desktop/shutdown")
+def desktop_shutdown_endpoint(payload: DesktopShutdownRequest, request: Request) -> dict[str, Any]:
+    try:
+        require_loopback_desktop_control(
+            origin=request.headers.get("origin"),
+            client_host=request.client.host if request.client else None,
+            sec_fetch_site=request.headers.get("sec-fetch-site"),
+            referer=request.headers.get("referer"),
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    if not payload.confirm:
+        return {"ok": False, "shutting_down": False}
+    return get_desktop_lifecycle().trigger_shutdown()
 
 
 @router_qc.post("/sessions/{session_id}/recipe/save-sidecar")

@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 
 from ..errors import explain_error
 from .batch_queue import default_batch_template, get_batch_queue_manager, normalize_batch_template
+from .desktop_window import get_desktop_lifecycle
 from .engine import get_studio_manager
 from .export_pipeline import format_export_progress
 from .exporters_extra import export_dataset_multiformat
@@ -127,7 +128,8 @@ async def export_advanced_endpoint(session_id: str, request: AdvancedExportReque
                     manager._export_progress[session_id]["active"] = False
 
     try:
-        return await asyncio.to_thread(_run)
+        with get_desktop_lifecycle().busy_job_guard():
+            return await asyncio.to_thread(_run)
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=explain_error(exc)) from exc
     except (ValueError, OSError, RuntimeError, av.error.FFmpegError, pa.ArrowException) as exc:

@@ -133,6 +133,7 @@ const TEXT_PATTERNS: Array<[RegExp, (...args: string[]) => string]> = [
   [/.*导出目录非空.*$/, () => 'Export target directory is not empty; please choose a clean output folder'],
   [/.*所有轨迹均已被剔除或短于最短帧数阈值.*$/, () => 'All episodes were dropped or shorter than the minimum frame threshold'],
   [/^(?:目标)?(?:路径|目录|文件)不存在[:：]?\s*(.*)$/, (_m, p) => `Path does not exist${p ? `: ${p}` : ''}`],
+  [/.*桌面生命周期接口.*$/, () => 'Desktop lifecycle endpoints are restricted to local loopback origin'],
   [/.*(?:远程|非本机).*(?:目录浏览|浏览已禁用|已关闭|禁止).*$/, () => 'Server filesystem access and disk export are disabled on remote hosts (pass --allow-remote-browse on trusted LANs)'],
   [/.*会话(?:不存在|已过期|已失效).*$/, () => 'Session not found or expired; please reopen the dataset'],
   [/.*未识别到受?支持的数据集.*$/, () => 'No supported robotics dataset format found at this path'],

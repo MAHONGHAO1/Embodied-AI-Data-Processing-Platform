@@ -295,6 +295,10 @@ def _configure_open_env(args: argparse.Namespace, chosen_port: int) -> None:
 
     os.environ["ROBODATA_WEB_HOST"] = args.host
     os.environ["ROBODATA_WEB_PORT"] = str(chosen_port)
+    if getattr(args, "app", False):
+        os.environ["ROBODATA_DESKTOP_APP"] = "1"
+    else:
+        os.environ.pop("ROBODATA_DESKTOP_APP", None)
     if args.allow_remote_browse:
         os.environ["ROBODATA_ALLOW_REMOTE_BROWSE"] = "1"
     else:
@@ -315,8 +319,33 @@ def _configure_open_env(args: argparse.Namespace, chosen_port: int) -> None:
         os.environ.pop("ROBODATA_STUDIO_OPEN_TARGET", None)
 
 
+def _build_open_cli_args(args: argparse.Namespace) -> list[str]:
+    out = ["open", "--host", str(args.host), "--port", str(args.port)]
+    if args.hf_repo:
+        out.extend(["--hf-repo", str(args.hf_repo)])
+    if args.no_browser:
+        out.append("--no-browser")
+    if getattr(args, "app", False):
+        out.append("--app")
+    if getattr(args, "notify_error", False):
+        out.append("--notify-error")
+    if args.allow_remote_browse:
+        out.append("--allow-remote-browse")
+    if args.target:
+        out.append(str(args.target))
+    return out
+
+
 def cmd_open(args: argparse.Namespace) -> int:
     from .config import ensure_clean_runtime_caches
+    from .studio.desktop_window import (
+        find_running_studio_port,
+        format_http_url,
+        notify_desktop_launch_error,
+        open_app_window,
+        run_desktop_app_server,
+        spawn_detached_open_process,
+    )
     from .studio.fs import (
         format_ssh_tunnel_hint,
         is_headless_or_ssh,
@@ -324,14 +353,31 @@ def cmd_open(args: argparse.Namespace) -> int:
         pick_available_port,
     )
 
+    app_mode = bool(getattr(args, "app", False))
+    detach_mode = bool(getattr(args, "detach", False))
+    notify_err = bool(getattr(args, "notify_error", False))
+    headless_ssh = is_headless_or_ssh()
+
+    if app_mode and not args.hf_repo and not args.target and is_loopback_host(args.host):
+        running_port = find_running_studio_port(args.host, args.port)
+        if running_port is not None:
+            reuse_url = format_http_url(args.host, running_port)
+            print(f"检测到本机已在运行 RoboData Studio（{reuse_url}），已直接复用并打开窗口。", flush=True)
+            if not args.no_browser and not headless_ssh:
+                open_app_window(reuse_url)
+            return 0
+
     try:
         import uvicorn
     except ModuleNotFoundError:
-        print(
-            '启动 RoboData Studio 网页工作台需要安装可选依赖，请执行：pip install "robodata-workbench[web]"（或 [all]）',
-            file=sys.stderr,
-        )
+        err_msg = '启动 RoboData Studio 网页工作台需要安装可选依赖，请执行：pip install "robodata-workbench[web]"（或 [all]）'
+        print(err_msg, file=sys.stderr)
+        if notify_err:
+            notify_desktop_launch_error(err_msg)
         return 1
+
+    if detach_mode and not headless_ssh:
+        return spawn_detached_open_process(_build_open_cli_args(args))
 
     chosen_port, shifted = pick_available_port(args.host, args.port)
     if shifted:
@@ -347,9 +393,7 @@ def cmd_open(args: argparse.Namespace) -> int:
         )
     _warn_stale_frontend_dist()
 
-    browser_host = "127.0.0.1" if args.host in {"0.0.0.0", "::", ""} else args.host
-    url = f"http://{browser_host}:{chosen_port}"
-    headless_ssh = is_headless_or_ssh()
+    url = format_http_url(args.host, chosen_port)
     print(f"RoboData Studio v{APP_VERSION} 已启动：{url}（监听 {args.host}:{chosen_port}）", flush=True)
     if headless_ssh:
         print(
@@ -361,6 +405,16 @@ def cmd_open(args: argparse.Namespace) -> int:
             "安全提示：--host 非本机回环时默认关闭目录浏览器（推荐改用 ssh -L，或在可信内网加 --allow-remote-browse）。",
             flush=True,
         )
+
+    if app_mode:
+        return run_desktop_app_server(
+            uvicorn,
+            host=args.host,
+            port=chosen_port,
+            url=url,
+            open_window=(not args.no_browser and not headless_ssh),
+        )
+
     if not args.no_browser and not headless_ssh:
         threading.Timer(0.9, lambda: webbrowser.open(url)).start()
     uvicorn.run("robodata.web:app", host=args.host, port=chosen_port, reload=False)

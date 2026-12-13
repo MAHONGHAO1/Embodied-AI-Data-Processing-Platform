@@ -18,6 +18,7 @@ export function useStudioBootstrap(opts: {
   setDefaultExportRoot: Dispatch<SetStateAction<string>>;
   setAppVersion: Dispatch<SetStateAction<string>>;
   setBrowseEnabled: Dispatch<SetStateAction<boolean>>;
+  setDesktopApp?: Dispatch<SetStateAction<boolean>>;
   setOsFamily: Dispatch<SetStateAction<'windows' | 'macos' | 'linux'>>;
   setGlobalSettings: Dispatch<SetStateAction<StudioSettings | null>>;
   setUiMode: Dispatch<SetStateAction<StudioUiMode>>;
@@ -30,6 +31,7 @@ export function useStudioBootstrap(opts: {
     setDefaultExportRoot,
     setAppVersion,
     setBrowseEnabled,
+    setDesktopApp,
     setOsFamily,
     setGlobalSettings,
     setUiMode,
@@ -44,6 +46,7 @@ export function useStudioBootstrap(opts: {
         if (h.default_export_root && !settingsLoadedRef.current) setDefaultExportRoot(h.default_export_root);
         if (h.version) setAppVersion(h.version);
         if (typeof h.browse_enabled === 'boolean') setBrowseEnabled(h.browse_enabled);
+        if (typeof h.desktop_app === 'boolean') setDesktopApp?.(h.desktop_app);
         if (h.os_family) setOsFamily(h.os_family);
         if (h.initial_open) {
           if (h.initial_open.kind === 'demo') void handleOpenDataset({ kind: 'demo' });
@@ -65,7 +68,7 @@ export function useStudioBootstrap(opts: {
         }
       })
       .catch((err) => console.warn('[Studio] Initial settings load failed:', err));
-  }, [handleOpenDataset, hadSavedUiModeRef, setAppVersion, setBrowseEnabled, setDefaultExportRoot, setGlobalSettings, setOsFamily, setUiMode]);
+  }, [handleOpenDataset, hadSavedUiModeRef, setAppVersion, setBrowseEnabled, setDefaultExportRoot, setDesktopApp, setGlobalSettings, setOsFamily, setUiMode]);
 }
 
 interface UseRecipeHandoffAndSegmentsOptions {

@@ -338,6 +338,7 @@ export interface StudioHealthResponse {
   os_family?: 'windows' | 'macos' | 'linux';
   host_scope?: 'loopback' | 'remote';
   browse_enabled?: boolean;
+  desktop_app?: boolean;
   initial_open: { kind: 'local' | 'hf_repo' | 'demo'; target: string } | null;
   default_export_root: string;
 }

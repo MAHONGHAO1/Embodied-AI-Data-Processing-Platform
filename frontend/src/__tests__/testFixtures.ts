@@ -252,8 +252,8 @@ export function stubDefaultStudioFetch(mockSession: StudioSessionSnapshot) {
       if (url.endsWith('/api/studio/health')) {
         return jsonResp({
           ok: true,
-          version: '2.4.1',
-          rule_version: '2.4.1',
+          version: '2.4.2',
+          rule_version: '2.4.2',
           studio: 'v1',
           initial_open: null,
           default_export_root: '/tmp/exports',

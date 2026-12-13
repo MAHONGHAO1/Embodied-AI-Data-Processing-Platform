@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { studioApi } from './studio/api';
 import { I18nProvider, useI18n } from './studio/i18n';
+import { DesktopStoppedOverlay } from './studio/components/DesktopStoppedOverlay';
 import { ProWorkbenchShell } from './studio/components/ProWorkbenchShell';
 import { StudioGlobalNoticeBar } from './studio/components/RecipeHandoffPopover';
 import { EMPTY_CUSTOM_RULES, computeActiveCustomRulesCount } from './studio/components/SettingsCustomRulesTab';
@@ -22,6 +23,7 @@ import {
 } from './studio/quality';
 import type { FormatProbe, StudioSettings } from './studio/types';
 import { useCurationSession } from './studio/useCurationSession';
+import { useDesktopLifecycle } from './studio/useDesktopLifecycle';
 import { useStudioBootstrap } from './studio/useRecipeHandoff';
 import { useStudioShortcuts } from './studio/useStudioShortcuts';
 
@@ -76,20 +78,13 @@ function StudioWorkbench() {
   const [conflictDismissedFor, setConflictDismissedFor] = useState<string | null>(null);
   const [globalSettings, setGlobalSettings] = useState<StudioSettings | null>(null);
   const [defaultExportRoot, setDefaultExportRoot] = useState<string>('~/.cache/robodata/exports');
-  const [appVersion, setAppVersion] = useState<string>('2.4.0');
+  const [appVersion, setAppVersion] = useState<string>('2.4.2');
   const [browseEnabled, setBrowseEnabled] = useState<boolean>(true);
   const [osFamily, setOsFamily] = useState<'windows' | 'macos' | 'linux'>('linux');
   const [toast, setToast] = useState<string>('');
 
-  const openMergeModal = useCallback(() => {
-    setMergeMounted(true);
-    setMergeModal(true);
-  }, []);
-
-  const openBatchModal = useCallback(() => {
-    setBatchMounted(true);
-    setBatchModal(true);
-  }, []);
+  const openMergeModal = useCallback(() => { setMergeMounted(true); setMergeModal(true); }, []);
+  const openBatchModal = useCallback(() => { setBatchMounted(true); setBatchModal(true); }, []);
 
   const switchUiMode = useCallback((next: StudioUiMode) => {
     setUiMode(next);
@@ -117,10 +112,8 @@ function StudioWorkbench() {
     setMappingModal(true);
   }, []);
 
-  const onDatasetOpened = useCallback(() => {
-    setOpenModal(false);
-    setMappingModal(false);
-  }, []);
+  const onDatasetOpened = useCallback(() => { setOpenModal(false); setMappingModal(false); }, []);
+  const desktop = useDesktopLifecycle(showToast, tr);
 
   const cur = useCurationSession({
     tr,
@@ -139,13 +132,14 @@ function StudioWorkbench() {
     setDefaultExportRoot,
     setAppVersion,
     setBrowseEnabled,
+    setDesktopApp: desktop.setDesktopApp,
     setOsFamily,
     setGlobalSettings,
     setUiMode,
   });
 
   useStudioShortcuts({
-    enabled: Boolean(session && !openModal && !exportModal && !mappingModal && !mergeModal && !batchModal && !catalogModal && !vlmModal && !relabelModal && !settingsModal),
+    enabled: Boolean(session && !desktop.hasQuit && !openModal && !exportModal && !mappingModal && !mergeModal && !batchModal && !catalogModal && !vlmModal && !relabelModal && !settingsModal),
     uiMode,
     wizardStep,
     reviewSubView,
@@ -251,6 +245,9 @@ function StudioWorkbench() {
           onSaveSidecar={cur.handleSaveRecipeSidecar}
           onImportRecipe={cur.handleImportRecipe}
           onDownloadRecipe={cur.handleDownloadRecipe}
+          desktopApp={desktop.desktopApp}
+          quittingDesktop={desktop.quitting}
+          onQuitDesktopApp={() => void desktop.quitDesktopApp()}
         />
       ) : (
         <TopBar
@@ -281,6 +278,9 @@ function StudioWorkbench() {
           onSaveSidecar={cur.handleSaveRecipeSidecar}
           onImportRecipe={cur.handleImportRecipe}
           onDownloadRecipe={cur.handleDownloadRecipe}
+          desktopApp={desktop.desktopApp}
+          quittingDesktop={desktop.quitting}
+          onQuitDesktopApp={() => void desktop.quitDesktopApp()}
         />
       )}
 
@@ -566,6 +566,7 @@ function StudioWorkbench() {
           showToast(tr(`已将 ${segs.length} 段子任务应用到轨迹 #${epIdx}（可 Ctrl+Z 撤销）`, `Applied ${segs.length} segments to ep #${epIdx} (Ctrl+Z to undo)`));
         }}
       />
+      <DesktopStoppedOverlay visible={desktop.hasQuit} />
     </div>
   );
 }

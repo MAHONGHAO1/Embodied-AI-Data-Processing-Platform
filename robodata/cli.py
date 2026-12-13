@@ -118,6 +118,21 @@ def _add_ops_and_studio_parsers(sub: argparse._SubParsersAction) -> None:
     open_cmd.add_argument("--port", type=int, default=8765, help="监听端口（默认 8765，占用时自动顺延）")
     open_cmd.add_argument("--no-browser", action="store_true", help="仅启动服务，不自动弹出浏览器")
     open_cmd.add_argument(
+        "--app",
+        action="store_true",
+        help="以无地址栏独立桌面应用窗口打开（支持单实例复用与关闭窗口 15 秒自动干净退出）",
+    )
+    open_cmd.add_argument(
+        "--detach",
+        action="store_true",
+        help="脱离当前控制台窗口在后台无黑框运行（供桌面快捷启动器使用）",
+    )
+    open_cmd.add_argument(
+        "--notify-error",
+        action="store_true",
+        help="无控制台模式下若启动异常则记录日志并弹出系统提示框",
+    )
+    open_cmd.add_argument(
         "--allow-remote-browse",
         action="store_true",
         help="配合 --host 0.0.0.0 显式允许局域网目录浏览（仅建议可信内网使用；公网/远程推荐 ssh -L）",
@@ -169,20 +184,45 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv=None):
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    notify_on_crash = "--notify-error" in raw_argv
+    if sys.stdout is None or sys.stderr is None:
+        from .studio.desktop_window import ensure_gui_stdio_streams
+
+        ensure_gui_stdio_streams()
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8")
     parser = _build_parser()
-    args = parser.parse_args(argv)
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exc:
+        code = int(exc.code) if isinstance(exc.code, int) else (0 if exc.code is None else 1)
+        if notify_on_crash and code != 0:
+            from .studio.desktop_window import notify_desktop_launch_error
+
+            notify_desktop_launch_error(f"命令行启动参数无效（退出码 {code}）：{' '.join(raw_argv)}")
+        raise
     try:
         handler = COMMAND_HANDLERS.get(args.command)
         return handler(args) if handler is not None else 0
+    except SystemExit as exc:
+        code = int(exc.code) if isinstance(exc.code, int) else (0 if exc.code is None else 1)
+        if getattr(args, "notify_error", False) and code != 0:
+            from .studio.desktop_window import notify_desktop_launch_error
+
+            notify_desktop_launch_error(f"后台服务异常退出（退出码 {code}）")
+        return code
     except Exception as exc:
         from .adapters import UnsupportedSource
         from .errors import explain_error
 
         message = str(exc) if isinstance(exc, UnsupportedSource) else explain_error(exc, context="执行命令")
         print(message, file=sys.stderr)
+        if getattr(args, "notify_error", False):
+            from .studio.desktop_window import notify_desktop_launch_error
+
+            notify_desktop_launch_error(message)
         return 3 if isinstance(exc, UnsupportedSource) else 1
 
 

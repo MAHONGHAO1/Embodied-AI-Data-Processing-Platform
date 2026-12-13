@@ -400,6 +400,18 @@ export const studioApi = {
     requestJson<DesktopShortcutResponse>('/api/studio/desktop-shortcut', {
       method: 'POST',
     }),
+
+  desktopHeartbeat: (payload: { client_id: string; event: 'ping' | 'closing' }) =>
+    requestJson<{ ok: boolean; active_clients: number; desktop_app: boolean }>('/api/studio/desktop/heartbeat', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  desktopShutdown: () =>
+    requestJson<{ ok: boolean; shutting_down: boolean }>('/api/studio/desktop/shutdown', {
+      method: 'POST',
+      body: JSON.stringify({ confirm: true }),
+    }),
 };
 
 export function subscribeSessionEvents(

@@ -21,6 +21,7 @@ import requests
 
 from ..config import APP_VERSION, RULE_VERSION
 from ..errors import explain_error
+from .desktop_window import get_desktop_lifecycle, is_desktop_app_mode
 from .engine import NeedsMappingError, get_studio_manager
 from .formats import MissingFormatDependencyError
 from .fs import (
@@ -50,10 +51,14 @@ __all__ = [
 
 
 @router.get("/health")
-def studio_health():
+def studio_health(wakeup: bool = False):
     initial_kind = os.getenv("ROBODATA_STUDIO_OPEN_KIND", "").strip() or None
     initial_target = os.getenv("ROBODATA_STUDIO_OPEN_TARGET", "").strip() or None
     bind_host = os.getenv("ROBODATA_WEB_HOST", "127.0.0.1").strip() or "127.0.0.1"
+    loopback = is_loopback_host(bind_host)
+    lifecycle = get_desktop_lifecycle()
+    if wakeup and loopback:
+        lifecycle.touch_wakeup()
     browse_ok = is_remote_browse_allowed()
     safe_initial = (
         {"kind": initial_kind, "target": (Path(initial_target).name if (initial_kind == "local" and initial_target and not browse_ok) else initial_target)}
@@ -66,8 +71,10 @@ def studio_health():
         "rule_version": RULE_VERSION,
         "studio": "v1",
         "os_family": detect_os_family(),
-        "host_scope": "loopback" if is_loopback_host(bind_host) else "remote",
+        "host_scope": "loopback" if loopback else "remote",
         "browse_enabled": browse_ok,
+        "desktop_app": is_desktop_app_mode(),
+        "shutting_down": lifecycle.is_shutting_down(),
         "initial_open": safe_initial,
         "default_export_root": resolve_default_export_root() if browse_ok else "",
     }
@@ -124,10 +131,7 @@ async def open_studio_folder(request: OpenFolderRequest):
 @router.get("/fs/browse")
 def browse_fs(path: str | None = None, include_files: bool = True, show_hidden: bool = False):
     if not is_remote_browse_allowed():
-        raise HTTPException(
-            status_code=403,
-            detail="远程监听模式（--host 0.0.0.0）默认关闭服务端目录浏览以保护隐私。推荐改用 ssh -L 端口转发，或在可信内网启动时显式添加 --allow-remote-browse。",
-        )
+        raise HTTPException(status_code=403, detail="远程监听模式（--host 0.0.0.0）默认关闭服务端目录浏览以保护隐私。推荐改用 ssh -L 端口转发，或在可信内网启动时显式添加 --allow-remote-browse。")
     try:
         return browse_directory(path, include_files=include_files, show_hidden=show_hidden)
     except FileNotFoundError as exc:
@@ -141,10 +145,7 @@ def browse_fs(path: str | None = None, include_files: bool = True, show_hidden: 
 @router.get("/fs/discover")
 async def discover_fs_datasets(path: str, max_depth: int = 4, max_results: int = 300):
     if not is_remote_browse_allowed():
-        raise HTTPException(
-            status_code=403,
-            detail="远程监听模式（--host 0.0.0.0）默认关闭服务端目录扫描以保护隐私。",
-        )
+        raise HTTPException(status_code=403, detail="远程监听模式（--host 0.0.0.0）默认关闭服务端目录扫描以保护隐私。")
     try:
         return await asyncio.to_thread(discover_datasets, path, max_depth=max_depth, max_results=max_results)
     except FileNotFoundError as exc:
@@ -296,9 +297,13 @@ async def stream_session_events(session_id: str):
             yield f"event: sync\ndata: {sync_payload}\n\n"
             _, queue = sub
             while True:
+                if get_desktop_lifecycle().is_shutting_down():
+                    break
                 try:
-                    event_type, payload_obj = await asyncio.wait_for(queue.get(), timeout=15.0)
+                    event_type, payload_obj = await asyncio.wait_for(queue.get(), timeout=2.0)
                 except asyncio.TimeoutError:
+                    if get_desktop_lifecycle().is_shutting_down():
+                        break
                     with session._lock:
                         is_done = session.deep_scan_status == "completed"
                     if is_done:
@@ -501,19 +506,20 @@ async def export_dataset(session_id: str, request: ExportRequest):
         out_path = (Path(resolve_default_export_root()) / stamp).resolve()
 
     try:
-        return await asyncio.to_thread(
-            manager.export_session,
-            session_id,
-            output_dir=out_path,
-            mode=request.mode,
-            subtask_mode=request.subtask_mode,
-            min_frames=request.min_frames,
-            skip_short=request.skip_short,
-            val_ratio=request.val_ratio,
-            accel_mode=request.accel_mode,
-            video_preset=request.video_preset,
-            video_crf=request.video_crf,
-        )
+        with get_desktop_lifecycle().busy_job_guard():
+            return await asyncio.to_thread(
+                manager.export_session,
+                session_id,
+                output_dir=out_path,
+                mode=request.mode,
+                subtask_mode=request.subtask_mode,
+                min_frames=request.min_frames,
+                skip_short=request.skip_short,
+                val_ratio=request.val_ratio,
+                accel_mode=request.accel_mode,
+                video_preset=request.video_preset,
+                video_crf=request.video_crf,
+            )
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=explain_error(exc)) from exc
     except (ValueError, OSError, RuntimeError, av.error.FFmpegError, pa.ArrowException) as exc:
@@ -563,19 +569,20 @@ async def run_merge_endpoint(request: MergeRunRequest):
     try:
         remaps = {int(k): v for k, v in (request.camera_remaps or {}).items()}
         t_ov = {int(k): v for k, v in (request.task_overrides or {}).items()}
-        return await asyncio.to_thread(
-            merge_lerobot_datasets,
-            request.sources,
-            output_dir=out_path,
-            mode=request.mode,
-            camera_remaps=remaps,
-            task_overrides=t_ov,
-            min_frames=request.min_frames,
-            skip_short=request.skip_short,
-            val_ratio=request.val_ratio,
-            target_width=request.target_width,
-            target_height=request.target_height,
-        )
+        with get_desktop_lifecycle().busy_job_guard():
+            return await asyncio.to_thread(
+                merge_lerobot_datasets,
+                request.sources,
+                output_dir=out_path,
+                mode=request.mode,
+                camera_remaps=remaps,
+                task_overrides=t_ov,
+                min_frames=request.min_frames,
+                skip_short=request.skip_short,
+                val_ratio=request.val_ratio,
+                target_width=request.target_width,
+                target_height=request.target_height,
+            )
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=explain_error(exc)) from exc
     except PermissionError as exc:

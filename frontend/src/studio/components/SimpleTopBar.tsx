@@ -1,4 +1,4 @@
-import { Check, Moon, Settings, SlidersHorizontal, Sun, Zap } from 'lucide-react';
+import { Check, Moon, Power, Settings, SlidersHorizontal, Sun, Zap } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { cn } from '../../lib/utils';
 import { useI18n } from '../i18n';
@@ -24,6 +24,9 @@ interface SimpleTopBarProps {
   onSaveSidecar?: () => Promise<void>;
   onImportRecipe?: (raw: unknown) => Promise<boolean | void>;
   onDownloadRecipe?: () => void;
+  desktopApp?: boolean;
+  quittingDesktop?: boolean;
+  onQuitDesktopApp?: () => void;
 }
 
 interface StepDef {
@@ -61,6 +64,9 @@ export function SimpleTopBar({
   onSaveSidecar,
   onImportRecipe,
   onDownloadRecipe,
+  desktopApp,
+  quittingDesktop,
+  onQuitDesktopApp,
 }: SimpleTopBarProps) {
   const { lang, toggleLang, t } = useI18n();
   const summary = session?.summary;
@@ -233,6 +239,21 @@ export function SimpleTopBar({
               aria-label={t('全局设置', 'Settings')}
             >
               <Settings className="h-4 w-4" />
+            </Button>
+          )}
+
+          {desktopApp && onQuitDesktopApp && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={quittingDesktop}
+              onClick={onQuitDesktopApp}
+              title={t('安全停止后台服务并关闭软件', 'Safely stop background server and quit')}
+              aria-label={t('退出软件', 'Quit')}
+              className="h-8 gap-1.5 border-rose-500/30 px-2.5 text-xs text-rose-600 hover:bg-rose-500/10 dark:text-rose-400"
+            >
+              <Power className="h-3.5 w-3.5" />
+              <span>{quittingDesktop ? t('退出中…', 'Quitting…') : t('退出软件', 'Quit')}</span>
             </Button>
           )}
         </div>

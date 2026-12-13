@@ -80,17 +80,24 @@ def _resolve_desktop_dir(target_dir: str | Path | None = None) -> Path:
 
 
 def _resolve_robodata_command(port: int) -> tuple[str, str]:
-    """Return (executable, args_string) preferring the active Python environment's binary."""
-    exe_dir = Path(sys.executable).resolve().parent
+    """Return (executable, args_string) preferring zero-console `pythonw.exe` on Windows."""
+    # Preserve venv symlink paths (do NOT `.resolve()`, which dereferences venv python to base CPython).
+    py_exe = Path(os.path.abspath(sys.executable))
+    exe_dir = py_exe.parent
+    app_args = f"open --port {port} --app --notify-error"
+    if sys.platform == "win32":
+        pythonw = exe_dir / "pythonw.exe"
+        if pythonw.is_file():
+            return str(pythonw), f"-m robodata {app_args}"
     names = ("robodata.exe", "robodata.cmd", "robodata") if sys.platform == "win32" else ("robodata",)
     for name in names:
         sibling = exe_dir / name
         if sibling.is_file():
-            return str(sibling.resolve()), f"open --port {port}"
+            return str(sibling), app_args
     which_bin = shutil.which("robodata")
     if which_bin:
-        return str(Path(which_bin).resolve()), f"open --port {port}"
-    return str(Path(sys.executable).resolve()), f"-m robodata open --port {port}"
+        return os.path.abspath(which_bin), app_args
+    return str(py_exe), f"-m robodata {app_args}"
 
 
 def _escape_desktop_exec_arg(raw: str) -> str:
@@ -111,22 +118,29 @@ def _is_running_same_script(candidate: Path) -> bool:
 
 def _create_windows_shortcut(desktop: Path, exe_path: str, args_str: str) -> dict[str, Any]:
     safe_bat_exe = exe_path.replace("%", "%%")
-    bat_content = (
-        "@echo off\r\n"
-        "setlocal EnableExtensions\r\n"
-        "chcp 65001 >nul\r\n"
-        "title RoboData Studio 本地数据质检工作台\r\n"
-        "echo ======================================================\r\n"
-        "echo   正在启动 RoboData Studio 网页工作台（请勿关闭本窗口）\r\n"
-        "echo   浏览器将自动打开；用完后直接关闭本窗口即可退出。\r\n"
-        "echo ======================================================\r\n"
-        f"call \"{safe_bat_exe}\" {args_str}\r\n"
-        "if errorlevel 1 (\r\n"
-        "  echo.\r\n"
-        "  echo 启动遇到问题，请截图发给技术负责人。\r\n"
-        "  pause\r\n"
-        ")\r\n"
-    )
+    is_pythonw = exe_path.lower().endswith("pythonw.exe")
+    if is_pythonw:
+        bat_content = (
+            "@echo off\r\n"
+            "setlocal EnableExtensions\r\n"
+            "chcp 65001 >nul\r\n"
+            f"start \"\" \"{safe_bat_exe}\" {args_str}\r\n"
+            "exit /b 0\r\n"
+        )
+        lnk_args = args_str
+    else:
+        bat_content = (
+            "@echo off\r\n"
+            "setlocal EnableExtensions\r\n"
+            "chcp 65001 >nul\r\n"
+            f"call \"{safe_bat_exe}\" {args_str} --detach\r\n"
+            "if errorlevel 1 (\r\n"
+            "  echo.\r\n"
+            "  echo 启动遇到问题，请截图发给技术负责人。\r\n"
+            "  pause\r\n"
+            ")\r\n"
+        )
+        lnk_args = f"{args_str} --detach"
     # Store internal runner in runtime_home so Desktop stays clean (1 icon) and never self-overwrites!
     helper_dir = runtime_home() / "launchers"
     helper_dir.mkdir(parents=True, exist_ok=True)
@@ -139,15 +153,18 @@ def _create_windows_shortcut(desktop: Path, exe_path: str, args_str: str) -> dic
         ps_script = (
             "$ws = New-Object -ComObject WScript.Shell; "
             "$s = $ws.CreateShortcut($env:ROBODATA_LNK_PATH); "
-            "$s.TargetPath = $env:ROBODATA_BAT_PATH; "
+            "$s.TargetPath = $env:ROBODATA_TARGET_EXE; "
+            "$s.Arguments = $env:ROBODATA_TARGET_ARGS; "
             "$s.WorkingDirectory = $env:ROBODATA_WORK_DIR; "
+            "$s.WindowStyle = 7; "
             "$s.Description = 'RoboData Studio Embodied AI Data Workbench'; "
             "$s.Save()"
         )
         ps_env = {
             **os.environ,
             "ROBODATA_LNK_PATH": str(lnk_path),
-            "ROBODATA_BAT_PATH": str(bat_path),
+            "ROBODATA_TARGET_EXE": str(exe_path),
+            "ROBODATA_TARGET_ARGS": str(lnk_args),
             "ROBODATA_WORK_DIR": str(desktop),
         }
         try:
@@ -206,10 +223,7 @@ def create_desktop_shortcut(
             "#!/usr/bin/env bash\n"
             "cd \"$HOME\" || true\n"
             "export PATH=\"$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH\"\n"
-            "echo '======================================================'\n"
-            "echo '  Starting RoboData Studio Workbench...'\n"
-            "echo '======================================================'\n"
-            f"'{safe_sh_exe}' {args_str}\n"
+            f"'{safe_sh_exe}' {args_str} --detach\n"
             "rc=$?\n"
             "if [ $rc -ne 0 ]; then\n"
             "  echo ''\n"
@@ -236,7 +250,7 @@ def create_desktop_shortcut(
         "Name=RoboData Studio\n"
         "Comment=Local Embodied AI Data QC & Refinery Workbench\n"
         f"Exec=\"{escaped_exe}\" {args_str}\n"
-        "Terminal=true\n"
+        "Terminal=false\n"
         "Categories=Development;Science;\n"
     )
     desk_path.write_bytes(content.encode("utf-8"))

@@ -1,0 +1,384 @@
+"""Automated acceptance & red-team regression tests for RoboData v2.4.2 chromeless desktop app mode."""
+
+from __future__ import annotations
+
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import json
+import os
+from pathlib import Path
+import sys
+import threading
+import time
+from typing import Any
+
+from fastapi.testclient import TestClient
+import pytest
+
+from robodata.cli import main as cli_main
+from robodata.studio import desktop_launcher, desktop_lifecycle, desktop_window
+from robodata.studio.desktop_window import (
+    DesktopLifecycleController,
+    cancel_active_studio_work,
+    clear_desktop_instance,
+    ensure_gui_stdio_streams,
+    find_chromium_app_binary,
+    find_running_studio_port,
+    format_http_url,
+    notify_desktop_launch_error,
+    open_app_window,
+    probe_existing_studio_instance,
+    record_desktop_instance,
+    require_loopback_desktop_control,
+    run_desktop_app_server,
+    spawn_detached_open_process,
+    wait_and_open_window,
+)
+from robodata.studio.engine import get_studio_manager
+from robodata.web import create_app
+
+
+def test_chromium_app_window_launch_and_fast_browser_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Criterion 1: Launches Edge/Chrome with `--app=<url>`, or falls back to default browser in < 2s."""
+    launched_cmds: list[list[str]] = []
+    fallback_urls: list[str] = []
+
+    class DummyProc:
+        pid = 4242
+
+    monkeypatch.setattr(
+        desktop_window.subprocess,
+        "Popen",
+        lambda cmd, **_kw: (launched_cmds.append(list(cmd)), DummyProc())[1],
+    )
+    monkeypatch.setattr(desktop_window.webbrowser, "open", lambda u: (fallback_urls.append(u), True)[1])
+
+    fake_edge = tmp_path / "msedge.exe"
+    fake_edge.write_bytes(b"MZ")
+    monkeypatch.delenv("ROBODATA_FORCE_BROWSER_FALLBACK", raising=False)
+    monkeypatch.setattr(desktop_window, "find_chromium_app_binary", lambda *_a, **_kw: ("edge", str(fake_edge)))
+
+    res_app = open_app_window("http://127.0.0.1:8765")
+    assert res_app["mode"] == "app_window"
+    assert res_app["browser"] == "edge"
+    assert launched_cmds == [[str(fake_edge), "--app=http://127.0.0.1:8765"]]
+    assert fallback_urls == []
+
+    # Simulate Safari-only Mac / Firefox-only Linux (no Chromium binary installed)
+    monkeypatch.setattr(desktop_window, "find_chromium_app_binary", find_chromium_app_binary)
+    monkeypatch.setenv("ROBODATA_FORCE_BROWSER_FALLBACK", "1")
+    assert find_chromium_app_binary("darwin") is None
+    assert find_chromium_app_binary("linux") is None
+
+    t0 = time.perf_counter()
+    res_fb = open_app_window("http://127.0.0.1:8765")
+    elapsed = time.perf_counter() - t0
+    assert elapsed < 2.0
+    assert res_fb["mode"] == "browser_fallback"
+    assert fallback_urls == ["http://127.0.0.1:8765"]
+
+    # Platform candidate scanners & IPv6 URL helper
+    monkeypatch.delenv("ROBODATA_FORCE_BROWSER_FALLBACK", raising=False)
+    monkeypatch.setattr(desktop_window.shutil, "which", lambda name: f"/usr/bin/{name}" if name == "chromium" else None)
+    assert find_chromium_app_binary("linux") == ("chromium", "/usr/bin/chromium")
+    assert format_http_url("::1", 8765) == "http://[::1]:8765"
+    assert format_http_url("0.0.0.0", 8765) == "http://127.0.0.1:8765"
+
+
+def test_gui_stdio_redirection_rotation_and_uvicorn_system_exit_notify(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Criterion 2 & Red-Team #2/#7: None stdio redirection, log rotation, and Uvicorn SystemExit(1) alert logging."""
+    monkeypatch.setenv("ROBODATA_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("ROBODATA_NO_GUI_DIALOG", "1")
+
+    log_dir = tmp_path / "home" / "logs"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    big_log = log_dir / "desktop_app.log"
+    big_log.write_bytes(b"x" * (2 * 1024 * 1024 + 64))
+
+    orig_out, orig_err = sys.stdout, sys.stderr
+    try:
+        monkeypatch.setattr(sys, "stdout", None)
+        monkeypatch.setattr(sys, "stderr", None)
+        out_path = ensure_gui_stdio_streams()
+        assert out_path == big_log
+        assert (log_dir / "desktop_app.log.1").is_file()
+        assert sys.stdout is not None and sys.stderr is not None
+        print("pythonw safe output line")
+        sys.stdout.flush()
+    finally:
+        desktop_window._close_gui_log_handle()
+        monkeypatch.setattr(sys, "stdout", orig_out)
+        monkeypatch.setattr(sys, "stderr", orig_err)
+
+    assert "pythonw safe output line" in big_log.read_text(encoding="utf-8")
+
+    err_file = notify_desktop_launch_error("模拟后台端口初始化异常")
+    assert err_file.is_file()
+    assert "模拟后台端口初始化异常" in err_file.read_text(encoding="utf-8")
+
+    # Uvicorn startup bind failure raises SystemExit(1) (`BaseException`); must convert & trigger `--notify-error`!
+    class FailingUvicorn:
+        class Config:
+            def __init__(self, *_a: Any, **_kw: Any) -> None:
+                pass
+
+        class Server:
+            should_exit = False
+
+            def __init__(self, _cfg: Any) -> None:
+                pass
+
+            def run(self) -> None:
+                raise SystemExit(1)
+
+    with pytest.raises(RuntimeError, match="异常退出"):
+        run_desktop_app_server(FailingUvicorn, host="127.0.0.1", port=19876, url="http://127.0.0.1:19876", open_window=False)
+
+    monkeypatch.setattr(
+        "robodata.cli_handlers.cmd_open",
+        lambda _args: (_ for _ in ()).throw(SystemExit(1)),
+    )
+    monkeypatch.setitem(cli_main.__globals__["COMMAND_HANDLERS"], "open", lambda _a: (_ for _ in ()).throw(SystemExit(1)))
+    err_file.unlink(missing_ok=True)
+    rc = cli_main(["open", "--app", "--notify-error"])
+    assert rc == 1
+    assert err_file.is_file()
+    assert "异常退出" in err_file.read_text(encoding="utf-8")
+
+
+def test_single_instance_reuse_dying_server_guard_and_dead_port_suppression(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Criterion 3 & Red-Team #2/#5: Reuses healthy RoboData in < 1s, skips dying/foreign ports, and protects PID file."""
+    monkeypatch.setenv("ROBODATA_HOME", str(tmp_path / "home"))
+    state = {"shutting_down": False, "wakeups": 0}
+
+    class RoboHandler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802
+            if "wakeup=true" in self.path:
+                state["wakeups"] += 1
+            body = json.dumps({
+                "ok": True,
+                "studio": "v1",
+                "version": "2.4.2",
+                "shutting_down": state["shutting_down"],
+            }).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_args: Any) -> None:
+            return
+
+    class ForeignHandler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802
+            body = json.dumps({"ok": True, "service": "jupyter"}).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_args: Any) -> None:
+            return
+
+    robo_srv = HTTPServer(("127.0.0.1", 0), RoboHandler)
+    foreign_srv = HTTPServer(("127.0.0.1", 0), ForeignHandler)
+    robo_port = robo_srv.server_address[1]
+    foreign_port = foreign_srv.server_address[1]
+    threading.Thread(target=robo_srv.serve_forever, daemon=True).start()
+    threading.Thread(target=foreign_srv.serve_forever, daemon=True).start()
+
+    opened_windows: list[str] = []
+    monkeypatch.setattr(desktop_window, "open_app_window", lambda url: (opened_windows.append(url), {"mode": "app_window"})[1])
+    monkeypatch.setattr(desktop_window, "is_loopback_host", lambda _h: True)
+
+    try:
+        assert probe_existing_studio_instance("127.0.0.1", robo_port) is True
+        assert probe_existing_studio_instance("127.0.0.1", foreign_port) is False
+
+        t0 = time.perf_counter()
+        rc = cli_main(["open", "--host", "127.0.0.1", "--port", str(robo_port), "--app"])
+        elapsed = time.perf_counter() - t0
+        assert rc == 0
+        assert elapsed < 1.0
+        assert opened_windows == [f"http://127.0.0.1:{robo_port}"]
+        assert state["wakeups"] >= 1
+
+        # Dying server (`shutting_down: True`) must NOT be falsely reused
+        state["shutting_down"] = True
+        assert probe_existing_studio_instance("127.0.0.1", robo_port, wakeup=True) is False
+        state["shutting_down"] = False
+
+        # PID-checked clear_desktop_instance must NOT delete another live PID's record
+        inst_path = tmp_path / "home" / "desktop_instance.json"
+        inst_path.parent.mkdir(parents=True, exist_ok=True)
+        inst_path.write_text(json.dumps({"host": "127.0.0.1", "port": robo_port, "pid": os.getpid() + 99999}), encoding="utf-8")
+        clear_desktop_instance(robo_port)
+        assert inst_path.is_file()
+        record_desktop_instance("127.0.0.1", robo_port)
+        assert find_running_studio_port("127.0.0.1", foreign_port) == robo_port
+        clear_desktop_instance(robo_port)
+        assert not inst_path.exists()
+
+        # wait_and_open_window on a dead/foreign port must NOT open a dead ERR_CONNECTION_REFUSED window!
+        opened_windows.clear()
+        wait_and_open_window("127.0.0.1", foreign_port, f"http://127.0.0.1:{foreign_port}", app_mode=True, max_wait_s=0.25)
+        time.sleep(0.35)
+        assert opened_windows == []
+    finally:
+        robo_srv.shutdown()
+        foreign_srv.shutdown()
+        robo_srv.server_close()
+        foreign_srv.server_close()
+
+
+def test_minimized_throttle_immunity_15s_close_watchdog_and_zombie_cancel(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Criterion 4 & Red-Team #1/#3/#6: 60s minimized throttle stays alive, 15s close quits via watchdog, sessions cancel."""
+    ctrl = DesktopLifecycleController()
+
+    class FakeUvicornServer:
+        should_exit = False
+
+    fake_srv = FakeUvicornServer()
+    ctrl.reset_for_server(fake_srv)
+
+    # 1. Non-app mode: never auto-shuts down
+    monkeypatch.delenv("ROBODATA_DESKTOP_APP", raising=False)
+    ctrl.record_heartbeat("tab-1", "ping", now_mono=10.0)
+    ctrl.record_heartbeat("tab-1", "closing", now_mono=12.0)
+    assert ctrl.should_auto_shutdown(now_mono=500.0, grace_seconds=15.0) is False
+
+    # 2. Minimized `--app` window throttled by Chromium to 1 ping per 60s (< 90s stale_client_seconds) -> STAYS ALIVE!
+    monkeypatch.setenv("ROBODATA_DESKTOP_APP", "1")
+    ctrl.reset_for_server(fake_srv)
+    ctrl.record_heartbeat("min-win", "ping", now_mono=100.0)
+    assert ctrl.should_auto_shutdown(now_mono=165.0, grace_seconds=15.0, stale_client_seconds=90.0) is False
+    # Truly dead unclosed tab after > 90s is evicted
+    assert ctrl.should_auto_shutdown(now_mono=195.0, grace_seconds=15.0, stale_client_seconds=90.0) is True
+
+    # 3. F5 refresh reconnects within 15s -> stays alive; active export job blocks shutdown
+    ctrl.reset_for_server(fake_srv)
+    ctrl.record_heartbeat("win-a", "ping", now_mono=200.0)
+    ctrl.record_heartbeat("win-a", "closing", now_mono=205.0)
+    ctrl.record_heartbeat("win-b", "ping", now_mono=206.0)
+    assert ctrl.should_auto_shutdown(now_mono=225.0, grace_seconds=15.0) is False
+    ctrl.record_heartbeat("win-b", "closing", now_mono=230.0)
+    with ctrl.busy_job_guard():
+        assert ctrl.should_auto_shutdown(now_mono=260.0, grace_seconds=15.0) is False
+
+    # 4. Real watchdog thread triggers clean shutdown + cancels active Studio sessions
+    mgr = get_studio_manager()
+    sess = mgr.open_dataset(kind="demo", start_deep_scan=False)
+    assert sess._cancelled is False
+
+    fake_srv2 = FakeUvicornServer()
+    ctrl.reset_for_server(fake_srv2)
+    ctrl.record_heartbeat("live-win", "ping")
+    ctrl.record_heartbeat("live-win", "closing")
+    ctrl.start_watchdog(grace_seconds=0.04, poll_interval=0.02)
+    deadline = time.monotonic() + 1.5
+    while not fake_srv2.should_exit and time.monotonic() < deadline:
+        time.sleep(0.03)
+    assert fake_srv2.should_exit is True
+    assert sess._cancelled is True
+    cancel_active_studio_work()
+
+
+def test_desktop_fastapi_endpoints_csrf_guards_and_zero_console_shortcuts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Criterion 2 & 5 & Red-Team #4: Required JSON body, Sec-Fetch-Site/Origin/Referer guards, and zero-console shortcuts."""
+    monkeypatch.setenv("ROBODATA_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("ROBODATA_WEB_HOST", "127.0.0.1")
+    monkeypatch.setenv("ROBODATA_DESKTOP_APP", "1")
+
+    # Direct unit verification of require_loopback_desktop_control branches
+    with pytest.raises(PermissionError):
+        require_loopback_desktop_control(sec_fetch_site="cross-site")
+    with pytest.raises(PermissionError):
+        require_loopback_desktop_control(origin="https://evil.example.com")
+    with pytest.raises(PermissionError):
+        require_loopback_desktop_control(referer="https://evil.example.com/attack")
+    with pytest.raises(PermissionError):
+        require_loopback_desktop_control(client_host="192.168.1.55")
+    require_loopback_desktop_control(origin="http://127.0.0.1:8765", sec_fetch_site="same-origin")
+
+    stopped_calls: list[bool] = []
+    monkeypatch.setattr(
+        desktop_lifecycle.get_desktop_lifecycle(),
+        "trigger_shutdown",
+        lambda: (stopped_calls.append(True), {"ok": True, "shutting_down": True})[1],
+    )
+
+    with TestClient(create_app()) as client:
+        health = client.get("/api/studio/health?wakeup=true").json()
+        assert health["desktop_app"] is True
+        assert health["shutting_down"] is False
+
+        # Empty-body Simple Request CSRF must be rejected (422) because JSON body is mandatory!
+        empty_post = client.post("/api/studio/desktop/shutdown")
+        assert empty_post.status_code == 422
+        assert stopped_calls == []
+
+        # Sec-Fetch-Site: cross-site must be rejected with 403 even without Origin header
+        sfs_csrf = client.post(
+            "/api/studio/desktop/shutdown",
+            json={"confirm": True},
+            headers={"Sec-Fetch-Site": "cross-site"},
+        )
+        assert sfs_csrf.status_code == 403
+        assert stopped_calls == []
+
+        # Same-origin loopback Quit succeeds
+        ok_quit = client.post(
+            "/api/studio/desktop/shutdown",
+            json={"confirm": True},
+            headers={"Origin": "http://127.0.0.1:8765"},
+        )
+        assert ok_quit.status_code == 200
+        assert ok_quit.json()["shutting_down"] is True
+        assert len(stopped_calls) == 1
+
+        # Remote bind host blocks desktop lifecycle control
+        monkeypatch.setenv("ROBODATA_WEB_HOST", "0.0.0.0")
+        remote_hb = client.post("/api/studio/desktop/heartbeat", json={"client_id": "ui-1", "event": "ping"})
+        assert remote_hb.status_code == 403
+
+    # Verify Windows `pythonw.exe` shortcut, macOS `--detach`, Linux `Terminal=false`, and detached spawner
+    fake_venv_scripts = tmp_path / "venv" / "Scripts"
+    fake_venv_scripts.mkdir(parents=True)
+    fake_py = fake_venv_scripts / "python.exe"
+    fake_pyw = fake_venv_scripts / "pythonw.exe"
+    fake_py.write_bytes(b"MZ")
+    fake_pyw.write_bytes(b"MZ")
+
+    monkeypatch.setattr(desktop_launcher.sys, "platform", "win32")
+    monkeypatch.setattr(desktop_launcher.sys, "executable", str(fake_py))
+    exe, args_str = desktop_launcher._resolve_robodata_command(8765)
+    assert exe == str(fake_pyw)
+    assert args_str == "-m robodata open --port 8765 --app --notify-error"
+
+    mac_desk = tmp_path / "MacDesktop"
+    monkeypatch.setattr(desktop_launcher.sys, "platform", "darwin")
+    res_mac = desktop_launcher.create_desktop_shortcut(target_dir=mac_desk, port=8765)
+    assert "--app --notify-error --detach" in Path(res_mac["shortcut_path"]).read_text(encoding="utf-8")
+
+    linux_desk = tmp_path / "LinuxDesktop"
+    monkeypatch.setattr(desktop_launcher.sys, "platform", "linux")
+    res_linux = desktop_launcher.create_desktop_shortcut(target_dir=linux_desk, port=8765)
+    desk_text = Path(res_linux["shortcut_path"]).read_text(encoding="utf-8")
+    assert "Terminal=false" in desk_text
+    assert "--app --notify-error" in desk_text
+
+    spawned: list[list[str]] = []
+    monkeypatch.setattr(desktop_window.sys, "platform", "win32")
+    monkeypatch.setattr(desktop_window.sys, "executable", str(fake_py))
+    monkeypatch.setattr(desktop_window.subprocess, "Popen", lambda cmd, **_kw: spawned.append(list(cmd)))
+    assert spawn_detached_open_process(["open", "--port", "8765", "--app", "--detach", "--notify-error"]) == 0
+    assert spawned == [[str(fake_pyw), "-m", "robodata", "open", "--port", "8765", "--app", "--notify-error"]]

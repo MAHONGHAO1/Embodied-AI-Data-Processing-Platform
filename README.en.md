@@ -11,7 +11,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Interactive Showcase](https://img.shields.io/badge/interactive-mahonghao1.github.io%2Frobodata-c43c1c.svg)](https://mahonghao1.github.io/robodata/)
 
-I built RoboData (`v2.4.1`) after losing too many imitation-learning runs to quiet teleoperation data bugs.
+I built RoboData (`v2.4.2`) after losing too many imitation-learning runs to quiet teleoperation data bugs.
 
 When you finish recording a few hundred real-robot episodes, a handful almost always hide frozen cameras, blurry frames, 1-frame sensor spikes, state–action lag, or half a minute of dead air before the arm moves. And when you merge two days of LeRobot logs, MP4 timestamp seams love to blow up training.
 
@@ -28,7 +28,7 @@ RoboData runs locally and **never modifies your source files**—it surfaces the
 uv tool install "robodata-workbench[all]"   # or: pipx install "robodata-workbench[all]"
 robodata open demo                          # open the bundled 2.16 MB real SO-101 sample offline
 robodata open /path/to/data                 # open your own folder read-only (source files untouched)
-robodata desktop-shortcut                   # optional: create a double-click desktop icon for non-CLI operators
+robodata desktop-shortcut                   # optional: zero-console desktop icon that opens a standalone app window
 ```
 
 <details>
@@ -51,7 +51,7 @@ robodata merge ./day1_am ./day2_pm -o ./merged_v3 \
 - `pip install robodata-workbench` — CLI quality gate only
 - `pip install "robodata-workbench[web]"` — CLI + browser workbench (no Node.js needed)
 - `pip install "robodata-workbench[formats]"` — pure-Python `h5py`, `mcap`, `mcap-ros2-support`
-- `launchers/` includes double-click launchers for Windows (`.bat`) and macOS (`.command`)
+- `launchers/` includes double-click launchers for Windows (`.bat`) and macOS (`.command`) that launch a chromeless standalone app window with zero console box and clean 15s auto-shutdown on close (also available via `robodata open --app`)
 - `pip install --upgrade --force-reinstall --no-cache-dir "robodata-workbench[all]"` — clean upgrade (keeps `exports/`)
 
 </details>
@@ -77,7 +77,7 @@ If you train ACT, Diffusion Policy, or VLA models, you have probably hit these f
 
 ---
 
-## 2. What `v2.4.1` actually does for you
+## 2. What `v2.4.2` actually does for you
 
 1. **Read 6 formats in pure Python + `1.94 s` 5,000-episode open**
    - Open RLDS without TensorFlow and ROS 1 `.bag` without ROS 1 (including sequential recovery of crashed unindexed bags). Dual-arm multi-topic ROS 2 `.mcap` aligns automatically to the primary camera clock.

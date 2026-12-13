@@ -11,7 +11,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![互动展示页](https://img.shields.io/badge/interactive-mahonghao1.github.io%2Frobodata-c43c1c.svg)](https://mahonghao1.github.io/robodata/)
 
-这是我被机器人遥操数据坑多了以后写的一个本地开源工具（当前版本 **`v2.4.1`**）。
+这是我被机器人遥操数据坑多了以后写的一个本地开源工具（当前版本 **`v2.4.2`**）。
 
 平时录完几百条真机轨迹，最怕里面偷偷混着几条相机冻帧、镜头糊片、传感器突然抽一下、状态和动作对不齐、或者开头结尾几十秒没动弹的废片；也怕把不同天采的 LeRobot 数据合到一起，一进训练就报时间戳错误。
 
@@ -28,7 +28,7 @@ RoboData 跑在你自己电脑上，**默认只读、绝不动源文件**——�
 uv tool install "robodata-workbench[all]"   # 或者：pipx install "robodata-workbench[all]"
 robodata open demo                          # 断网打开内置 2.16 MB 真实 SO-101 双摄小样本
 robodata open /path/to/data                 # 只读打开你自己的目录，绝不改原文件
-robodata desktop-shortcut                   # 可选：在桌面生成双击启动图标，外包/标注员免敲命令直接用
+robodata desktop-shortcut                   # 可选：在桌面生成无黑框快捷图标，双击即弹独立软件窗口（关窗自动退出）
 ```
 
 <details>
@@ -51,7 +51,7 @@ robodata merge ./day1_am ./day2_pm -o ./merged_v3 \
 - `pip install robodata-workbench` — 只要命令行质检
 - `pip install "robodata-workbench[web]"` — 命令行 + 浏览器工作台（不用装 Node.js）
 - `pip install "robodata-workbench[formats]"` — 加上纯 Python `h5py`、`mcap`、`mcap-ros2-support`
-- `launchers/` 目录里也放了 Windows（`.bat`）和 macOS（`.command`）的双击启动脚本，直接发给不懂命令行的数采同事就能跑
+- `launchers/` 目录里放了 Windows（`.bat`）和 macOS（`.command`）的双击启动脚本：首次双击保留可见进度装好环境后，后续双击直接无黑框弹出独立桌面软件窗口、关窗自动干净停机（终端也可随时跑 `robodata open --app`）
 - `pip install --upgrade --force-reinstall --no-cache-dir "robodata-workbench[all]"` — 干净升级（保留 `exports/`）
 
 </details>
@@ -77,7 +77,7 @@ robodata merge ./day1_am ./day2_pm -o ./merged_v3 \
 
 ---
 
-## 二、现在版本（`v2.4.1`）到底能帮你干什么？
+## 二、现在版本（`v2.4.2`）到底能帮你干什么？
 
 不堆大词，按你平时打开数据到导出的顺序讲清 5 件实事：
 
