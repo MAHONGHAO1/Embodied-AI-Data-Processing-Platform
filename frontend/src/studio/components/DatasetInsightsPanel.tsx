@@ -14,11 +14,13 @@ import {
 import { Button } from '../../components/ui/button';
 import { cn } from '../../lib/utils';
 import { useI18n } from '../i18n';
+import { translateBackendText } from '../i18n_messages';
 import type { DatasetInsights } from '../types';
 
 interface DatasetInsightsPanelProps {
   insights: DatasetInsights | null;
   loading: boolean;
+  error?: string | null;
   busy: boolean;
   onJumpEpisode: (episodeIndex: number) => void;
   onDropDuplicates: (episodeIndices: number[]) => Promise<void>;
@@ -35,14 +37,15 @@ function formatNum(val: number): string {
 export function DatasetInsightsPanel({
   insights,
   loading,
+  error = null,
   busy,
   onJumpEpisode,
   onDropDuplicates,
 }: DatasetInsightsPanelProps) {
-  const { t } = useI18n();
+  const { lang, t } = useI18n();
   const [showAllChannels, setShowAllChannels] = useState(false);
 
-  if (!insights && !loading) {
+  if (!insights && !loading && !error) {
     return null;
   }
 
@@ -62,7 +65,7 @@ export function DatasetInsightsPanel({
 
   return (
     <section
-      aria-label="数据集分布洞察"
+      aria-label={t('数据集分布洞察', 'Dataset Distribution Insights')}
       className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-4 shadow-2xs space-y-3.5"
     >
       {/* Header Row */}
@@ -102,6 +105,15 @@ export function DatasetInsightsPanel({
           </div>
         ) : null}
       </div>
+
+      {error && !insights && (
+        <div
+          role="alert"
+          className="rounded-lg border border-[var(--danger)]/30 bg-[var(--danger-soft)] px-3 py-2 text-xs text-[var(--danger)]"
+        >
+          {t(`分布洞察计算失败：${error}`, `Failed to load distribution insights: ${translateBackendText(error, lang)}`)}
+        </div>
+      )}
 
       {/* Actionable Alerts Strip (Only shown when real dataset-level anomalies exist) */}
       {insights && insights.alerts.length > 0 && (
@@ -160,9 +172,9 @@ export function DatasetInsightsPanel({
               ) : (
                 <div className="space-y-1.5">
                   {tasks.slice(0, 5).map((item) => (
-                    <div key={item.task} className="space-y-0.5" title={`${item.task}: ${item.episodes} eps / ${item.frames}f`}>
+                    <div key={item.task} className="space-y-0.5" title={`${translateBackendText(item.task, lang)}: ${item.episodes} eps / ${item.frames}f`}>
                       <div className="flex items-center justify-between gap-2 text-[11px]">
-                        <span className="truncate text-[var(--fg-secondary)]">{item.task}</span>
+                        <span className="truncate text-[var(--fg-secondary)]">{translateBackendText(item.task, lang)}</span>
                         <span className="shrink-0 font-mono text-[var(--fg-primary)]">
                           {t(`${item.episodes}条`, `${item.episodes} ep`)} ({item.pct}%)
                         </span>
@@ -313,7 +325,11 @@ export function DatasetInsightsPanel({
                             key={epIdx}
                             type="button"
                             onClick={() => onJumpEpisode(epIdx)}
-                            title={idxPos === 0 ? `点击查看 #${epIdx}（首条保留基准）` : `点击查看 #${epIdx}（疑似重复）`}
+                            title={
+                              idxPos === 0
+                                ? t(`点击查看 #${epIdx}（首条保留基准）`, `Inspect #${epIdx} (primary kept reference)`)
+                                : t(`点击查看 #${epIdx}（疑似重复）`, `Inspect #${epIdx} (suspected duplicate)`)
+                            }
                             className={cn(
                               'rounded border px-1.5 py-0.5 font-mono text-[11px] transition-colors cursor-pointer hover:border-indigo-400',
                               idxPos === 0

@@ -48,7 +48,7 @@ runs:
         path: .robodata-src
         ref: ${{ github.action_ref || 'main' }}
 
-    - uses: astral-sh/setup-uv@v6
+    - uses: astral-sh/setup-uv@v7
       with:
         enable-cache: true
         cache-dependency-glob: ".robodata-src/uv.lock"
@@ -71,7 +71,7 @@ runs:
         if [[ "$report_dir" != /* ]]; then report_dir="${{ github.workspace }}/$report_dir"; fi
         mkdir -p "$report_dir"
         echo "report-dir=$report_dir" >> "$GITHUB_OUTPUT"
-        args=(check --source "$ROBODATA_SOURCE" --output "$report_dir" --format "$ROBODATA_FORMAT")
+        args=(check --source "$ROBODATA_SOURCE" --output "$report_dir" --emit-contract "$report_dir" --format "$ROBODATA_FORMAT")
         if [[ -n "$ROBODATA_HF_REPO" ]]; then
           args+=(--hf-repo "$ROBODATA_HF_REPO")
         elif [[ -n "$ROBODATA_DATA_ROOT" ]]; then
@@ -85,5 +85,5 @@ runs:
         if [[ -n "$ROBODATA_MAX_EPISODES" ]]; then args+=(--max-episodes "$ROBODATA_MAX_EPISODES"); fi
         if [[ "$ROBODATA_SKIP_VIDEO" == "true" ]]; then args+=(--skip-video); fi
         if [[ "$ROBODATA_FAIL_ON_INCOMPLETE" == "true" ]]; then args+=(--fail-on-incomplete); fi
-        uv sync --locked --no-dev
-        uv run --locked --no-dev robodata "${args[@]}"
+        uv sync --locked --no-dev --extra formats
+        uv run --locked --no-dev --extra formats robodata "${args[@]}"

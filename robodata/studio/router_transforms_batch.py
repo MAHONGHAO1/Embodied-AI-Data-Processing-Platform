@@ -75,6 +75,8 @@ async def export_advanced_endpoint(session_id: str, request: AdvancedExportReque
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
+    if not is_remote_browse_allowed():
+        raise HTTPException(status_code=403, detail="远程监听模式下默认禁止向服务端磁盘导出数据（可通过 --allow-remote-browse 开启）")
     if request.output_dir and request.output_dir.strip():
         try:
             out_path = _check_local_path_allowed(request.output_dir)
@@ -163,11 +165,15 @@ def start_batch_queue(request: BatchQueueStartRequest):
 
 @router_transforms_batch.get("/batch-queue")
 def list_batch_queue():
+    if not is_remote_browse_allowed():
+        raise HTTPException(status_code=403, detail="远程监听模式下默认禁止访问服务端本地路径批处理队列")
     return {"jobs": get_batch_queue_manager().list_jobs()}
 
 
 @router_transforms_batch.get("/batch-queue/{job_id}")
 def get_batch_queue_job(job_id: str):
+    if not is_remote_browse_allowed():
+        raise HTTPException(status_code=403, detail="远程监听模式下默认禁止访问服务端本地路径批处理队列")
     try:
         return get_batch_queue_manager().get_job(job_id)
     except KeyError as exc:
@@ -176,6 +182,8 @@ def get_batch_queue_job(job_id: str):
 
 @router_transforms_batch.post("/batch-queue/{job_id}/cancel")
 def cancel_batch_queue_job(job_id: str):
+    if not is_remote_browse_allowed():
+        raise HTTPException(status_code=403, detail="远程监听模式下默认禁止取消服务端本地路径批处理队列")
     try:
         return get_batch_queue_manager().cancel_job(job_id)
     except KeyError as exc:

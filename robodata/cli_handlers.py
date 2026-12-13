@@ -31,24 +31,9 @@ def _resolve_default_data_root(args: argparse.Namespace) -> None:
 
 
 def cmd_adapters(args: argparse.Namespace) -> int:
-    from .adapters import ADAPTER_CONTRACT_VERSION, descriptors, get_adapter
-    from .adapters import detect as detect_sources
+    from .cli_studio_check import run_universal_adapters_cli
 
-    if args.adapters_command == "list":
-        print(json.dumps({"contract_version": ADAPTER_CONTRACT_VERSION, "adapters": descriptors()}, ensure_ascii=False, indent=2))
-        return 0
-    path = args.input.expanduser().resolve()
-    candidates = detect_sources(path, test_label=args.test_label)
-    chosen = next((item for item in candidates if item["supported"]), None)
-    if args.adapters_command == "detect":
-        print(json.dumps({"input": str(path), "detected": chosen, "candidates": candidates}, ensure_ascii=False, indent=2))
-        return 0 if chosen else 3
-    if chosen is None:
-        print(json.dumps({"input": str(path), "supported": False, "candidates": candidates}, ensure_ascii=False, indent=2))
-        return 3
-    preflight = get_adapter(chosen["adapter_id"]).preflight(path, test_label=args.test_label)
-    print(json.dumps({"input": str(path), "detection": chosen, "preflight": preflight.to_dict()}, ensure_ascii=False, indent=2))
-    return 0 if preflight.supported else 3
+    return run_universal_adapters_cli(args)
 
 
 def cmd_desktop_shortcut(args: argparse.Namespace) -> int:
@@ -175,9 +160,14 @@ def cmd_fetch_sample(args: argparse.Namespace) -> int:
 
 
 def cmd_inspect(args: argparse.Namespace) -> int:
+    from .cli_studio_check import inspect_universal_episode
     from .dataset import load_episode
 
     _resolve_default_data_root(args)
+    universal = inspect_universal_episode(args.data_root, args.episode)
+    if universal is not None:
+        print(json.dumps(universal, ensure_ascii=False, indent=2, default=str))
+        return 0
     episode = load_episode(args.data_root, args.episode)
     payload = {
         "episode_index": episode.episode_index,
@@ -400,9 +390,14 @@ def _resolve_check_input(args: argparse.Namespace) -> list[int] | None:
     if args.episodes or args.max_episodes is not None:
         if args.max_episodes is not None and args.max_episodes < 1:
             raise ValueError("--max-episodes 必须大于等于 1")
+        from .cli_studio_check import _safe_detect_format
         from .dataset import load_metadata
+        from .studio.formats import FRAME_NATIVE_FORMATS
 
-        meta = load_metadata(args.data_root.resolve())
+        resolved_root = args.data_root.resolve()
+        if _safe_detect_format(resolved_root) in FRAME_NATIVE_FORMATS:
+            return None
+        meta = load_metadata(resolved_root, allow_generic_v2=True, allow_no_video=True)
         all_indices = list(meta["episode_indices"])
         selected = parse_episode_range(args.episodes, all_indices) if args.episodes else all_indices
         return selected[: args.max_episodes] if args.max_episodes is not None else selected
@@ -431,40 +426,53 @@ def _emit_check_outputs(args: argparse.Namespace, report: dict, report_path: str
 
 
 def cmd_check(args: argparse.Namespace) -> int:
+    from .cli_studio_check import run_inprocess_or_universal_check
     from .runtime import get_run, start_run
 
     selected_indices = _resolve_check_input(args)
     output_dir = (args.output or config.default_report_root()).resolve()
-    run_request: dict = {
-        "kind": "quality",
-        "data_root": str(args.data_root.resolve()),
-        "check_video": not args.skip_video,
-        "output_dir": str(output_dir),
-        "timeouts": {"default": args.node_timeout, "video_decode": args.video_timeout},
-        "execution_demo": args.execution_demo,
-    }
-    if selected_indices is not None:
-        run_request["episode_indices"] = selected_indices
-    if args.max_step_delta is not None:
-        run_request["params"] = {"max_step_delta": args.max_step_delta}
-    run_id = start_run(run_request, runs_root=args.runs_root)
-    print(f"运行编号：{run_id}", flush=True)
-    state = get_run(run_id, runs_root=args.runs_root)
-    while state["status"] in {"queued", "running"}:
-        time.sleep(0.15)
-        state = get_run(run_id, runs_root=args.runs_root)
-    report_path = state.get("report_path")
-    report = (
-        json.loads(Path(report_path).read_text(encoding="utf-8"))
-        if report_path and Path(report_path).is_file()
-        else None
+    fast_res = run_inprocess_or_universal_check(
+        args,
+        selected_indices=selected_indices,
+        output_dir=output_dir,
     )
+    if fast_res is not None:
+        run_id, report, report_file = fast_res
+        report_path: str | None = str(report_file)
+        state = get_run(run_id, runs_root=args.runs_root, mark_interrupted=False)
+        print(f"运行编号：{run_id}", flush=True)
+    else:
+        run_request: dict = {
+            "kind": "quality",
+            "data_root": str(args.data_root.resolve()),
+            "check_video": not args.skip_video,
+            "output_dir": str(output_dir),
+            "timeouts": {"default": args.node_timeout, "video_decode": args.video_timeout},
+            "execution_demo": args.execution_demo,
+        }
+        if selected_indices is not None:
+            run_request["episode_indices"] = selected_indices
+        if args.max_step_delta is not None:
+            run_request["params"] = {"max_step_delta": args.max_step_delta}
+        run_id = start_run(run_request, runs_root=args.runs_root)
+        print(f"运行编号：{run_id}", flush=True)
+        state = get_run(run_id, runs_root=args.runs_root)
+        while state["status"] in {"queued", "running"}:
+            time.sleep(0.15)
+            state = get_run(run_id, runs_root=args.runs_root)
+        report_path = state.get("report_path")
+        report = (
+            json.loads(Path(report_path).read_text(encoding="utf-8"))
+            if report_path and Path(report_path).is_file()
+            else None
+        )
     print(
         json.dumps(
             {
                 "run_id": run_id,
                 "status": state["status"],
                 "summary": report["summary"] if report else None,
+                "studio_summary": report.get("studio_summary") if report else None,
                 "report_path": report_path,
                 "artifacts": state.get("artifacts"),
                 "message": state.get("message", ""),

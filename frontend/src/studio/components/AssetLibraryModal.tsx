@@ -12,7 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { Button } from '../../components/ui/button';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../../components/ui/dialog';
 import { Input } from '../../components/ui/input';
 import { cn } from '../../lib/utils';
 import { studioApi } from '../api';
@@ -150,6 +150,9 @@ export function AssetLibraryModal({
               <Database className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
               <span>{t('多数据集资产库 & 数据血缘追踪', 'Dataset Asset Library & Data Lineage')}</span>
             </DialogTitle>
+            <DialogDescription className="sr-only">
+              {t('扫描本地或 NAS 数据集、管理标签并追踪清洗血缘', 'Scan local or NAS datasets, edit tags, and trace curation lineage')}
+            </DialogDescription>
           </DialogHeader>
 
           <div className="space-y-3 text-xs">

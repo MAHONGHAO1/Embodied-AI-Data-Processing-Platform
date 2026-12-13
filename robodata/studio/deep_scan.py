@@ -17,8 +17,12 @@ from PIL import Image
 
 from .curation import compute_before_after_summary
 from .formats import inspect_frame_provider_deep
+from .logging_utils import get_studio_logger
 from .metrics import compute_quality_score, inspect_video_deep_fast
 from .session import StudioSession, _sort_episodes_bad_first
+from .settings import load_settings
+
+logger = get_studio_logger(__name__)
 
 _SCAN_POOL = ThreadPoolExecutor(
     max_workers=min(8, max(2, os.cpu_count() or 4)),
@@ -98,6 +102,7 @@ def start_stage2_scan(session: StudioSession, indices: list[int]) -> None:
         sharpness_vals: list[float] = []
         cam_frame_counts: list[int] = []
 
+        inspect_profile = str(load_settings(sync_env=False).get("inspect_profile") or "balanced")
         for cam in session.cameras:
             if session._cancelled:
                 break
@@ -113,6 +118,7 @@ def start_stage2_scan(session: StudioSession, indices: list[int]) -> None:
                     has_robot_motion=has_motion,
                     state_matrix=state_mat,
                     sample_count=12,
+                    inspect_profile=inspect_profile,
                 )
             else:
                 seg = cam_segments.get(cam) or {}
@@ -126,6 +132,7 @@ def start_stage2_scan(session: StudioSession, indices: list[int]) -> None:
                     has_robot_motion=has_motion,
                     state_matrix=state_mat,
                     sample_count=12,
+                    inspect_profile=inspect_profile,
                 )
             fc = int(res.get("frame_count") or 0)
             if fc > 0:
@@ -157,7 +164,8 @@ def start_stage2_scan(session: StudioSession, indices: list[int]) -> None:
                 break
             try:
                 ep_idx, result = fut.result()
-            except Exception:
+            except Exception as scan_exc:
+                logger.warning("Stage-2 deep scan worker error: %s", scan_exc)
                 with session._lock:
                     session.deep_scan_completed += 1
                 continue
@@ -198,6 +206,7 @@ def start_stage2_scan(session: StudioSession, indices: list[int]) -> None:
                 ep["grade"] = grade
                 ep["deep_scanned"] = True
                 session.deep_scan_completed += 1
+                session._insights_cache = None
                 ep_payload = dict(ep)
                 completed = session.deep_scan_completed
                 total = session.deep_scan_total
@@ -212,6 +221,7 @@ def start_stage2_scan(session: StudioSession, indices: list[int]) -> None:
         with session._lock:
             session.deep_scan_status = "completed"
             session.deep_scan_ms = elapsed_ms
+            session._insights_cache = None
             ep_list = _sort_episodes_bad_first(list(session.episodes.values()))
             summary = compute_before_after_summary(ep_list, session.recipe, repo_or_path=session.repo_or_path)
         session.broadcast("scan_complete", {

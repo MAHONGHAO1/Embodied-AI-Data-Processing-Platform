@@ -14,7 +14,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { Button } from '../../components/ui/button';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../../components/ui/dialog';
 import { Input } from '../../components/ui/input';
 import { studioApi } from '../api';
 import { useI18n } from '../i18n';
@@ -182,6 +182,9 @@ export function BatchPipelineModal({
               <Layers className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
               <span>{t('多目录批处理队列 & 共享清洗模板', 'Batch Queue Pipeline & Shareable Templates')}</span>
             </DialogTitle>
+            <DialogDescription className="sr-only">
+              {t('按统一质检与变换模板批量清洗导出多个数据集目录', 'Run automated curation and export across multiple dataset folders')}
+            </DialogDescription>
           </DialogHeader>
 
           <div className="space-y-4 text-xs">

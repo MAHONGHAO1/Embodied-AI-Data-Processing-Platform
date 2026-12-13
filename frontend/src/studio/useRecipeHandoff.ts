@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, type Dispatch, type MutableRefObject, t
 import type { QueryClient } from '@tanstack/react-query';
 import { studioApi } from './api';
 import { triggerJsonDownload } from './components/RecipeHandoffPopover';
+import { translateBackendText } from './i18n_messages';
 import type { StudioUiMode } from './quality';
 import type {
   StudioEpisodeDetail,
@@ -72,6 +73,7 @@ interface UseRecipeHandoffAndSegmentsOptions {
   setSession: Dispatch<SetStateAction<StudioSessionSnapshot | null>>;
   setUndoStack: Dispatch<SetStateAction<UndoEntry[]>>;
   patchQueueRef: MutableRefObject<Promise<void>>;
+  opSeqRef: MutableRefObject<number>;
   applyCurationPatch: (patch: UndoEntry, recordUndo?: boolean) => Promise<boolean>;
   episodeDetail: StudioEpisodeDetail | undefined;
   selectedEp: number;
@@ -90,6 +92,7 @@ export function useRecipeHandoffAndSegments({
   setSession,
   setUndoStack,
   patchQueueRef,
+  opSeqRef,
   applyCurationPatch,
   episodeDetail,
   selectedEp,
@@ -158,6 +161,7 @@ export function useRecipeHandoffAndSegments({
     async (episodeIndex: number, nextSegments: SubtaskSegment[]) => {
       if (!session) return;
       const targetSessionId = session.session_id;
+      const opId = ++opSeqRef.current;
       const key = String(episodeIndex);
       const prevSegs = session.recipe.segments?.[key] ?? null;
       let errOut: unknown = null;
@@ -167,10 +171,12 @@ export function useRecipeHandoffAndSegments({
             segments: { [key]: nextSegments },
           });
           if (res?.recipe && res?.summary) {
-            setUndoStack((stack) => [...stack.slice(-24), { segments: { [key]: prevSegs } }]);
+            setUndoStack((stack) => [...stack.slice(-24), { id: opId, segments: { [key]: prevSegs } }]);
             setSession((prev) =>
               prev && prev.session_id === targetSessionId
-                ? { ...prev, recipe: res.recipe, summary: res.summary }
+                ? opId === opSeqRef.current
+                  ? { ...prev, recipe: res.recipe, summary: res.summary }
+                  : { ...prev, summary: res.summary }
                 : prev,
             );
           }
@@ -182,22 +188,24 @@ export function useRecipeHandoffAndSegments({
       await nextOp;
       if (errOut) throw errOut;
     },
-    [session, patchQueueRef, setSession, setUndoStack],
+    [session, opSeqRef, patchQueueRef, setSession, setUndoStack],
   );
 
-  const refreshSessionSnapshot = useCallback(async () => {
-    if (!session) return;
+  const refreshSessionSnapshot = useCallback(async (): Promise<boolean> => {
+    if (!session) return true;
     const sid = session.session_id;
     try {
       const snap = await studioApi.getSession(sid);
-      if (!snap || snap.session_id !== sid || !Array.isArray(snap.episodes)) return;
+      if (!snap || snap.session_id !== sid || !Array.isArray(snap.episodes)) return false;
+      opSeqRef.current += 1;
       setSession((prev) => (prev && prev.session_id === sid ? snap : prev));
       void qc.invalidateQueries({ queryKey: ['studio-insights', sid] });
       void qc.invalidateQueries({ queryKey: ['studio-ep', sid] });
+      return true;
     } catch {
-      // Ignore transient refresh failures when session is closing
+      return false;
     }
-  }, [session, qc, setSession]);
+  }, [session, opSeqRef, qc, setSession]);
 
   const handleDownloadRecipe = useCallback(() => {
     if (!session) return;
@@ -221,7 +229,8 @@ export function useRecipeHandoffAndSegments({
             : prev,
         );
       }
-      showToast(res.message);
+      const lang = tr('zh', 'en') as 'zh' | 'en';
+      showToast(translateBackendText(res.message, lang));
     } catch (err) {
       const msg = err instanceof Error ? err.message : tr('保存进度失败', 'Failed to save progress');
       showToast(msg);
@@ -230,8 +239,8 @@ export function useRecipeHandoffAndSegments({
   }, [session, setSession, showToast, tr]);
 
   const handleImportRecipe = useCallback(
-    async (rawRecipe: unknown) => {
-      if (!session) return;
+    async (rawRecipe: unknown): Promise<boolean> => {
+      if (!session) return false;
       const sid = session.session_id;
       const prevRec = session.recipe;
       const allKeys = new Set<string>(session.episodes.map((ep) => String(ep.episode_index)));
@@ -248,7 +257,9 @@ export function useRecipeHandoffAndSegments({
           for (const k of Object.keys(mapObj)) allKeys.add(k);
         }
       }
+      const opId = ++opSeqRef.current;
       const inverse: UndoEntry = {
+        id: opId,
         decisions: {},
         trims: {},
         task_overrides: {},
@@ -266,16 +277,26 @@ export function useRecipeHandoffAndSegments({
         inverse.lag_shifts![k] = prevRec.lag_shifts?.[k] ?? null;
         inverse.smooth_configs![k] = prevRec.smooth_configs?.[k] ?? null;
       }
-      await patchQueueRef.current.catch(() => {});
-      const snap = await studioApi.importRecipe(sid, rawRecipe);
-      if (!snap || !Array.isArray(snap.episodes)) return;
-      setUndoStack((prev) => [...prev.slice(-24), inverse]);
-      setSession((prev) => (prev && prev.session_id === sid ? snap : prev));
-      void qc.invalidateQueries({ queryKey: ['studio-ep', sid] });
-      void qc.invalidateQueries({ queryKey: ['studio-insights', sid] });
-      showToast(tr('已载入同事进度（不满意可随时按 Ctrl+Z 撤销）', 'Imported teammate progress (Ctrl+Z to undo)'));
+      try {
+        await patchQueueRef.current.catch(() => {});
+        const snap = await studioApi.importRecipe(sid, rawRecipe);
+        if (!snap || !Array.isArray(snap.episodes)) return false;
+        setUndoStack((prev) => [...prev.slice(-24), inverse]);
+        setSession((prev) => (prev && prev.session_id === sid ? snap : prev));
+        void qc.invalidateQueries({ queryKey: ['studio-ep', sid] });
+        void qc.invalidateQueries({ queryKey: ['studio-insights', sid] });
+        showToast(tr('已载入同事进度（不满意可随时按 Ctrl+Z 撤销）', 'Imported teammate progress (Ctrl+Z to undo)'));
+        return true;
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? tr(`载入同事进度失败：${err.message}`, `Failed to import progress: ${err.message}`)
+            : tr('载入同事进度失败', 'Failed to import teammate progress');
+        showToast(msg);
+        return false;
+      }
     },
-    [session, patchQueueRef, qc, setSession, setUndoStack, showToast, tr],
+    [session, opSeqRef, patchQueueRef, qc, setSession, setUndoStack, showToast, tr],
   );
 
   return {

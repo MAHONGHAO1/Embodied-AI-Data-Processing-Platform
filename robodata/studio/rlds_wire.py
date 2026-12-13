@@ -210,6 +210,8 @@ def iter_tfrecord_examples(shard_path: Path, *, max_records: int | None = None):
             if len(hdr) < 12:
                 raise ValueError(f"TFRecord 记录头截断：{shard_path.name}")
             rec_len, _len_crc = struct.unpack("<QI", hdr)
+            if rec_len > 512 * 1024 * 1024:
+                raise ValueError(f"TFRecord 单条记录超出安全上限（{rec_len} bytes）：{shard_path.name}")
             payload_offset = None if is_gz else fh.tell()
             payload = fh.read(rec_len)
             crc_tail = fh.read(4)

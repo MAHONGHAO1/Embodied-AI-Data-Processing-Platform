@@ -3,6 +3,7 @@ import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { cn } from '../../lib/utils';
 import { useI18n } from '../i18n';
+import { translateBackendText } from '../i18n_messages';
 import type { AccelModeOption, ExportFormatOption, TransformSpec } from '../types';
 import { TransformToolboxPanel } from './TransformToolboxPanel';
 
@@ -224,7 +225,7 @@ export function StepExportAdvancedOptions({
               </Button>
             </div>
             <pre className="overflow-x-auto rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-2 font-mono text-[11px] text-[var(--fg-secondary)]">
-              {lerobotEditCommand}
+              {translateBackendText(lerobotEditCommand, lang)}
             </pre>
           </div>
         </div>

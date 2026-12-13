@@ -1,8 +1,8 @@
 blank_issues_enabled: true
 contact_links:
-  - name: 在线展示页
+  - name: 在线作品与交互预览页
     url: https://mahonghao1.github.io/
-    about: 先看当前版本的静态截图、验收证据与能力边界
+    about: 查看当前 v2.4.0 版本的交互预览、实测基准与工程边界
   - name: RoboData 项目深度页
     url: https://mahonghao1.github.io/robodata/
-    about: 四相机时间轴、质检报告与数据范围的图文说明
+    about: 六格式零拷贝直读、23 项物理/视觉质检、团队配方交接与多轨道闭环实验详情

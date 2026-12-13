@@ -38,9 +38,9 @@ def _add_quality_and_data_parsers(sub: argparse._SubParsersAction) -> None:
     inspect_p.add_argument("--data-root", type=Path, default=None)
     inspect_p.add_argument("--episode", type=int, default=0)
 
-    check = sub.add_parser("check", help="校验本地或 HuggingFace 上的 LeRobot v2/v3 数据集并输出质检报告")
+    check = sub.add_parser("check", help="校验本地全格式（LeRobot v2/v3、HDF5、MCAP、ROS1 bag、RLDS）或 HuggingFace 数据集并输出质检报告")
     check.add_argument("--source", choices=("so100", "converted"), default="so100")
-    check.add_argument("--data-root", type=Path, default=None, help="本地 LeRobot v2.0/v3.0 数据目录；未传 --hf-repo 时缺省用内置样本")
+    check.add_argument("--data-root", type=Path, default=None, help="本地数据集路径（支持 LeRobot 目录、.hdf5/.h5、.mcap、.bag 或 RLDS 目录）")
     check.add_argument("--hf-repo", default=None, help="直接拉取并校验 HuggingFace 数据集（如 lerobot/pusht）")
     check.add_argument("--hf-revision", default="main", help="配合 --hf-repo 指定分支、tag 或固定 commit SHA（默认 main）")
     check.add_argument("--cache-dir", type=Path, default=None, help="配合 --hf-repo 指定本地缓存根目录（默认 ~/.cache/robodata/hf）")
@@ -174,9 +174,6 @@ def main(argv=None):
             stream.reconfigure(encoding="utf-8")
     parser = _build_parser()
     args = parser.parse_args(argv)
-    for stream in (sys.stdout, sys.stderr):
-        if hasattr(stream, "reconfigure"):
-            stream.reconfigure(encoding="utf-8")
     try:
         handler = COMMAND_HANDLERS.get(args.command)
         return handler(args) if handler is not None else 0

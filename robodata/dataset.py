@@ -51,7 +51,14 @@ def _v30_camera(info: dict) -> str:
     return _v30_cameras(info)[0]
 
 
-def _source(info: dict, manifest: dict, *, generic: bool = False, allow_no_video: bool = False) -> dict:
+def _source(
+    info: dict,
+    manifest: dict,
+    *,
+    generic: bool = False,
+    allow_no_video: bool = True,
+    allow_generic_v2: bool = False,
+) -> dict:
     if generic:
         features = info.get('features') or {}
         cameras = [key for key, feature in features.items()
@@ -73,24 +80,47 @@ def _source(info: dict, manifest: dict, *, generic: bool = False, allow_no_video
                     'source_path': f'videos/chunk-000/{camera}'} for camera in cameras}}
     if info.get('codebase_version') == 'v3.0':
         from .sources import HDF5_SOURCE
-        declared = manifest.get('source', {})
+        declared = manifest.get('source', {}) if isinstance(manifest, dict) else {}
         cameras = _v30_cameras(info, allow_empty=allow_no_video)
+        is_pinned_hdf5 = (
+            manifest.get('profile') == 'robomimic_lift_test_v1'
+            or declared.get('repo_id') == HDF5_SOURCE.get('repo_id')
+        )
         robot = (declared.get('robot')
                  or declared.get('robot_type')
                  or info.get('robot_type')
-                 or HDF5_SOURCE.get('robot', 'Panda / Lift'))
+                 or (HDF5_SOURCE.get('robot', 'Panda / Lift') if is_pinned_hdf5 else 'LeRobot v3.0'))
         allowed_source_fields = {'repo_id', 'revision', 'url', 'license', 'timestamp_semantics'}
-        base_source = {} if manifest.get('fetched_via') == 'hf_hub' else HDF5_SOURCE
+        base_source = (
+            HDF5_SOURCE
+            if is_pinned_hdf5
+            else {
+                'repo_id': declared.get('repo_id') or 'local/lerobot-v3',
+                'revision': declared.get('revision') or 'local-source',
+                'license': declared.get('license') or '由数据提供方确认',
+            }
+        )
         return {**base_source, **{k: v for k, v in declared.items() if k in allowed_source_fields},
                 'camera': cameras[0] if cameras else '', 'cameras': cameras, 'format_version': 'v3.0',
                 'robot': str(robot), 'fps': float(info['fps']),
                 'camera_metadata': {camera: {'fps': float(info['fps']),
                     'resolution': list(info['features'][camera].get('shape', [])),
                     'source_path': info['video_path']} for camera in cameras}}
-    return {'repo_id': REPO_ID, 'revision': REVISION,
-            'url': f'https://huggingface.co/datasets/{REPO_ID}/tree/{REVISION}',
-            'license': 'Apache-2.0（来源声明）', 'camera': CAMERA,
-            'format_version': info.get('codebase_version', 'v2.0'), 'robot': 'SO-100 机械臂'}
+    features = info.get('features') or {}
+    v2_cameras = [key for key, feature in features.items()
+                  if isinstance(feature, dict) and feature.get('dtype') == 'video']
+    if not v2_cameras:
+        v2_cameras = [] if (allow_no_video and allow_generic_v2) else [CAMERA]
+    first_cam = v2_cameras[0] if v2_cameras else ''
+    if manifest and manifest.get('repo_id') == REPO_ID:
+        return {'repo_id': REPO_ID, 'revision': REVISION,
+                'url': f'https://huggingface.co/datasets/{REPO_ID}/tree/{REVISION}',
+                'license': 'Apache-2.0（来源声明）', 'camera': first_cam, 'cameras': v2_cameras,
+                'format_version': info.get('codebase_version', 'v2.0'), 'robot': 'SO-100 机械臂'}
+    return {'repo_id': 'local/lerobot-v20', 'revision': 'local-source',
+            'license': '由数据提供方确认', 'camera': first_cam, 'cameras': v2_cameras,
+            'format_version': info.get('codebase_version', 'v2.0'),
+            'robot': str(info.get('robot_type') or 'SO-100 机械臂')}
 
 
 def _v2_chunk_index(info: dict, index: int) -> int:
@@ -300,14 +330,15 @@ def _load_v2_tables(root: Path, info: dict, manifest: dict, *, generic: bool) ->
             raise ValueError(f'通用 LeRobot 输入只支持 v2.0/v2.1，检测到 {version!r}')
     else:
         if version != 'v2.0':
-            raise ValueError('当前仅验证 SO-100 v2.0 和本项目 Panda/Lift v3.0 数据配置')
+            raise ValueError(f'当前仅验证 LeRobot v2.0 / v2.1 / v3.0 数据配置，检测到 {version!r}')
         if manifest and (manifest.get('repo_id') != REPO_ID or manifest.get('revision') != REVISION):
             raise ValueError('SO-100 来源清单的仓库或 revision 与固定配置不一致')
     episodes = _legacy_episodes(root)
     tasks = _legacy_tasks(root)
     declared = manifest.get('episodes')
     if declared is None:
-        return episodes, tasks, (sorted(episodes) if generic else list(EPISODES))
+        use_all = generic or not manifest
+        return episodes, tasks, (sorted(episodes) if use_all else list(EPISODES))
     if (
         not isinstance(declared, list)
         or not declared
@@ -321,7 +352,7 @@ def _load_v2_tables(root: Path, info: dict, manifest: dict, *, generic: bool) ->
     return episodes, tasks, sorted(declared)
 
 
-def load_metadata(root: Path, *, allow_generic_v2: bool = False, allow_no_video: bool = False) -> dict:
+def load_metadata(root: Path, *, allow_generic_v2: bool = False, allow_no_video: bool = True) -> dict:
     root = Path(root)
     info = json.loads((root / "meta/info.json").read_text(encoding="utf-8"))
     if not isinstance(info, dict) or not isinstance(info.get("features"), dict):
@@ -334,7 +365,8 @@ def load_metadata(root: Path, *, allow_generic_v2: bool = False, allow_no_video:
     if not isinstance(manifest, dict):
         raise ValueError("源数据清单必须是对象")
     marker = _generic_marker(root)
-    generic = bool(marker) or (allow_generic_v2 and info.get("codebase_version") != "v3.0")
+    codebase_ver = info.get("codebase_version", "v2.0")
+    generic = bool(marker) or codebase_ver == "v2.1" or (allow_generic_v2 and codebase_ver != "v3.0")
     declared_source = manifest.get('source', {})
     aloha_profile = manifest.get('profile')
     fetched_via_hf = manifest.get('fetched_via') == 'hf_hub'
@@ -361,7 +393,13 @@ def load_metadata(root: Path, *, allow_generic_v2: bool = False, allow_no_video:
         'episodes': episodes,
         'tasks': tasks,
         'manifest': manifest,
-        'source': _source(info, manifest, generic=generic, allow_no_video=allow_no_video),
+        'source': _source(
+            info,
+            manifest,
+            generic=generic,
+            allow_no_video=allow_no_video,
+            allow_generic_v2=allow_generic_v2,
+        ),
         'episode_indices': indices,
         'generic': generic,
     }
@@ -389,17 +427,18 @@ def load_episode(root: Path, index: int) -> Episode:
         start, end = int(entry['dataset_from_index']), int(entry['dataset_to_index'])
         if len(table) and (table['index'].min() < start or table['index'].max() >= end):
             raise ValueError(f'任务 {index} 的数据索引超出元数据范围 [{start}, {end})')
-        for camera in metadata['source'].get('cameras', [metadata['source']['camera']]):
+        for camera in metadata['source'].get('cameras', [metadata['source']['camera']] if metadata['source'].get('camera') else []):
             start = float(entry[f'videos/{camera}/from_timestamp'])
             end = float(entry[f'videos/{camera}/to_timestamp'])
             if not math.isfinite(start) or not math.isfinite(end) or start < 0 or end <= start:
                 raise ValueError(f'任务 {index} 的 {camera} 视频片段范围无效')
             camera_segments[camera] = {'from_timestamp': start, 'to_timestamp': end}
-        first_camera = metadata['source']['camera']
-        video_start = camera_segments[first_camera]['from_timestamp']
-        video_end = camera_segments[first_camera]['to_timestamp']
+        first_camera = metadata['source'].get('camera') or ''
+        if first_camera and first_camera in camera_segments:
+            video_start = camera_segments[first_camera]['from_timestamp']
+            video_end = camera_segments[first_camera]['to_timestamp']
     else:
-        cameras = metadata['source'].get('cameras') or [metadata['source']['camera']]
+        cameras = metadata['source'].get('cameras') or ([metadata['source']['camera']] if metadata['source'].get('camera') else [])
         camera_segments = {camera: {'from_timestamp': 0.0, 'to_timestamp': None}
                            for camera in cameras}
     names = metadata["info"]["features"].get("observation.state", {}).get("names")
@@ -455,8 +494,8 @@ def input_relative_paths(root: Path, metadata: dict | None = None) -> tuple[str,
     for folder in ('meta', 'data', 'videos'):
         paths.update(p.relative_to(root).as_posix() for p in (root / folder).rglob('*') if p.is_file())
     for index in metadata['episode_indices']:
-        paths.update(p.relative_to(root).as_posix() for p in episode_paths(root, metadata, index))
-        paths.update(p.relative_to(root).as_posix() for p in episode_camera_paths(root, metadata, index).values())
+        paths.update(p.relative_to(root).as_posix() for p in episode_paths(root, metadata, index) if p != root)
+        paths.update(p.relative_to(root).as_posix() for p in episode_camera_paths(root, metadata, index).values() if p != root)
     # Also retain declared files as missing markers when deleted after conversion.
     for entry in metadata['manifest'].get('files', []):
         if isinstance(entry, dict) and isinstance(entry.get('path'), str):

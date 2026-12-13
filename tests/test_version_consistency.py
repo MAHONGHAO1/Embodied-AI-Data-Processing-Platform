@@ -39,6 +39,9 @@ def collect_versions() -> dict[str, str]:
     frontend = json.loads(_read("frontend/package.json"))
     frontend_lock = json.loads(_read("frontend/package-lock.json"))
     changelog = _read("CHANGELOG.md")
+    readme_zh = _read("README.md")
+    readme_en = _read("README.en.md")
+    rules_md = _read("docs/RULES.md")
     app = create_app()
 
     return {
@@ -46,12 +49,35 @@ def collect_versions() -> dict[str, str]:
         "robodata/config.py APP_VERSION": _search(
             r'^APP_VERSION\s*=\s*"(\d+\.\d+\.\d+)"', config, "robodata/config.py"
         ),
+        "robodata/config.py RULE_VERSION": _search(
+            r'^RULE_VERSION\s*=\s*"(\d+\.\d+\.\d+)"', config, "robodata/config.py RULE_VERSION"
+        ),
         "robodata.__version__": robodata.__version__,
         "robodata/web.py FastAPI": app.version,
         "frontend/package.json": frontend["version"],
         "frontend/package-lock.json": frontend_lock["version"],
         "CHANGELOG.md": _search(r"^## v(\d+\.\d+\.\d+)", changelog, "CHANGELOG.md"),
+        "README.md": _search(r"当前版本 \*\*`v(\d+\.\d+\.\d+)`\*\*", readme_zh, "README.md"),
+        "README.en.md": _search(r"I built RoboData \(`v(\d+\.\d+\.\d+)`\)", readme_en, "README.en.md"),
+        "docs/RULES.md": _search(r"RULE_VERSION\s*=\s*(\d+\.\d+\.\d+)", rules_md, "docs/RULES.md"),
     }
+
+
+def test_docs_reference_only_existing_repo_scripts_and_docs() -> None:
+    """Every `scripts/*.py` and `docs/*.md` path mentioned in docs/README must exist on disk."""
+    script_pat = re.compile(r"(?<![A-Za-z0-9_/.-])(scripts/[A-Za-z0-9_.-]+\.py)\b")
+    doc_pat = re.compile(r"(?<![A-Za-z0-9_/.-])(docs/[A-Za-z0-9_.-]+\.md)\b")
+    missing: list[str] = []
+    md_files = [ROOT / "README.md", ROOT / "README.en.md", *sorted((ROOT / "docs").glob("*.md"))]
+    for md in md_files:
+        text = md.read_text(encoding="utf-8")
+        rel_md = md.relative_to(ROOT).as_posix()
+        for pat in (script_pat, doc_pat):
+            for match in pat.finditer(text):
+                target = match.group(1)
+                if not (ROOT / target).is_file():
+                    missing.append(f"{rel_md} -> {target}")
+    assert not missing, f"Documentation references non-existent files: {sorted(set(missing))}"
 
 
 def test_web_py_has_no_hardcoded_semver_literals() -> None:

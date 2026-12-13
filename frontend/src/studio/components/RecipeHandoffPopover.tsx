@@ -16,10 +16,39 @@ export function triggerJsonDownload(filename: string, payload: unknown): void {
   URL.revokeObjectURL(url);
 }
 
+export async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (!text) return false;
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // fall through to execCommand fallback
+  }
+  try {
+    if (typeof document !== 'undefined') {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = typeof document.execCommand === 'function' && document.execCommand('copy');
+      document.body.removeChild(ta);
+      return Boolean(ok);
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
 interface RecipeHandoffButtonProps {
   session: StudioSessionSnapshot | null;
   onSaveSidecar: () => Promise<void>;
-  onImportRecipe: (raw: unknown) => Promise<void>;
+  onImportRecipe: (raw: unknown) => Promise<boolean | void>;
   onDownloadRecipe: () => void;
 }
 
@@ -65,7 +94,11 @@ export function RecipeHandoffButton({
       setBusy(true);
       setInlineErr('');
       const parsed = JSON.parse(await file.text());
-      await onImportRecipe(parsed);
+      const ok = await onImportRecipe(parsed);
+      if (ok === false) {
+        setInlineErr(t('进度文件导入失败，请检查文件格式是否匹配', 'Failed to import progress file'));
+        return;
+      }
       setOpen(false);
     } catch (err) {
       setInlineErr(

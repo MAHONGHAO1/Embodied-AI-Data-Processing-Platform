@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import argparse
 import json
+import os
 from pathlib import Path
 import time
 from typing import Any
@@ -192,12 +194,13 @@ def run_synthetic_benchmark() -> dict[str, Any]:
     return results
 
 
-def run_real_datasets_audit() -> list[dict[str, Any]]:
+def run_real_datasets_audit(real_datasets_dir: Path | None = None) -> list[dict[str, Any]]:
     mgr = StudioManager()
     rows: list[dict[str, Any]] = []
     targets: list[tuple[str, dict[str, Any]]] = [("bundled_so101_demo", {"kind": "demo"})]
-    oss_root = Path(r"C:\Users\EDY\Downloads\oss_test_samples")
-    if oss_root.is_dir():
+    env_dir = os.environ.get("ROBODATA_BENCH_DATASETS_DIR", "").strip()
+    oss_root = real_datasets_dir if real_datasets_dir is not None else (Path(env_dir).expanduser() if env_dir else None)
+    if oss_root is not None and oss_root.is_dir():
         disc = discover_datasets(str(oss_root))
         for item in disc["items"]:
             targets.append((item["name"], {"kind": "local", "path": item["path"]}))
@@ -239,8 +242,16 @@ def run_real_datasets_audit() -> list[dict[str, Any]]:
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--real-datasets-dir",
+        type=Path,
+        default=None,
+        help="Optional local corpus directory for real OSS dataset audit (or set ROBODATA_BENCH_DATASETS_DIR)",
+    )
+    cli_args = parser.parse_args()
     payload = {
         "synthetic_accuracy": run_synthetic_benchmark(),
-        "real_datasets_audit": run_real_datasets_audit(),
+        "real_datasets_audit": run_real_datasets_audit(cli_args.real_datasets_dir),
     }
     print(json.dumps(payload, ensure_ascii=False, indent=2))

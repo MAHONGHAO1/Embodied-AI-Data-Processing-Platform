@@ -28,7 +28,7 @@ This audit measures `robodata` against three pinned, full-scale public LeRobot v
 
 To verify `robodata` on unseen community-uploaded LeRobot v3.0 datasets outside the `lerobot/*` namespace, we audited six additional pinned repositories spanning **4 robot types** (`so_follower`, `bi_rebot_b601_follower`, `mecharm270`, `panda_ee`), **83 episodes / 26,977 frames / 350.44 MB** (`robodata` `0.18.0`, 2026-12-04 UTC).
 
-- **Reproduce**: `uv run python scripts/audit_community_lerobot.py` (writes into gitignored `work/community-audit/`)
+- **Reproduce**: `uv run --locked --extra all python scripts/audit_studio_v1_public.py` (audits all 9 pinned HuggingFace repositories — the 3 `lerobot/*` benchmarks above plus the 6 community datasets below — or inspect any single pinned SHA directly via `uv run --locked --extra all robodata check --hf-repo <repo_id> --hf-revision <pinned_sha>`)
 
 | Dataset (pinned SHA) | Robot Type | Episodes / Frames | Cameras / FPS | Size | Tabular (`--skip-video`) | Full Video Decode | Gate Verdict |
 | --- | --- | ---: | --- | ---: | ---: | --- | --- |

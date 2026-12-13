@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Layers, Scissors, Trash2, X } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { cn } from '../../lib/utils';
@@ -35,6 +35,7 @@ export function SubtaskBar({
   const { t } = useI18n();
   const [drafts, setDrafts] = useState<string[]>(() => segments.map((s) => s.task));
   const [focusedIdx, setFocusedIdx] = useState<number | null>(null);
+  const cancelBlurRef = useRef(false);
 
   const segSignature = segments.map((s) => `${s.start}:${s.end}:${s.task}`).join('|');
 
@@ -49,6 +50,10 @@ export function SubtaskBar({
   if (segments.length === 0) return null;
 
   const commitDraft = (idx: number) => {
+    if (cancelBlurRef.current) {
+      cancelBlurRef.current = false;
+      return;
+    }
     const seg = segments[idx];
     if (!seg) return;
     const raw = drafts[idx] ?? seg.task;
@@ -112,7 +117,10 @@ export function SubtaskBar({
               <input
                 type="text"
                 value={value}
-                onFocus={() => setFocusedIdx(idx)}
+                onFocus={() => {
+                  cancelBlurRef.current = false;
+                  setFocusedIdx(idx);
+                }}
                 onChange={(e) => {
                   const nextVal = e.target.value;
                   setDrafts((prev) => {
@@ -123,15 +131,22 @@ export function SubtaskBar({
                 }}
                 onBlur={() => {
                   setFocusedIdx((cur) => (cur === idx ? null : cur));
+                  if (cancelBlurRef.current) {
+                    cancelBlurRef.current = false;
+                    return;
+                  }
                   commitDraft(idx);
                 }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
                     e.preventDefault();
+                    cancelBlurRef.current = false;
                     commitDraft(idx);
                     (e.currentTarget as HTMLInputElement).blur();
                   } else if (e.key === 'Escape') {
                     e.preventDefault();
+                    e.stopPropagation();
+                    cancelBlurRef.current = true;
                     setDrafts((prev) => prev.map((v, i) => (i === idx ? seg.task : v)));
                     (e.currentTarget as HTMLInputElement).blur();
                   }

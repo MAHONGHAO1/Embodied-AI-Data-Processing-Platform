@@ -149,9 +149,19 @@ def check_episode_videos(
         ctx.stage("video_checks", "skipped", message="此次运行未启用视频检查")
         return
 
-    camera_paths = ctx.episode.camera_paths or {
-        ctx.episode.source.get("camera", "camera"): ctx.episode.video_path
-    }
+    has_explicit_no_camera = ("camera" in ctx.episode.source and not ctx.episode.source.get("camera"))
+    if ctx.episode.camera_paths:
+        camera_paths = ctx.episode.camera_paths
+    elif has_explicit_no_camera and not ctx.episode.video_path.is_file():
+        camera_paths = {}
+    else:
+        camera_paths = {ctx.episode.source.get("camera") or "camera": ctx.episode.video_path}
+    if not camera_paths:
+        for rule in ("video_decode", "video_frame_count", "video_timestamp_mapping"):
+            ctx.skipped(rule, "数据源未声明任何视频相机通道")
+        ctx.stage("video_decode", "skipped", message="数据源未声明任何视频相机通道")
+        ctx.stage("video_checks", "skipped", message="数据源未声明任何视频相机通道")
+        return
     camera_reports: dict[str, dict[str, Any]] = {}
     for camera_name, camera_path in camera_paths.items():
         camera_reports[camera_name] = _inspect_single_camera(

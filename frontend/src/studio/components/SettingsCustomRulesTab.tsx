@@ -16,9 +16,38 @@ export const EMPTY_CUSTOM_RULES: CustomTeamRules = {
   channel_bounds: [],
 };
 
+export function computeActiveCustomRulesCount(settings: StudioSettings | null): number {
+  if (!settings) return 0;
+  if (typeof settings.active_custom_rules_count === 'number') return settings.active_custom_rules_count;
+  const r = settings.custom_rules;
+  if (!r?.enabled) return 0;
+  const validBounds = (r.channel_bounds || []).filter(
+    (b) => b.channel.trim().length > 0 && (b.min != null || b.max != null),
+  );
+  return (
+    Number(r.min_duration_s != null || r.max_duration_s != null) +
+    Number(r.min_frames != null || r.max_frames != null) +
+    Number((r.required_cameras?.length ?? 0) > 0) +
+    validBounds.length
+  );
+}
+
+export function sanitizeCustomRulesForSave(rules: CustomTeamRules | undefined): CustomTeamRules | undefined {
+  if (!rules) return undefined;
+  const cleanedBounds = (rules.channel_bounds || [])
+    .filter((b) => !(b.channel.trim() === '' && b.min == null && b.max == null))
+    .map((b) => ({ ...b, channel: b.channel.trim() }));
+  return {
+    ...rules,
+    channel_bounds: cleanedBounds,
+  };
+}
+
+const COMPLETE_DECIMAL_RE = /^-?(?:\d+(?:\.\d+)?|\.\d+)$/;
+
 function parseOptFloat(raw: string, minAllowed = -1e6): number | null {
   const s = raw.trim();
-  if (!s) return null;
+  if (!s || !COMPLETE_DECIMAL_RE.test(s)) return null;
   const n = Number(s);
   return Number.isFinite(n) && n >= minAllowed ? n : null;
 }
@@ -61,10 +90,21 @@ export function validateCustomRulesDraft(
     return t('自定义规矩：最少帧数不能大于最多帧数', 'Custom Rules: min frames cannot exceed max frames');
   }
   for (const b of rules.channel_bounds || []) {
+    const ch = b.channel.trim();
+    if (!ch && b.min == null && b.max == null) continue;
+    if (!ch) {
+      return t('自定义规矩：关节限制必须填写关节名或序号', 'Custom Rules: joint limit row requires a channel name or index');
+    }
+    if (b.min == null && b.max == null) {
+      return t(
+        `自定义规矩：关节 ${ch} 至少需要填写下限或上限之一`,
+        `Custom Rules: channel "${ch}" must specify at least a min or max bound`,
+      );
+    }
     if (b.min != null && b.max != null && b.min > b.max) {
       return t(
-        `自定义规矩：关节 ${b.channel} 的下限 (${b.min}) 不能大于上限 (${b.max})`,
-        `Custom Rules: channel ${b.channel} min (${b.min}) cannot exceed max (${b.max})`,
+        `自定义规矩：关节 ${ch} 的下限 (${b.min}) 不能大于上限 (${b.max})`,
+        `Custom Rules: channel ${ch} min (${b.min}) cannot exceed max (${b.max})`,
       );
     }
   }
@@ -90,13 +130,41 @@ export function SettingsCustomRulesTab({
   const importRef = useRef<HTMLInputElement | null>(null);
   const rules: CustomTeamRules = draft.custom_rules ?? EMPTY_CUSTOM_RULES;
   const [camerasText, setCamerasText] = useState<string>(() => (rules.required_cameras || []).join(', '));
+  const [minDurText, setMinDurText] = useState<string>(() => (rules.min_duration_s != null ? String(rules.min_duration_s) : ''));
+  const [maxDurText, setMaxDurText] = useState<string>(() => (rules.max_duration_s != null ? String(rules.max_duration_s) : ''));
+  const [boundDrafts, setBoundDrafts] = useState<Array<{ min: string; max: string }>>(() =>
+    (rules.channel_bounds || []).map((b) => ({
+      min: b.min != null ? String(b.min) : '',
+      max: b.max != null ? String(b.max) : '',
+    })),
+  );
   const editingCamerasRef = useRef(false);
+  const editingDurRef = useRef(false);
+  const editingBoundRef = useRef(false);
 
   useEffect(() => {
     if (!editingCamerasRef.current) {
       setCamerasText((rules.required_cameras || []).join(', '));
     }
   }, [rules.required_cameras]);
+
+  useEffect(() => {
+    if (!editingDurRef.current) {
+      setMinDurText(rules.min_duration_s != null ? String(rules.min_duration_s) : '');
+      setMaxDurText(rules.max_duration_s != null ? String(rules.max_duration_s) : '');
+    }
+  }, [rules.min_duration_s, rules.max_duration_s]);
+
+  useEffect(() => {
+    if (!editingBoundRef.current) {
+      setBoundDrafts(
+        (rules.channel_bounds || []).map((b) => ({
+          min: b.min != null ? String(b.min) : '',
+          max: b.max != null ? String(b.max) : '',
+        })),
+      );
+    }
+  }, [rules.channel_bounds]);
 
   const updateRules = (patch: Partial<CustomTeamRules>, autoEnable = false) => {
     setDraft((prev) => {
@@ -117,6 +185,7 @@ export function SettingsCustomRulesTab({
 
   const addBound = () => {
     const defaultChan = featureNames[0] || '0';
+    setBoundDrafts((prev) => [...prev, { min: '-90', max: '90' }]);
     updateRules(
       {
         channel_bounds: [
@@ -129,6 +198,7 @@ export function SettingsCustomRulesTab({
   };
 
   const removeBound = (idx: number) => {
+    setBoundDrafts((prev) => prev.filter((_, i) => i !== idx));
     updateRules({
       channel_bounds: (rules.channel_bounds || []).filter((_, i) => i !== idx),
     });
@@ -211,15 +281,27 @@ export function SettingsCustomRulesTab({
           <div>
             <label className="block mb-1 text-[11px] text-[var(--fg-muted)]">{t('最短秒数 (s)', 'Min Duration (s)')}</label>
             <Input
-              type="number"
-              min="0"
-              step="0.5"
+              type="text"
+              inputMode="decimal"
               data-testid="custom-rule-min-duration"
               placeholder={t('例如 3', 'e.g. 3')}
-              value={rules.min_duration_s ?? ''}
+              value={minDurText}
+              onFocus={() => {
+                editingDurRef.current = true;
+              }}
+              onBlur={() => {
+                editingDurRef.current = false;
+                setMinDurText(rules.min_duration_s != null ? String(rules.min_duration_s) : '');
+              }}
               onChange={(e) => {
-                const v = parseOptFloat(e.target.value, 0);
-                updateRules({ min_duration_s: v }, v !== null);
+                const raw = e.target.value;
+                setMinDurText(raw);
+                if (!raw.trim()) {
+                  updateRules({ min_duration_s: null });
+                } else {
+                  const v = parseOptFloat(raw, 0);
+                  if (v !== null) updateRules({ min_duration_s: v }, true);
+                }
               }}
               className="h-8 text-xs"
             />
@@ -227,15 +309,27 @@ export function SettingsCustomRulesTab({
           <div>
             <label className="block mb-1 text-[11px] text-[var(--fg-muted)]">{t('最长秒数 (s)', 'Max Duration (s)')}</label>
             <Input
-              type="number"
-              min="0.1"
-              step="0.5"
+              type="text"
+              inputMode="decimal"
               data-testid="custom-rule-max-duration"
               placeholder={t('例如 30', 'e.g. 30')}
-              value={rules.max_duration_s ?? ''}
+              value={maxDurText}
+              onFocus={() => {
+                editingDurRef.current = true;
+              }}
+              onBlur={() => {
+                editingDurRef.current = false;
+                setMaxDurText(rules.max_duration_s != null ? String(rules.max_duration_s) : '');
+              }}
               onChange={(e) => {
-                const v = parseOptFloat(e.target.value, 0.05);
-                updateRules({ max_duration_s: v }, v !== null);
+                const raw = e.target.value;
+                setMaxDurText(raw);
+                if (!raw.trim()) {
+                  updateRules({ max_duration_s: null });
+                } else {
+                  const v = parseOptFloat(raw, 0.05);
+                  if (v !== null) updateRules({ max_duration_s: v }, true);
+                }
               }}
               className="h-8 text-xs"
             />
@@ -331,19 +425,61 @@ export function SettingsCustomRulesTab({
                 </div>
                 <div className="col-span-2">
                   <Input
-                    type="number"
+                    type="text"
+                    inputMode="decimal"
                     placeholder={t('下限', 'Min')}
-                    value={b.min ?? ''}
-                    onChange={(e) => updateBound(idx, { min: parseOptFloat(e.target.value) })}
+                    value={boundDrafts[idx]?.min ?? (b.min != null ? String(b.min) : '')}
+                    onFocus={() => {
+                      editingBoundRef.current = true;
+                    }}
+                    onBlur={() => {
+                      editingBoundRef.current = false;
+                      setBoundDrafts((prev) =>
+                        prev.map((d, i) => (i === idx ? { ...d, min: b.min != null ? String(b.min) : '' } : d)),
+                      );
+                    }}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      setBoundDrafts((prev) =>
+                        prev.map((d, i) => (i === idx ? { ...d, min: raw } : d)),
+                      );
+                      if (!raw.trim()) {
+                        updateBound(idx, { min: null });
+                      } else {
+                        const parsed = parseOptFloat(raw);
+                        if (parsed !== null) updateBound(idx, { min: parsed });
+                      }
+                    }}
                     className="h-8 text-xs"
                   />
                 </div>
                 <div className="col-span-2">
                   <Input
-                    type="number"
+                    type="text"
+                    inputMode="decimal"
                     placeholder={t('上限', 'Max')}
-                    value={b.max ?? ''}
-                    onChange={(e) => updateBound(idx, { max: parseOptFloat(e.target.value) })}
+                    value={boundDrafts[idx]?.max ?? (b.max != null ? String(b.max) : '')}
+                    onFocus={() => {
+                      editingBoundRef.current = true;
+                    }}
+                    onBlur={() => {
+                      editingBoundRef.current = false;
+                      setBoundDrafts((prev) =>
+                        prev.map((d, i) => (i === idx ? { ...d, max: b.max != null ? String(b.max) : '' } : d)),
+                      );
+                    }}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      setBoundDrafts((prev) =>
+                        prev.map((d, i) => (i === idx ? { ...d, max: raw } : d)),
+                      );
+                      if (!raw.trim()) {
+                        updateBound(idx, { max: null });
+                      } else {
+                        const parsed = parseOptFloat(raw);
+                        if (parsed !== null) updateBound(idx, { max: parsed });
+                      }
+                    }}
                     className="h-8 text-xs"
                   />
                 </div>
@@ -392,7 +528,11 @@ export function SettingsCustomRulesTab({
             variant="outline"
             size="xs"
             data-testid="export-custom-rules-btn"
-            onClick={() => triggerJsonDownload('robodata_custom_rules.json', { custom_rules: rules })}
+            onClick={() =>
+              triggerJsonDownload('robodata_custom_rules.json', {
+                custom_rules: sanitizeCustomRulesForSave(rules) ?? rules,
+              })
+            }
             className="gap-1"
           >
             <Download className="h-3.5 w-3.5" />

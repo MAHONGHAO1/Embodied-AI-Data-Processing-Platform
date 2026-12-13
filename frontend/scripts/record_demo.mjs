@@ -1,10 +1,11 @@
 import { chromium } from 'playwright';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 const outDir = process.argv[2] || path.resolve('demo-record');
 const baseUrl = process.argv[3] || 'http://127.0.0.1:8765';
-const exportDir = process.argv[4] || 'C:\\Temp\\so101_clean_v3';
+const exportDir = process.argv[4] || path.join(os.tmpdir(), 'robodata_so101_clean_v3');
 
 fs.mkdirSync(outDir, { recursive: true });
 fs.rmSync(exportDir, { recursive: true, force: true });
@@ -37,7 +38,7 @@ const browser = await launchBrowser();
   if (await demoBtn.isVisible({ timeout: 2500 }).catch(() => false)) {
     await demoBtn.click();
   }
-  await prepPage.waitForSelector('text=三项核心质检评分', { timeout: 20000 });
+  await prepPage.waitForSelector('text=四维具身数据健康评分', { timeout: 20000 });
   const resetBtn = prepPage.getByRole('button', { name: /一键还原|撤销自动修好/ }).first();
   if (await resetBtn.isVisible({ timeout: 1000 }).catch(() => false)) {
     await resetBtn.click();
@@ -64,7 +65,7 @@ const demoBtn = page.getByRole('button', { name: /一键体验演示数据/ });
 if (await demoBtn.isVisible({ timeout: 1500 }).catch(() => false)) {
   await demoBtn.click();
 }
-await page.waitForSelector('text=三项核心质检评分', { timeout: 20000 });
+await page.waitForSelector('text=四维具身数据健康评分', { timeout: 20000 });
 
 // Wait until background deep scan completes & initial toast clears for an ultra-clean opening frame
 await page.waitForFunction(

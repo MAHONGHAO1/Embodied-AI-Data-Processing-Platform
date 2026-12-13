@@ -1,10 +1,4 @@
-"""Pure-Python read-only ROS 1 `.bag` (`#ROSBAG V2.0`) sniffer, lazy frame provider, and loader.
-
-Zero ROS 1 Noetic / `rospy` / `rosbags` dependency required: parses ROS 1 Bag v2.0 chunks
-(uncompressed & bz2, including unindexed `Ctrl+C` crashed bags!) and deserializes standard
-ROS 1 genpy binary messages (`sensor_msgs/JointState`, `CompressedImage`, `Image`,
-`geometry_msgs/PoseStamped`, `TwistStamped`, `std_msgs/Float32MultiArray`, `Float64MultiArray`).
-"""
+"""Pure-Python read-only ROS 1 `.bag` (`#ROSBAG V2.0`) sniffer, lazy frame provider, and loader."""
 
 from __future__ import annotations
 
@@ -21,11 +15,7 @@ from typing import Any, Callable
 import numpy as np
 
 from .export_parallel import select_ingest_process_workers
-from .formats_common import (
-    _bytes_to_rgb,
-    _natural_sort_key,
-    _rgb_to_jpeg,
-)
+from .formats_common import _bytes_to_rgb, _natural_sort_key, _rgb_to_jpeg
 from .logging_utils import get_studio_logger
 from .ros1_bag_codec import (
     _decode_ros1_image_msg,
@@ -35,6 +25,8 @@ from .ros1_bag_codec import (
 )
 
 _ROSBAG_V2_MAGIC = b"#ROSBAG V2.0\n"
+_MAX_BAG_HEADER_BYTES = 16 * 1024 * 1024
+_MAX_BAG_CHUNK_BYTES = 256 * 1024 * 1024
 
 
 def discover_rosbag_files(root: Path) -> list[Path]:
@@ -45,8 +37,12 @@ def discover_rosbag_files(root: Path) -> list[Path]:
         raise ValueError(f"不是有效的 ROS 1 .bag 文件：{resolved.name}")
     files = [p for p in resolved.iterdir() if p.is_file() and p.suffix.lower() == ".bag"]
     if not files:
+        for sub in sorted(resolved.iterdir(), key=lambda p: _natural_sort_key(p.name)):
+            if sub.is_dir() and not sub.name.startswith("."):
+                files.extend(p for p in sub.iterdir() if p.is_file() and p.suffix.lower() == ".bag")
+    if not files:
         raise ValueError(f"目录 {resolved.name} 中未找到 ROS 1 .bag 文件")
-    return sorted(files, key=lambda p: _natural_sort_key(p.name))
+    return sorted(files, key=lambda p: _natural_sort_key(p.relative_to(resolved).as_posix()))
 
 
 # Re-exported codec helpers for backward compatibility
@@ -61,15 +57,7 @@ _ROS1_CODEC_EXPORTS = (
 class Ros1BagFrameProvider:
     """Lazy single-frame reader seeking directly to uncompressed or bz2-chunked ROS 1 `.bag` offsets."""
 
-    def __init__(
-        self,
-        bag_path: Path,
-        msg_type: str,
-        pointers: list[tuple[str, int, int, int, int]],
-        *,
-        width: int = 0,
-        height: int = 0,
-    ):
+    def __init__(self, bag_path: Path, msg_type: str, pointers: list[tuple[str, int, int, int, int]], *, width: int = 0, height: int = 0):
         # Each pointer: (compression, chunk_file_offset, chunk_raw_len, msg_data_offset_in_chunk, msg_data_len)
         self.bag_path = Path(bag_path)
         self.msg_type = msg_type
@@ -91,11 +79,15 @@ class Ros1BagFrameProvider:
         with self._lock:
             chunk_buf = self._chunk_cache.get(c_off)
         if chunk_buf is None:
+            if c_len < 0 or c_len > _MAX_BAG_CHUNK_BYTES:
+                raise ValueError(f"ROS 1 Bag chunk 大小异常（{c_len} bytes）")
             with open(self.bag_path, "rb") as fh:
                 fh.seek(c_off)
                 raw_comp = fh.read(c_len)
             if comp == "bz2":
                 chunk_buf = bz2.decompress(raw_comp)
+                if len(chunk_buf) > _MAX_BAG_CHUNK_BYTES:
+                    raise ValueError("ROS 1 Bag 解压后 chunk 超出安全上限")
             else:
                 raise ValueError(f"不支持的 ROS 1 Bag chunk 压缩算法：{comp}")
             with self._lock:
@@ -133,7 +125,10 @@ def _read_bag_record_header(fh: Any) -> tuple[dict[str, bytes], int] | None:
     hlb = fh.read(4)
     if len(hlb) < 4:
         return None
-    hdr = _parse_bag_header_fields(fh.read(struct.unpack("<I", hlb)[0]))
+    hlen = struct.unpack("<I", hlb)[0]
+    if hlen > _MAX_BAG_HEADER_BYTES:
+        raise ValueError(f"ROS 1 Bag 记录头长度异常（{hlen} bytes）")
+    hdr = _parse_bag_header_fields(fh.read(hlen))
     dlb = fh.read(4)
     if len(dlb) < 4:
         return None
@@ -528,7 +523,17 @@ def load_rosbag_dataset(
     if not state_topic:
         raise ValueError("ROS 1 Bag 映射必须指定状态 Topic (state_key)")
 
-    cam_map = {t: _topic_to_cam_name(t) for t in cam_topics}
+    cam_map: dict[str, str] = {}
+    used_cams: set[str] = set()
+    for t in cam_topics:
+        base_c = _topic_to_cam_name(t)
+        cand_c = base_c
+        suffix = 2
+        while cand_c in used_cams:
+            cand_c = f"{base_c}_{suffix}"
+            suffix += 1
+        used_cams.add(cand_c)
+        cam_map[t] = cand_c
     cameras = [cam_map[t] for t in cam_topics]
     episodes_loaded: list[dict[str, Any]] = []
     discovered_names: list[str] = []

@@ -4,6 +4,8 @@ import { AlertCircle, GitCompare, RotateCcw, Scissors } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { cn } from '../../lib/utils';
 import { useI18n } from '../i18n';
+import { translateBackendText } from '../i18n_messages';
+import { getPlainRuleLabel } from '../quality';
 import type { StudioEpisodeDetail } from '../types';
 
 interface TimelinePlotProps {
@@ -25,8 +27,9 @@ export function TimelinePlot({
   onSeekFrame,
   onTrimChange,
 }: TimelinePlotProps) {
-  const { t } = useI18n();
+  const { lang, t } = useI18n();
   const [seriesMode, setSeriesMode] = useState<'action' | 'state'>('action');
+  const [channelPage, setChannelPage] = useState(0);
   const [showRepairDiff, setShowRepairDiff] = useState(true);
   const containerRef = useRef<HTMLDivElement>(null);
   const plotRef = useRef<uPlot | null>(null);
@@ -80,13 +83,26 @@ export function TimelinePlot({
     ? episode.action_series
     : episode.state_series;
 
-  // Show up to 6 channels simultaneously for crisp legibility
-  const shownCount = Math.min(6, rawChannels.length);
+  useEffect(() => {
+    if (channelPage > 0 && rawChannels.length <= channelPage * 6) {
+      setChannelPage(0);
+    }
+  }, [rawChannels.length, channelPage]);
+
+  const effectivePage = rawChannels.length <= channelPage * 6 ? 0 : channelPage;
+  const startDim = effectivePage * 6;
+  const visibleChannels = useMemo(
+    () => rawChannels.slice(startDim, startDim + 6),
+    [rawChannels, startDim],
+  );
+  const bankCount = Math.ceil(rawChannels.length / 6);
 
   const activeRepairs = useMemo(() => {
     const colKey = seriesMode === 'action' && episode.action_series.length > 0 ? 'action' : 'observation.state';
-    return (episode.repair_overlay ?? []).filter((r) => r.column === colKey && r.dim < shownCount);
-  }, [episode.repair_overlay, episode.action_series.length, seriesMode, shownCount]);
+    return (episode.repair_overlay ?? []).filter(
+      (r) => r.column === colKey && r.dim >= startDim && r.dim < startDim + visibleChannels.length,
+    );
+  }, [episode.repair_overlay, episode.action_series.length, seriesMode, startDim, visibleChannels.length]);
 
   const totalRepairCount = (episode.repair_overlay ?? []).length;
 
@@ -100,17 +116,17 @@ export function TimelinePlot({
         unique.set(iss.frame_index, {
           frame: iss.frame_index,
           severity: iss.severity,
-          label: iss.label,
+          label: getPlainRuleLabel(iss.rule, translateBackendText(iss.label, lang), lang),
         });
       }
     }
     return Array.from(unique.values()).sort((a, b) => a.frame - b.frame);
-  }, [episode.issues]);
+  }, [episode.issues, lang]);
 
-  // Build uPlot Canvas instance cleanly on episode / seriesMode / theme change
+  // Build uPlot Canvas instance cleanly on episode / seriesMode / channel bank / theme change
   useEffect(() => {
     const el = containerRef.current;
-    if (!el || episode.row_count === 0 || shownCount === 0) return;
+    if (!el || episode.row_count === 0 || visibleChannels.length === 0) return;
     // jsdom in tests lacks full Canvas 2D context
     if (typeof window !== 'undefined' && /jsdom/i.test(window.navigator.userAgent)) return;
 
@@ -120,7 +136,7 @@ export function TimelinePlot({
 
     const data: uPlot.AlignedData = [
       xData,
-      ...rawChannels.slice(0, shownCount).map((ch) => ch.map((v) => (v === null ? null : v))),
+      ...visibleChannels.map((ch) => ch.map((v) => (v === null ? null : v))),
     ];
 
     const isDark = theme === 'dark';
@@ -158,12 +174,15 @@ export function TimelinePlot({
       ],
       series: [
         {},
-        ...Array.from({ length: shownCount }, (_, i) => ({
-          label: episode.channel_names[i] ?? `ch_${i}`,
-          stroke: CHANNEL_COLORS[i % CHANNEL_COLORS.length],
-          width: 1.5,
-          points: { show: false },
-        })),
+        ...visibleChannels.map((_ch, i) => {
+          const dimIdx = startDim + i;
+          return {
+            label: episode.channel_names[dimIdx] ?? `ch_${dimIdx}`,
+            stroke: CHANNEL_COLORS[dimIdx % CHANNEL_COLORS.length],
+            width: 1.5,
+            points: { show: false },
+          };
+        }),
       ],
       hooks: {
         draw: [
@@ -223,7 +242,7 @@ export function TimelinePlot({
             // 3b. Draw Before/After spike repair ghost overlay (dashed original spike + emerald repaired dot)
             if (showRepairDiffRef.current && activeRepairs.length > 0) {
               for (const rep of activeRepairs) {
-                const ch = rawChannels[rep.dim];
+                const ch = visibleChannels[rep.dim - startDim];
                 if (!ch || rep.frame <= 0 || rep.frame >= ch.length - 1) continue;
                 const prevV = ch[rep.frame - 1];
                 const nextV = ch[rep.frame + 1];
@@ -324,10 +343,11 @@ export function TimelinePlot({
     episode.row_count,
     episode.metrics.suggested_trim_in,
     episode.metrics.suggested_trim_out,
-    rawChannels,
+    episode.channel_names,
+    visibleChannels,
+    startDim,
     seriesMode,
     theme,
-    shownCount,
     issueMarkers,
     activeRepairs,
     maxFrame,
@@ -352,7 +372,7 @@ export function TimelinePlot({
                 seriesMode === 'action' ? 'bg-sky-500/20 text-sky-400 font-medium' : 'text-[var(--fg-muted)]',
               )}
             >
-              Action
+              {t('动作', 'Action')}
             </button>
             <button
               type="button"
@@ -362,21 +382,54 @@ export function TimelinePlot({
                 seriesMode === 'state' ? 'bg-sky-500/20 text-sky-400 font-medium' : 'text-[var(--fg-muted)]',
               )}
             >
-              State
+              {t('状态', 'State')}
             </button>
           </div>
 
+          {bankCount > 1 && (
+            <div
+              role="group"
+              aria-label={t('通道分组切换', 'Channel bank switcher')}
+              className="flex items-center rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-0.5 text-[10px] shrink-0"
+            >
+              {Array.from({ length: bankCount }, (_, pageIdx) => {
+                const bStart = pageIdx * 6 + 1;
+                const bEnd = Math.min(rawChannels.length, (pageIdx + 1) * 6);
+                const rangeText = bStart === bEnd ? `${bStart}` : `${bStart}–${bEnd}`;
+                return (
+                  <button
+                    key={pageIdx}
+                    type="button"
+                    data-testid={`channel-bank-${pageIdx}`}
+                    onClick={() => setChannelPage(pageIdx)}
+                    className={cn(
+                      'rounded px-1.5 py-0.5 font-mono cursor-pointer transition-colors whitespace-nowrap',
+                      effectivePage === pageIdx
+                        ? 'bg-sky-500/20 text-sky-500 dark:text-sky-300 font-semibold'
+                        : 'text-[var(--fg-muted)] hover:text-[var(--fg-primary)]',
+                    )}
+                  >
+                    {t(`通道 ${rangeText}`, `Ch ${rangeText}`)}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           {/* Compact channel color dots */}
           <div className="hidden lg:flex items-center gap-2 overflow-hidden">
-            {Array.from({ length: shownCount }, (_, i) => (
-              <span key={i} className="inline-flex items-center gap-1 text-[10px] font-mono text-[var(--fg-muted)]">
-                <span
-                  className="h-2 w-2 rounded-full"
-                  style={{ backgroundColor: CHANNEL_COLORS[i % CHANNEL_COLORS.length] }}
-                />
-                {episode.channel_names[i] ?? `ch_${i}`}
-              </span>
-            ))}
+            {visibleChannels.map((_ch, i) => {
+              const dimIdx = startDim + i;
+              return (
+                <span key={dimIdx} className="inline-flex items-center gap-1 text-[10px] font-mono text-[var(--fg-muted)]">
+                  <span
+                    className="h-2 w-2 rounded-full"
+                    style={{ backgroundColor: CHANNEL_COLORS[dimIdx % CHANNEL_COLORS.length] }}
+                  />
+                  {episode.channel_names[dimIdx] ?? `ch_${dimIdx}`}
+                </span>
+              );
+            })}
           </div>
         </div>
 

@@ -39,11 +39,18 @@ def test_vlm_settings_ssrf_masking_and_montage(tmp_path: Path, monkeypatch: pyte
     assert pub["vlm_api_key_masked"] == "sk-s••••9999"
     assert "super-secret" not in pub["vlm_api_key_masked"]
 
-    # Reject cleartext non-local http, cloud metadata IP, hex/decimal/shorthand/IPv6-mapped IPs, userinfo, shell chars
+    # Private LAN Ollama / vLLM workstation over http:// is allowed for VLM, but blocked for HF mirror
+    lan_cfg = studio_settings.update_settings({"vlm_base_url": "http://192.168.1.50:11434/v1/"})
+    assert lan_cfg["vlm_base_url"] == "http://192.168.1.50:11434/v1"
+    with pytest.raises(ValueError):
+        studio_settings.update_settings({"hf_endpoint": "https://10.0.0.5"})
+
+    # Reject cleartext public http, cloud metadata IPs (AWS/Alibaba), hex/decimal/shorthand/IPv6-mapped IPs, userinfo, shell chars
     for bad in (
         "http://api.openai.com/v1",
+        "http://169.254.169.254/latest/meta-data",
         "https://169.254.169.254/latest/meta-data",
-        "https://10.0.0.5/v1",
+        "https://100.100.100.200/latest/meta-data",
         "https://0xa9fea9fe/v1",
         "https://2852039166/v1",
         "https://127.1/v1",

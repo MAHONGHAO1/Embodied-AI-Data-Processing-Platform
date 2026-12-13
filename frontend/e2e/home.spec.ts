@@ -1,5 +1,134 @@
 import { expect, test } from '@playwright/test';
 
+test.beforeEach(async ({ page }) => {
+  // Catch-all route registered FIRST so Playwright LIFO matching lets test-specific routes override it,
+  // while preventing any unmocked /api/studio/* request from hitting Vite's :8765 proxy (0 ECONNREFUSED).
+  await page.route('**/api/studio/**', async (route) => {
+    const url = route.request().url();
+    if (url.endsWith('/api/studio/health')) {
+      await route.fulfill({
+        json: {
+          ok: true,
+          version: '2.4.0',
+          rule_version: '1.0.0',
+          studio: 'v1',
+          browse_enabled: true,
+          initial_open: null,
+          default_export_root: '/tmp/exports',
+        },
+      });
+      return;
+    }
+    if (url.endsWith('/api/studio/settings')) {
+      await route.fulfill({
+        json: {
+          settings: {
+            accel_mode: 'auto',
+            video_preset: 'veryfast',
+            video_crf: 23,
+            default_export_dir: '',
+            effective_export_root: '/tmp/exports',
+            inspect_profile: 'balanced',
+            robot_profile: 'auto',
+            default_min_frames: 16,
+            idle_trim_sensitivity: 'normal',
+            hf_endpoint: '',
+            hf_token_set: false,
+            hf_token_masked: '',
+            default_ui_mode: 'simple',
+            auto_save_html_report: true,
+            auto_open_export_folder: false,
+            vlm_enabled: false,
+            vlm_base_url: 'http://127.0.0.1:11434/v1',
+            vlm_model: 'qwen2.5vl',
+            vlm_api_key_set: false,
+            vlm_api_key_masked: '',
+            custom_rules: {
+              enabled: false,
+              min_duration_s: null,
+              max_duration_s: null,
+              min_frames: null,
+              max_frames: null,
+              required_cameras: [],
+              channel_bounds: [],
+            },
+            active_custom_rules_count: 0,
+          },
+          hardware: {
+            os_family: 'linux',
+            platform: 'Linux',
+            cpu_count: 8,
+            available_mem_gb: 16,
+            gpu_available: false,
+            gpu_codec: null,
+            gpu_reason_zh: '无独显',
+            gpu_reason_en: 'No GPU',
+            multiprocess_eligible: true,
+            multiprocess_reason_zh: '可用',
+            multiprocess_reason_en: 'Eligible',
+          },
+          cache: { cache_root: '/tmp/cache', total_mb: 0, items: [] },
+        },
+      });
+      return;
+    }
+    if (url.endsWith('/api/studio/robot-profiles')) {
+      await route.fulfill({
+        json: {
+          profiles: [
+            { id: 'auto', name_zh: '自动', name_en: 'Auto', description_zh: '', description_en: '', dof: null, units: 'auto' },
+          ],
+        },
+      });
+      return;
+    }
+    if (url.endsWith('/api/studio/recent')) {
+      await route.fulfill({ json: { items: [] } });
+      return;
+    }
+    if (url.endsWith('/api/studio/open-progress')) {
+      await route.fulfill({ json: { active: false, stage: 'idle', completed: 0, total: 0, detail: '' } });
+      return;
+    }
+    if (url.endsWith('/insights')) {
+      await route.fulfill({
+        json: {
+          active_episodes: 2,
+          total_episodes: 2,
+          diversity_score: 100,
+          status: 'good',
+          elapsed_ms: 1.0,
+          alerts: [],
+          task_balance: { unique_tasks: 1, imbalance_ratio: 1.0, imbalance_flagged: false, tasks: [] },
+          duration_stats: { min_s: 4.5, p50_s: 5.75, p95_s: 6.88, max_s: 7.0, cv: 0.21 },
+          channel_coverage: { source_field: 'action', total_samples: 230, constant_channels: 0, squeezed_channels: 0, channels: [] },
+          duplicate_clusters: { checked_episodes: 2, capped: false, exact_cluster_count: 0, near_cluster_count: 0, duplicate_episode_count: 0, redundant_episode_indices: [], clusters: [] },
+        },
+      });
+      return;
+    }
+    if (url.endsWith('/export-progress')) {
+      await route.fulfill({
+        json: { active: false, stage: 'idle', completed: 0, total: 0, completed_frames: 0, total_frames: 0, fps: 0, eta_seconds: 0, detail: '' },
+      });
+      return;
+    }
+    if (url.endsWith('/events')) {
+      await route.fulfill({ status: 200, contentType: 'text/event-stream', body: '' });
+      return;
+    }
+    if (url.includes('/videos/')) {
+      await route.fulfill({ status: 200, contentType: 'video/mp4', body: '' });
+      return;
+    }
+    if (url.includes('/frames/')) {
+      await route.fulfill({ status: 200, contentType: 'image/jpeg', body: Buffer.from([0xff, 0xd8, 0xff, 0xd9]) });
+      return;
+    }
+    await route.fulfill({ json: { ok: true } });
+  });
+});
+
 const mockSession = {
   status: 'ready',
   session_id: 'e2e-demo-1',

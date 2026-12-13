@@ -24,65 +24,28 @@ from ..errors import explain_error
 from .engine import NeedsMappingError, get_studio_manager
 from .formats import MissingFormatDependencyError
 from .fs import (
-    browse_directory,
-    detect_os_family,
-    is_loopback_host,
-    is_remote_browse_allowed,
-    list_recent_datasets,
-    normalize_user_path,
-    reject_unc_path,
+    browse_directory, detect_os_family, is_loopback_host, is_remote_browse_allowed, list_recent_datasets,
 )
 from .fs_discover import discover_datasets
 from .merge import merge_lerobot_datasets, probe_merge_sources
 from .router_schemas import (
-    BatchActionRequest,
-    CurationPatchRequest,
-    ExportRequest,
-    MergeProbeRequest,
-    MergeRunRequest,
-    OpenDatasetRequest,
-    OpenFolderRequest,
-    ProbeRequest,
-    SettingsPatchRequest,
-    SpikeRepairPayload,
-    SubtaskSegmentPayload,
+    BatchActionRequest, CurationPatchRequest, ExportRequest, MergeProbeRequest,
+    MergeRunRequest, OpenDatasetRequest, OpenFolderRequest, ProbeRequest,
+    SettingsPatchRequest, SpikeRepairPayload, SubtaskSegmentPayload,
+    _guard_local_path, _scrub_session_paths,
 )
 from .settings import (
-    clear_ephemeral_caches,
-    inspect_cache_usage,
-    inspect_hardware_profile,
-    load_settings,
-    open_local_folder,
-    public_settings,
-    resolve_default_export_root,
-    update_settings,
+    clear_ephemeral_caches, inspect_cache_usage, inspect_hardware_profile,
+    load_settings, open_local_folder, public_settings, resolve_default_export_root, update_settings,
 )
 
 router = APIRouter(prefix="/api/studio", tags=["studio"])
 
-
-def _guard_local_path(raw: str | None) -> Path:
-    if not is_remote_browse_allowed():
-        raise PermissionError("远程监听模式下默认禁止访问或写入服务端任意本地路径（可通过 --allow-remote-browse 开启）")
-    reject_unc_path(str(raw or ""))
-    resolved = normalize_user_path(str(raw or ""))
-    reject_unc_path(str(resolved))
-    return resolved
-
-
 __all__ = [
-    "BatchActionRequest",
-    "CurationPatchRequest",
-    "ExportRequest",
-    "MergeProbeRequest",
-    "MergeRunRequest",
-    "OpenDatasetRequest",
-    "OpenFolderRequest",
-    "ProbeRequest",
-    "SettingsPatchRequest",
-    "SpikeRepairPayload",
-    "SubtaskSegmentPayload",
-    "router",
+    "BatchActionRequest", "CurationPatchRequest", "ExportRequest", "MergeProbeRequest",
+    "MergeRunRequest", "OpenDatasetRequest", "OpenFolderRequest", "ProbeRequest",
+    "SettingsPatchRequest", "SpikeRepairPayload", "SubtaskSegmentPayload",
+    "_guard_local_path", "_scrub_session_paths", "router",
 ]
 
 
@@ -91,6 +54,12 @@ def studio_health():
     initial_kind = os.getenv("ROBODATA_STUDIO_OPEN_KIND", "").strip() or None
     initial_target = os.getenv("ROBODATA_STUDIO_OPEN_TARGET", "").strip() or None
     bind_host = os.getenv("ROBODATA_WEB_HOST", "127.0.0.1").strip() or "127.0.0.1"
+    browse_ok = is_remote_browse_allowed()
+    safe_initial = (
+        {"kind": initial_kind, "target": (Path(initial_target).name if (initial_kind == "local" and initial_target and not browse_ok) else initial_target)}
+        if initial_kind
+        else None
+    )
     return {
         "ok": True,
         "version": APP_VERSION,
@@ -98,9 +67,9 @@ def studio_health():
         "studio": "v1",
         "os_family": detect_os_family(),
         "host_scope": "loopback" if is_loopback_host(bind_host) else "remote",
-        "browse_enabled": is_remote_browse_allowed(),
-        "initial_open": {"kind": initial_kind, "target": initial_target} if initial_kind else None,
-        "default_export_root": resolve_default_export_root(),
+        "browse_enabled": browse_ok,
+        "initial_open": safe_initial,
+        "default_export_root": resolve_default_export_root() if browse_ok else "",
     }
 
 
@@ -109,7 +78,11 @@ async def get_studio_settings():
     cfg = load_settings()
     hw = await asyncio.to_thread(inspect_hardware_profile)
     cache = await asyncio.to_thread(inspect_cache_usage)
-    return {"settings": public_settings(cfg), "hardware": hw, "cache": cache}
+    pub = public_settings(cfg)
+    if not is_remote_browse_allowed():
+        pub = {**pub, "default_export_dir": "", "effective_export_root": ""}
+        cache = {**cache, "cache_root": ""}
+    return {"settings": pub, "hardware": hw, "cache": cache}
 
 
 @router.patch("/settings")
@@ -189,13 +162,16 @@ def get_open_progress():
 
 @router.get("/recent")
 def get_recent_datasets():
+    if not is_remote_browse_allowed():
+        return {"items": []}
     manager = get_studio_manager()
     return {"items": list_recent_datasets(manager._recipe_cache_root)}
 
 
 @router.get("/sessions")
 def list_sessions():
-    return {"sessions": get_studio_manager().list_sessions()}
+    items = [_scrub_session_paths(s) for s in get_studio_manager().list_sessions()]
+    return {"sessions": items}
 
 
 @router.post("/probe")
@@ -218,12 +194,23 @@ async def probe_local_path(request: ProbeRequest):
 async def open_dataset(request: OpenDatasetRequest):
     manager = get_studio_manager()
     try:
-        if request.kind == "local" and request.path:
-            _guard_local_path(request.path)
+        open_path = request.path
+        if request.kind == "local":
+            env_init_kind = os.getenv("ROBODATA_STUDIO_OPEN_KIND", "").strip()
+            env_init_target = os.getenv("ROBODATA_STUDIO_OPEN_TARGET", "").strip()
+            if (
+                not is_remote_browse_allowed()
+                and env_init_kind == "local"
+                and env_init_target
+                and request.path in {Path(env_init_target).name, "__server_initial__"}
+            ):
+                open_path = env_init_target
+            elif request.path:
+                _guard_local_path(request.path)
         session = await asyncio.to_thread(
             manager.open_dataset,
             kind=request.kind,
-            path=request.path,
+            path=open_path,
             hf_repo=request.hf_repo,
             hf_revision=request.hf_revision,
             max_episodes=request.max_episodes,
@@ -231,7 +218,7 @@ async def open_dataset(request: OpenDatasetRequest):
             force_probe=request.force_probe,
             start_deep_scan=True,
         )
-        return {"status": "ready", **session.snapshot()}
+        return {"status": "ready", **_scrub_session_paths(session.snapshot())}
     except NeedsMappingError as exc:
         return {"status": "needs_mapping", "path": exc.probe.get("path") or request.path, "probe": exc.probe}
     except MissingFormatDependencyError as exc:
@@ -253,7 +240,7 @@ async def open_dataset(request: OpenDatasetRequest):
 @router.get("/sessions/{session_id}")
 def get_session_snapshot(session_id: str):
     try:
-        return get_studio_manager().get_session(session_id).snapshot()
+        return _scrub_session_paths(get_studio_manager().get_session(session_id).snapshot())
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -449,7 +436,7 @@ def patch_curation(session_id: str, request: CurationPatchRequest):
                 k: (v.model_dump() if v is not None else None)
                 for k, v in request.smooth_configs.items()
             }
-        return get_studio_manager().update_curation(
+        return _scrub_session_paths(get_studio_manager().update_curation(
             session_id,
             decisions=request.decisions,
             trims=request.trims,
@@ -458,7 +445,7 @@ def patch_curation(session_id: str, request: CurationPatchRequest):
             spike_repairs=repairs_dict,
             lag_shifts=request.lag_shifts,
             smooth_configs=smooth_dict,
-        )
+        ))
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except (ValueError, OSError) as exc:
@@ -468,7 +455,7 @@ def patch_curation(session_id: str, request: CurationPatchRequest):
 @router.post("/sessions/{session_id}/batch-action")
 def run_batch_action(session_id: str, request: BatchActionRequest):
     try:
-        return get_studio_manager().batch_action(
+        return _scrub_session_paths(get_studio_manager().batch_action(
             session_id,
             action=request.action,
             score_threshold=request.score_threshold,
@@ -476,7 +463,7 @@ def run_batch_action(session_id: str, request: BatchActionRequest):
             find_text=request.find_text,
             replace_text=request.replace_text,
             episode_indices=request.episode_indices,
-        )
+        ))
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except (ValueError, OSError) as exc:
@@ -496,6 +483,8 @@ async def export_dataset(session_id: str, request: ExportRequest):
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
+    if not is_remote_browse_allowed():
+        raise HTTPException(status_code=403, detail="远程监听模式下默认禁止向服务端磁盘导出数据（可通过 --allow-remote-browse 开启）")
     if request.output_dir and request.output_dir.strip():
         try:
             out_path = _guard_local_path(request.output_dir)
@@ -530,6 +519,8 @@ async def export_dataset(session_id: str, request: ExportRequest):
 
 @router.post("/merge/probe")
 async def probe_merge_endpoint(request: MergeProbeRequest):
+    if not is_remote_browse_allowed():
+        raise HTTPException(status_code=403, detail="远程监听模式下默认禁止向服务端磁盘写入合并数据（可通过 --allow-remote-browse 开启）")
     try:
         for src in request.sources:
             _guard_local_path(src)
@@ -544,6 +535,8 @@ async def probe_merge_endpoint(request: MergeProbeRequest):
 
 @router.post("/merge/run")
 async def run_merge_endpoint(request: MergeRunRequest):
+    if not is_remote_browse_allowed():
+        raise HTTPException(status_code=403, detail="远程监听模式下默认禁止向服务端磁盘写入合并数据（可通过 --allow-remote-browse 开启）")
     try:
         for src in request.sources:
             _guard_local_path(src)
@@ -552,6 +545,8 @@ async def run_merge_endpoint(request: MergeRunRequest):
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+    if not is_remote_browse_allowed():
+        raise HTTPException(status_code=403, detail="远程监听模式下默认禁止向服务端磁盘导出数据（可通过 --allow-remote-browse 开启）")
     if request.output_dir and request.output_dir.strip():
         try:
             out_path = _guard_local_path(request.output_dir)

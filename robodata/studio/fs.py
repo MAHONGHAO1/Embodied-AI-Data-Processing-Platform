@@ -216,8 +216,13 @@ def _sniff_dir_badge(entry: Path) -> str | None:
                         sub_checked += 1
                         if sub_checked > 8:
                             break
-                        if schild.name.lower().endswith((".hdf5", ".h5")):
+                        sname_l = schild.name.lower()
+                        if sname_l.endswith((".hdf5", ".h5")):
                             return "hdf5"
+                        if sname_l.endswith(".mcap"):
+                            return "mcap"
+                        if sname_l.endswith(".bag"):
+                            return "rosbag"
                         if _TFRECORD_BROWSE_RE.search(schild.name):
                             return "rlds"
             except OSError:

@@ -1,6 +1,6 @@
 # 把 check 挂进 CI
 
-`robodata check` 的退出码和两种机器可读格式，都是为流水线准备的。CLI 核心已发布至 PyPI（`robodata-workbench`），仅含 6 个数据与音视频基础依赖（`numpy`、`pandas`、`pyarrow`、`av`、`requests`、`pillow`），不附带任何 Web 框架依赖。
+`robodata check` 的退出码和两种机器可读格式，都是为流水线准备的。CLI 已发布至 PyPI（`robodata-workbench`）：基础包仅含 6 个轻量依赖（`numpy`、`pandas`、`pyarrow`、`av`、`requests`、`pillow`），即可直接检查 **LeRobot v2.0/v2.1/v3.0、ROS 1 `.bag` 与 RLDS `.tfrecord`**；若流水线还需检查 **HDF5 或 ROS 2 `.mcap`**，安装 `robodata-workbench[formats]`（仅额外增加 `h5py` 与纯 Python `mcap` 解析器，不装 Web 框架、ROS 或 TensorFlow）。
 
 ---
 
@@ -56,7 +56,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install RoboData CLI
-        run: pip install robodata-workbench
+        run: pip install "robodata-workbench[formats]"
 
       - name: Check the dataset
         id: quality
@@ -87,7 +87,7 @@ jobs:
 
 `check` 返回 `2` / `3` / `4` 时这一步会红，`if: always()` 保证报告和契约仍然上传——**失败时恰恰最需要看报告**。
 
-`data/` 换成你自己的 LeRobot v2.0 或 v3.0 目录，或者直接传 `--hf-repo <owner/dataset>` 抽检 HuggingFace 仓库。没有数据想先在源码检出下看效果，把 `--data-root` 指到仓库里的 `fixtures/known-bad/frame-gap`，会稳定返回 `3`。
+`data/` 换成你自己的本地数据集路径（支持 LeRobot v2.0/v2.1/v3.0、HDF5、ROS 2 `.mcap`、ROS 1 `.bag`、RLDS `.tfrecord`），或者直接传 `--hf-repo <owner/dataset>` 抽检 HuggingFace 仓库。没有数据想先在源码检出下看效果，把 `--data-root` 指到仓库里的 `fixtures/known-bad/frame-gap`，会稳定返回 `3`。
 
 ## 一行引用：仓库自带的 Action
 

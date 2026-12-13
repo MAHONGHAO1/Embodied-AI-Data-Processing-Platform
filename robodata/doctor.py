@@ -84,14 +84,20 @@ def run_doctor() -> dict:
                                  f"APP_VERSION={APP_VERSION}，pyproject={pyproject_version}",
                                  None if version_ok else "运行 tests/test_version_consistency.py 定位漂移"))
 
-        conversion_ok = CONVERSION_PYTHON.is_file()
-        checks.append(_check("conversion_env", "pass" if conversion_ok else "warn",
-                             f"{CONVERSION_PYTHON}" if conversion_ok else "未找到独立转换环境",
-                             None if conversion_ok else "执行 uv sync --project tools/conversion --locked"))
+        if not (CONVERSION_TOOL_ROOT / "pyproject.toml").is_file():
+            checks.append(_check("conversion_env", "skip",
+                                 "当前环境未包含 tools/conversion（如容器精简镜像），跳过独立转换环境检查"))
+            checks.append(_check("conversion_pin", "skip",
+                                 "当前环境未包含 tools/conversion，跳过 lerobot 版本固定检查"))
+        else:
+            conversion_ok = CONVERSION_PYTHON.is_file()
+            checks.append(_check("conversion_env", "pass" if conversion_ok else "warn",
+                                 f"{CONVERSION_PYTHON}" if conversion_ok else "未找到独立转换环境",
+                                 None if conversion_ok else "执行 uv sync --project tools/conversion --locked"))
 
-        pinned = _pinned_lerobot()
-        checks.append(_check("conversion_pin", "pass" if pinned else "warn",
-                             f"lerobot=={pinned}" if pinned else "无法读取 tools/conversion/pyproject.toml 的 lerobot 固定版本"))
+            pinned = _pinned_lerobot()
+            checks.append(_check("conversion_pin", "pass" if pinned else "warn",
+                                 f"lerobot=={pinned}" if pinned else "无法读取 tools/conversion/pyproject.toml 的 lerobot 固定版本"))
 
     from .layout import Layout
     layout = Layout.current()
@@ -106,9 +112,9 @@ def run_doctor() -> dict:
     try:
         disk_target = config.PROJECT_ROOT if config.IS_SOURCE_CHECKOUT else layout.home
         free = shutil.disk_usage(disk_target).free
-        status = "pass" if free >= 30 * 1024 ** 3 else "warn"
+        status = "pass" if free >= 2 * 1024 ** 3 else "warn"
         checks.append(_check("disk_free", status, f"{free / (1024 ** 3):.1f} GiB 可用",
-                             None if status == "pass" else "全量 Matching Cable 建议至少 30–40 GB 空闲"))
+                             None if status == "pass" else "可用磁盘不足 2 GiB，导出或重编码大数据集前建议清理磁盘空间"))
     except OSError as exc:
         checks.append(_check("disk_free", "warn", f"无法读取磁盘空间：{exc}"))
 

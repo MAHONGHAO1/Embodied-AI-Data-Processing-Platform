@@ -1,71 +1,73 @@
 # 五分钟复现（外部验证用）
 
-这份页面的目标只有一个：让第一次接触仓库的人，在**不装 Docker、不下载大样本**的情况下，判断它能不能在自己机器上跑起来。复现结果可通过 GitHub Issues 的「独立复现报告」模板提交；失败同样有效。
+这份页面只有一个目标：让第一次接触本仓库的工程师，在**不装 Docker、不下载大数据集**的前提下，用几分钟验证 `robodata`（`v2.4.0`）能否在自己的环境跑通。复现结果可通过 GitHub Issues 的「独立复现报告」模板提交；失败同样有价值。
 
 ## 先决条件
 
-- Python 3.10–3.12
+- Python `3.10–3.12`
 - [uv](https://docs.astral.sh/uv/)
-- Node.js 24（只在跑前端时需要）
+- Node.js `>=20`（仅在修改前端源码并重新构建 `frontend/dist` 时需要；直接跑内置工作台不需要）
 
-## Tier 1 · 无网络（约 2 分钟）
+## Tier 1 · 离线验证（约 2 分钟，无需外网下载样本）
 
 ```bash
 git clone https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform.git
 cd Embodied-AI-Data-Processing-Platform
-uv sync --locked
-uv run --locked robodata verify-fixtures
-uv run --locked python -m pytest tests/test_version_consistency.py -q
+uv sync --locked --extra all
+uv run --locked --extra all robodata verify-fixtures
+uv run --locked --extra all python -m pytest tests/test_version_consistency.py -q
+uv run --locked --extra all python scripts/bench_v220_qc_accuracy.py
 ```
 
 期望结果：
 
-- `verify-fixtures` 输出 `8/8`，8 个已知坏样本都命中各自的 `EXPECTED.md` 判据；
-- 版本一致性测试输出 `1 passed, 1 skipped`（跳过的是只在打 tag 时运行的 Git tag 校验）。
+- `verify-fixtures` 输出 `8/8`，8 个已知坏样本全部命中各自 `EXPECTED.md` 声明的判据；
+- `test_version_consistency.py` 通过版本链与可选依赖一致性校验（仅跳过需设置 `CHECK_RELEASE_TAG=1` 的发版 tag 检查）；
+- `bench_v220_qc_accuracy.py` 在约 10–15 秒内完成 6 类注入故障检出率（`F1 = 1.0`）与真实机器人样本审计并打印 JSON 摘要。
 
-如果失败，请记录操作系统、Python / uv 版本、完整命令和报错原文。只写“跑不起来”无法定位。
+如果失败，请记录操作系统、Python / `uv` 版本、完整命令和原始报错文本。
 
-## Tier 2 · 固定真实样本（约 5–10 分钟，下载约 19.2 MB）
+## Tier 2 · 固定真实 SO-100 样本（约 3–5 分钟，下载约 19.2 MB）
 
 ```bash
-uv run --locked robodata fetch-sample --episodes 0-1 --data-root work/samples/so100-e0-1
-uv run --locked python scripts/verify_pipeline.py \
-  --sample work/samples/so100-e0-1 --episodes 0-1 --mode source \
-  --output work/acceptance/pipeline-source.json
+uv run --locked --extra all robodata fetch-sample --episodes 0-1 --data-root work/samples/so100-e0-1
+uv run --locked --extra all robodata check --data-root work/samples/so100-e0-1 --output work/acceptance
 ```
 
 期望结果：
 
-- 样本来自固定 revision `54141acb0bd6bcb868e34b4eb328f26481d333b2` 的完整 Episode 0 和 1；
-- 9 个文件 / 19,215,391 字节，逐文件大小与 SHA-256 校验通过；
-- 报告 `passed: true`，2 Episode / 1,300 帧，3 个阶段（来源、导入、审核夹具）。
+- 样本来自固定 revision `54141acb0bd6bcb868e34b4eb328f26481d333b2` 的完整 Episode `0` 和 `1`（9 个文件 / `19,215,391` 字节，逐文件大小与 SHA-256 校验通过）；
+- `robodata check` 退出码为 `0`，在 `work/acceptance/` 下写出 `quality_report.json` 与 `quality_report.html`（2 条 Episode / 1,300 帧全部通过）。
 
-`huggingface.co` 直连失败时，可以只改变传输端点：
+`huggingface.co` 直连受限时，可只切换传输镜像端点：
 
 ```bash
-uv run --locked robodata fetch-sample --episodes 0-1 \
+uv run --locked --extra all robodata fetch-sample --episodes 0-1 \
   --data-root work/samples/so100-e0-1 --endpoint https://hf-mirror.com
 ```
 
-`--endpoint` 只是传输路径；固定 revision 与清单哈希仍是信任根。镜像返回 429 时等待后重试，不要改成未固定的分支或最新版本。
+`--endpoint` 只改变下载传输路径；固定 revision 与清单 SHA-256 校验保持不变。镜像偶发 429 时等待后重试，不要改成未固定的分支。
 
-## 可选 · 完整 9 阶段（需要转换环境）
+## Tier 3 · 本地可视化工作台（约 30 秒，内置真机 SO-101 样本）
 
 ```bash
-uv sync --project tools/conversion --locked
-uv run --locked python scripts/verify_pipeline.py \
-  --sample work/samples/so100-e0-1 --episodes 0-1 --mode full \
-  --output work/acceptance/pipeline-full.json
+uv run --locked --extra all robodata open demo
 ```
 
-这会实际执行转换、官方 `lerobot 0.4.4` DataLoader 探针、交付打包和独立 ZIP 验证。隔离转换环境说明见 [tools/conversion/README.md](../tools/conversion/README.md)，公开数据集端到端实测基线见 [CASE_STUDY.md](CASE_STUDY.md)。没有转换环境时，Tier 1 / Tier 2 已经足够给出第一条外部反馈。
+期望结果：
 
-## 反馈时请只写可核对的事实
+- 本地服务在 `http://127.0.0.1:8765` 启动（端口被占用时自动顺延），无需 Node.js 即可直接打开内置 SO-101 真机双机位演示集；
+- 页面可正常完成多机位回放、>6-DoF 关节通道分页波形查看、一键去毛刺/裁死区/对齐滞后及配方导出。
+- 若你是从源码修改前端界面，再在 `frontend/` 下运行 `npm ci && npm run build` 即可更新静态资源。
 
-1. 操作系统、Python / uv 版本；有前端时附 Node.js 版本；
-2. 执行了哪一条命令（Tier 1 / Tier 2 / 完整）；
-3. 成功还是失败；失败请贴完整报错，不要只写摘要；
-4. 耗时；
-5. 是否有网络限制（`huggingface.co`、镜像、代理）。
+公开数据集实测基线详见 [CASE_STUDY.md](CASE_STUDY.md)、[QC_BENCHMARK.md](QC_BENCHMARK.md) 与 [BENCHMARKS_CLOUD.md](BENCHMARKS_CLOUD.md)。
 
-不需要真实姓名或账号。欢迎直接在仓库 GitHub Issues 中选择「独立复现报告」模板提交。
+## 提交复现反馈时请记录的事实
+
+1. 操作系统、Python / `uv` 版本（若重新构建了前端，附 Node.js 版本）；
+2. 执行的路径（Tier 1 / Tier 2 / Tier 3）；
+3. 通过还是失败；失败请贴完整 traceback，不要只贴一句话摘要；
+4. 实测耗时；
+5. 网络环境（直连 `huggingface.co`、镜像或代理）。
+
+无需真实姓名或机构信息，直接在仓库 GitHub Issues 选择「独立复现报告」模板提交即可。

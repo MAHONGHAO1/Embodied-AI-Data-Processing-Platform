@@ -4,12 +4,57 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
 from typing import Any
 
+from ..config import runtime_home
 from .fs import is_headless_or_ssh, is_loopback_host, normalize_user_path, reject_unc_path
+
+
+def _windows_shell_desktop() -> Path | None:
+    if sys.platform != "win32":
+        return None
+    try:
+        import winreg
+
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders",
+        ) as key:
+            raw, _ = winreg.QueryValueEx(key, "Desktop")
+            expanded = os.path.expandvars(str(raw)).strip()
+            if expanded:
+                cand = Path(expanded)
+                if cand.is_dir():
+                    return cand.resolve()
+    except OSError:
+        pass
+    user_profile = os.getenv("USERPROFILE", "")
+    base = Path(user_profile) if user_profile else Path.home()
+    for rel in ("OneDrive\\Desktop", "OneDrive\\桌面", "Desktop"):
+        cand = base / rel
+        if cand.is_dir():
+            return cand.resolve()
+    return None
+
+
+def _linux_xdg_desktop() -> Path | None:
+    cfg = Path.home() / ".config" / "user-dirs.dirs"
+    if not cfg.is_file():
+        return None
+    try:
+        text = cfg.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return None
+    match = re.search(r'^XDG_DESKTOP_DIR="([^"]+)"', text, re.MULTILINE)
+    if not match:
+        return None
+    raw = match.group(1).replace("$HOME", str(Path.home()))
+    cand = Path(raw).expanduser()
+    return cand.resolve() if cand.is_dir() else None
 
 
 def _resolve_desktop_dir(target_dir: str | Path | None = None) -> Path:
@@ -21,11 +66,13 @@ def _resolve_desktop_dir(target_dir: str | Path | None = None) -> Path:
         reject_unc_path(env_override)
         return normalize_user_path(env_override)
     if sys.platform == "win32":
-        user_profile = os.getenv("USERPROFILE", "")
-        for rel in ("Desktop", "OneDrive\\Desktop", "OneDrive\\桌面"):
-            cand = Path(user_profile) / rel if user_profile else Path.home() / rel
-            if cand.is_dir():
-                return cand.resolve()
+        win_desk = _windows_shell_desktop()
+        if win_desk is not None:
+            return win_desk
+    elif sys.platform != "darwin":
+        xdg_desk = _linux_xdg_desktop()
+        if xdg_desk is not None:
+            return xdg_desk
     cand = Path.home() / "Desktop"
     if cand.is_dir():
         return cand.resolve()
@@ -33,11 +80,16 @@ def _resolve_desktop_dir(target_dir: str | Path | None = None) -> Path:
 
 
 def _resolve_robodata_command(port: int) -> tuple[str, str]:
-    """Return (executable, args_string) pointing to the active RoboData installation."""
+    """Return (executable, args_string) preferring the active Python environment's binary."""
+    exe_dir = Path(sys.executable).resolve().parent
+    names = ("robodata.exe", "robodata.cmd", "robodata") if sys.platform == "win32" else ("robodata",)
+    for name in names:
+        sibling = exe_dir / name
+        if sibling.is_file():
+            return str(sibling.resolve()), f"open --port {port}"
     which_bin = shutil.which("robodata")
     if which_bin:
-        resolved = str(Path(which_bin).resolve())
-        return resolved, f"open --port {port}"
+        return str(Path(which_bin).resolve()), f"open --port {port}"
     return str(Path(sys.executable).resolve()), f"-m robodata open --port {port}"
 
 
@@ -45,6 +97,86 @@ def _escape_desktop_exec_arg(raw: str) -> str:
     """Escape a double-quoted argument per freedesktop Desktop Entry specification."""
     out = raw.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$").replace("`", "\\`")
     return out.replace("%", "%%")
+
+
+def _is_running_same_script(candidate: Path) -> bool:
+    running = os.getenv("ROBODATA_RUNNING_LAUNCHER", "").strip()
+    if not running:
+        return False
+    try:
+        return Path(running).resolve() == candidate.resolve()
+    except OSError:
+        return False
+
+
+def _create_windows_shortcut(desktop: Path, exe_path: str, args_str: str) -> dict[str, Any]:
+    safe_bat_exe = exe_path.replace("%", "%%")
+    bat_content = (
+        "@echo off\r\n"
+        "setlocal EnableExtensions\r\n"
+        "chcp 65001 >nul\r\n"
+        "title RoboData Studio 本地数据质检工作台\r\n"
+        "echo ======================================================\r\n"
+        "echo   正在启动 RoboData Studio 网页工作台（请勿关闭本窗口）\r\n"
+        "echo   浏览器将自动打开；用完后直接关闭本窗口即可退出。\r\n"
+        "echo ======================================================\r\n"
+        f"call \"{safe_bat_exe}\" {args_str}\r\n"
+        "if errorlevel 1 (\r\n"
+        "  echo.\r\n"
+        "  echo 启动遇到问题，请截图发给技术负责人。\r\n"
+        "  pause\r\n"
+        ")\r\n"
+    )
+    # Store internal runner in runtime_home so Desktop stays clean (1 icon) and never self-overwrites!
+    helper_dir = runtime_home() / "launchers"
+    helper_dir.mkdir(parents=True, exist_ok=True)
+    bat_path = helper_dir / "launch_robodata_studio.bat"
+    bat_path.write_bytes(bat_content.encode("utf-8"))
+
+    lnk_path = desktop / "RoboData 工作台.lnk"
+    created_path: Path | None = None
+    if not os.getenv("ROBODATA_NO_WSH_LNK"):
+        ps_script = (
+            "$ws = New-Object -ComObject WScript.Shell; "
+            "$s = $ws.CreateShortcut($env:ROBODATA_LNK_PATH); "
+            "$s.TargetPath = $env:ROBODATA_BAT_PATH; "
+            "$s.WorkingDirectory = $env:ROBODATA_WORK_DIR; "
+            "$s.Description = 'RoboData Studio Embodied AI Data Workbench'; "
+            "$s.Save()"
+        )
+        ps_env = {
+            **os.environ,
+            "ROBODATA_LNK_PATH": str(lnk_path),
+            "ROBODATA_BAT_PATH": str(bat_path),
+            "ROBODATA_WORK_DIR": str(desktop),
+        }
+        try:
+            res = subprocess.run(
+                ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps_script],
+                capture_output=True,
+                timeout=6,
+                check=False,
+                env=ps_env,
+            )
+            if res.returncode == 0 and lnk_path.is_file():
+                created_path = lnk_path
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+    if created_path is None:
+        fallback_bat = desktop / "RoboData-Studio.bat"
+        if not _is_running_same_script(fallback_bat):
+            fallback_bat.write_bytes(bat_content.encode("utf-8"))
+        created_path = fallback_bat
+        bat_path = fallback_bat
+
+    return {
+        "ok": True,
+        "os_family": "windows",
+        "shortcut_path": str(created_path),
+        "launcher_path": str(bat_path),
+        "desktop_dir": str(desktop),
+    }
 
 
 def create_desktop_shortcut(
@@ -65,78 +197,29 @@ def create_desktop_shortcut(
     exe_path, args_str = _resolve_robodata_command(safe_port)
 
     if sys.platform == "win32":
-        bat_path = desktop / "启动RoboData工作台.bat"
-        safe_bat_exe = exe_path.replace("%", "%%")
-        bat_content = (
-            "@echo off\r\n"
-            "chcp 65001 >nul\r\n"
-            "title RoboData Studio 本地数据质检工作台\r\n"
-            "echo ======================================================\r\n"
-            "echo   正在启动 RoboData Studio 网页工作台（请勿关闭本窗口）\r\n"
-            "echo   浏览器将自动打开；用完后直接关闭本窗口即可退出。\r\n"
-            "echo ======================================================\r\n"
-            f"\"{safe_bat_exe}\" {args_str}\r\n"
-            "if errorlevel 1 (\r\n"
-            "  echo.\r\n"
-            "  echo 启动遇到问题，请截图发给技术负责人。\r\n"
-            "  pause\r\n"
-            ")\r\n"
-        )
-        bat_path.write_bytes(bat_content.encode("utf-8"))
-
-        # Pass paths via environment variables (zero PowerShell string interpolation / Unicode quote injection)
-        lnk_path = desktop / "RoboData 工作台.lnk"
-        created_path = bat_path
-        if not os.getenv("ROBODATA_NO_WSH_LNK"):
-            ps_script = (
-                "$ws = New-Object -ComObject WScript.Shell; "
-                "$s = $ws.CreateShortcut($env:ROBODATA_LNK_PATH); "
-                "$s.TargetPath = $env:ROBODATA_BAT_PATH; "
-                "$s.WorkingDirectory = $env:ROBODATA_WORK_DIR; "
-                "$s.Description = 'RoboData Studio Embodied AI Data Workbench'; "
-                "$s.Save()"
-            )
-            ps_env = {
-                **os.environ,
-                "ROBODATA_LNK_PATH": str(lnk_path),
-                "ROBODATA_BAT_PATH": str(bat_path),
-                "ROBODATA_WORK_DIR": str(desktop),
-            }
-            try:
-                res = subprocess.run(
-                    ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps_script],
-                    capture_output=True,
-                    timeout=6,
-                    check=False,
-                    env=ps_env,
-                )
-                if res.returncode == 0 and lnk_path.is_file():
-                    created_path = lnk_path
-            except (OSError, subprocess.SubprocessError):
-                pass
-
-        return {
-            "ok": True,
-            "os_family": "windows",
-            "shortcut_path": str(created_path),
-            "launcher_path": str(bat_path),
-            "desktop_dir": str(desktop),
-        }
+        return _create_windows_shortcut(desktop, exe_path, args_str)
 
     if sys.platform == "darwin":
-        cmd_path = desktop / "Start-RoboData.command"
+        cmd_path = desktop / "RoboData-Studio.command"
         safe_sh_exe = exe_path.replace("'", "'\"'\"'")
         content = (
             "#!/usr/bin/env bash\n"
-            "set -e\n"
+            "cd \"$HOME\" || true\n"
             "export PATH=\"$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH\"\n"
             "echo '======================================================'\n"
             "echo '  Starting RoboData Studio Workbench...'\n"
             "echo '======================================================'\n"
             f"'{safe_sh_exe}' {args_str}\n"
+            "rc=$?\n"
+            "if [ $rc -ne 0 ]; then\n"
+            "  echo ''\n"
+            "  read -r -p 'Launch encountered an error. Press Enter to close...' _ || true\n"
+            "fi\n"
+            "exit $rc\n"
         )
-        cmd_path.write_bytes(content.encode("utf-8"))
-        cmd_path.chmod(0o755)
+        if not _is_running_same_script(cmd_path):
+            cmd_path.write_bytes(content.encode("utf-8"))
+            cmd_path.chmod(0o755)
         return {
             "ok": True,
             "os_family": "macos",

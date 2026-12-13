@@ -15,7 +15,8 @@ import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { cn } from '../../lib/utils';
 import { useI18n } from '../i18n';
-import { getEffectiveEpisodeStatus } from '../quality';
+import { translateBackendText } from '../i18n_messages';
+import { getEffectiveEpisodeStatus, getPlainRuleLabel } from '../quality';
 import type { DecisionState, StudioEpisodeSummary, StudioRecipe } from '../types';
 
 export type FilterMode = 'all' | 'issues' | 'low' | 'kept' | 'dropped' | 'unreviewed';
@@ -44,7 +45,7 @@ export function EpisodeListRail({
   busyBatch = false,
   filteredEpisodesRef,
 }: EpisodeListRailProps) {
-  const { t } = useI18n();
+  const { lang, t } = useI18n();
   const [filter, setFilter] = useState<FilterMode>('all');
   const [sortMode, setSortMode] = useState<SortMode>('bad_first');
   const scrollParentRef = useRef<HTMLDivElement>(null);
@@ -260,7 +261,9 @@ export function EpisodeListRail({
                                 primaryIssue.severity === 'error' ? 'text-[var(--danger)]' : 'text-[var(--warn)]',
                               )}
                             />
-                            <span className="truncate">{primaryIssue.label}</span>
+                            <span className="truncate">
+                              {getPlainRuleLabel(primaryIssue.rule, translateBackendText(primaryIssue.label, lang), lang)}
+                            </span>
                           </span>
                         ) : (
                           <span className="text-[var(--ok)]">{t('信号平滑正常', 'Smooth & healthy')}</span>

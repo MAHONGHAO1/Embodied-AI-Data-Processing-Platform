@@ -4,6 +4,7 @@ import type {
   StudioSessionSnapshot,
   SubtaskSegment,
 } from './types';
+import { translateBackendText } from './i18n_messages';
 import { getPlainRuleLabel, type RuleBoardItem } from './qualityRules';
 
 export { generateHtmlQualityReport } from './htmlReport';
@@ -70,8 +71,11 @@ export function effectiveKeptCutAndTrim(
 }
 
 export function formatSessionLabel(session: Pick<StudioSessionSnapshot, 'label' | 'source_kind' | 'episodes'>, lang: 'zh' | 'en' = 'zh'): string {
-  if (lang === 'en' && session.source_kind === 'demo') {
-    return `SO-101 Real Robot Demo (${session.episodes.length} eps)`;
+  if (lang === 'en') {
+    if (session.source_kind === 'demo') {
+      return `SO-101 Real Robot Demo (${session.episodes.length} eps)`;
+    }
+    return translateBackendText(session.label, 'en');
   }
   return session.label;
 }
@@ -262,7 +266,10 @@ export function isEpisodeSpikeRepairable(ep: StudioEpisodeSummary): boolean {
   return (ep.metrics?.repairable_spikes?.length ?? 0) > 0;
 }
 
-export function computeDatasetOverviewStats(session: StudioSessionSnapshot): DatasetOverviewStats {
+export function computeDatasetOverviewStats(
+  session: StudioSessionSnapshot,
+  lang: 'zh' | 'en' = 'zh',
+): DatasetOverviewStats {
   const decisions = session.recipe.decisions || {};
   const trims = session.recipe.trims || {};
   const taskOverrides = session.recipe.task_overrides || {};
@@ -350,7 +357,7 @@ export function computeDatasetOverviewStats(session: StudioSessionSnapshot): Dat
       if (iss.severity === 'info') continue;
       if (seenInEp.has(iss.rule)) continue;
       seenInEp.add(iss.rule);
-      const label = getPlainRuleLabel(iss.rule, iss.label);
+      const label = getPlainRuleLabel(iss.rule, translateBackendText(iss.label, lang), lang);
       const prev = ruleCounts.get(iss.rule);
       if (prev) prev.count += 1;
       else ruleCounts.set(iss.rule, { label, count: 1, severity: iss.severity });

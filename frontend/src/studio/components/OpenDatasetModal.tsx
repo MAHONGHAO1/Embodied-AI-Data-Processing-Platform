@@ -110,18 +110,19 @@ export function OpenDatasetModal({
             <div className="space-y-3">
               <div className="rounded-lg border border-sky-500/25 bg-sky-500/8 p-3 text-xs leading-relaxed text-[var(--fg-secondary)]">
                 <div className="font-semibold text-[var(--fg-primary)]">
-                  {t('SO-100 双相机内置坏片演示集（12 条轨迹）', 'SO-100 Dual-Camera Built-in Demo (12 Episodes)')}
+                  {t('SO-101 双相机真机实拍演示集（8 条轨迹 · 30 FPS）', 'SO-101 Dual-Camera Real Robot Demo (8 Episodes · 30 FPS)')}
                 </div>
                 <p className="mt-1">
                   {lang === 'en' ? (
                     <>
-                      Includes realistic <strong>camera blackouts</strong>, <strong>joint spikes</strong>, <strong>motion deadlocks</strong>,{' '}
-                      <strong>head/tail idle dead zones</strong>, <strong>teleop high-frequency jerk</strong>, <strong>gripper chatter</strong>, and 5 clean demos so you can try worst-first triage and shortcut trimming right away.
+                      Includes 8 real 4:3 dual-camera SO-101 manipulation episodes covering{' '}
+                      <strong>head/tail idle dead zones</strong>, <strong>single-frame signal spikes</strong>,{' '}
+                      <strong>teleop jitter &amp; follower servo lag</strong>, and clean pick-and-place trajectories so you can try worst-first triage and shortcut trimming right away.
                     </>
                   ) : (
                     <>
-                      包含真实构造的 <strong>相机黑屏</strong>、<strong>关节单帧毛刺</strong>、<strong>死锁不动</strong>、
-                      <strong>首尾超长发呆死区</strong>、<strong>遥操作高频手抖 Jerk</strong>、<strong>夹爪反复抽搐</strong> 以及 5 条干净演示，打开即可体验坏片置顶与快捷键裁剪。
+                      收录 8 条 SO-101 双 4:3 相机 30 FPS 真机抓取轨迹，涵盖 <strong>首尾静止发呆死区</strong>、
+                      <strong>单帧毛刺突变</strong>、<strong>遥操作抖动与跟随延迟</strong> 及干净基准演示，一键即可体验坏片置顶与快捷键洗片。
                     </>
                   )}
                 </p>
@@ -163,12 +164,12 @@ export function OpenDatasetModal({
                     type="button"
                     variant="secondary"
                     size="md"
-                    disabled={loading}
+                    disabled={loading || !browseEnabled}
                     onClick={() => setBrowseOpen(true)}
                     title={
                       browseEnabled
                         ? t('可视化浏览目录或 .hdf5 / .mcap 文件', 'Browse directories or .hdf5 / .mcap files')
-                        : t('远程监听默认关闭目录浏览，点击查看安全提示', 'Directory browsing is disabled on remote hosts; click for security details')
+                        : t('远程监听默认关闭目录浏览', 'Directory browsing is disabled on remote hosts')
                     }
                   >
                     <FolderSearch className="h-4 w-4 text-sky-400" />
@@ -249,15 +250,16 @@ export function OpenDatasetModal({
                   <button
                     key={`${item.kind}:${item.target}`}
                     type="button"
-                    disabled={loading}
+                    disabled={loading || item.exists === false}
                     onClick={() => {
+                      if (item.exists === false) return;
                       if (item.kind === 'hf_repo') {
                         onOpenDataset({ kind: 'hf_repo', hf_repo: item.target });
                       } else {
                         onOpenDataset({ kind: 'local', path: item.target });
                       }
                     }}
-                    className="flex w-full items-center justify-between gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 px-2.5 py-1.5 text-left text-[11px] hover:border-sky-500/45 hover:bg-[var(--bg-elevated)] cursor-pointer"
+                    className="flex w-full items-center justify-between gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 px-2.5 py-1.5 text-left text-[11px] hover:border-sky-500/45 hover:bg-[var(--bg-elevated)] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <div className="min-w-0 flex-1">
                       <div className="truncate font-medium text-[var(--fg-primary)]">{item.label}</div>

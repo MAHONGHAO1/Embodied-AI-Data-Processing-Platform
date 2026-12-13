@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import os
 from pathlib import Path
 import re
 import shlex
@@ -356,8 +357,16 @@ def iter_episode_rgb_frames(
 
 
 def build_hf_upload_command(output_dir: Path, hf_endpoint: str = "") -> str:
-    """Generate a shell-safe HuggingFace Hub upload CLI command (never embeds HF_TOKEN)."""
+    """Generate a cross-platform shell-safe HuggingFace Hub upload CLI command (never embeds HF_TOKEN)."""
     slug = re.sub(r"[^A-Za-z0-9._-]+", "_", output_dir.name).strip("._-") or "curated_dataset"
     ep = hf_endpoint.strip()
+    path_str = str(output_dir)
+    is_win_path = os.name == "nt" or bool(re.match(r"^[A-Za-z]:[\\/]", path_str))
+    if is_win_path:
+        safe_path = '"' + path_str.replace('"', "") + '"'
+        if ep:
+            safe_ep = ep.replace('"', "")
+            return f'set "HF_ENDPOINT={safe_ep}" && huggingface-cli upload <your-org>/{slug} {safe_path} --repo-type dataset'
+        return f"huggingface-cli upload <your-org>/{slug} {safe_path} --repo-type dataset"
     prefix = f"HF_ENDPOINT={shlex.quote(ep)} " if ep else ""
-    return f"{prefix}huggingface-cli upload <your-org>/{slug} {shlex.quote(str(output_dir))} --repo-type dataset"
+    return f"{prefix}huggingface-cli upload <your-org>/{slug} {shlex.quote(path_str)} --repo-type dataset"

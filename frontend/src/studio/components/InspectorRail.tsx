@@ -4,7 +4,8 @@ import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { cn } from '../../lib/utils';
 import { useI18n } from '../i18n';
-import { getEffectiveEpisodeStatus } from '../quality';
+import { translateBackendText, translateIssueMessage } from '../i18n_messages';
+import { getEffectiveEpisodeStatus, getPlainRuleLabel } from '../quality';
 import type { StudioEpisodeDetail, StudioRecipe } from '../types';
 
 const SpatialTrajectory3D = lazy(() =>
@@ -51,7 +52,7 @@ export function InspectorRail({
   onToggleSmooth,
   onDeepVisualScan,
 }: InspectorRailProps) {
-  const { t } = useI18n();
+  const { lang, t } = useI18n();
   const [show3D, setShow3D] = useState(false);
   const [scanningVisual, setScanningVisual] = useState(false);
   const m = episode.metrics;
@@ -275,7 +276,7 @@ export function InspectorRail({
                     ) : (
                       <AlertTriangle className="h-3.5 w-3.5" />
                     )}
-                    <span>{iss.label}</span>
+                    <span>{getPlainRuleLabel(iss.rule, translateBackendText(iss.label, lang), lang)}</span>
                   </span>
                   {iss.frame_index !== null && (
                     <button
@@ -288,7 +289,9 @@ export function InspectorRail({
                     </button>
                   )}
                 </div>
-                <p className="mt-1 leading-relaxed text-[11px] text-[var(--fg-secondary)]">{iss.message}</p>
+                <p className="mt-1 leading-relaxed text-[11px] text-[var(--fg-secondary)]">
+                  {translateIssueMessage(iss, lang)}
+                </p>
               </div>
             ))}
           </div>

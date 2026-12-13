@@ -429,12 +429,13 @@ def export_clean_lerobot_v3(
     spike_repairs_map = recipe.get("spike_repairs") or {}
     lag_shifts_map = recipe.get("lag_shifts") or {}
     smooth_configs_map = recipe.get("smooth_configs") or {}
-    src_feat_names = []
-    for _fk in ("action", "observation.state"):
-        _fd = (info.get("features") or {}).get(_fk)
-        if isinstance(_fd, dict) and isinstance(_fd.get("names"), list) and _fd["names"]:
-            src_feat_names = [str(n) for n in _fd["names"]]
-            break
+    raw_meta_fnames = session_meta.get("feature_names")
+    if isinstance(raw_meta_fnames, (list, tuple)) and raw_meta_fnames:
+        src_feat_names = [str(n) for n in raw_meta_fnames]
+    else:
+        from .session import _extract_feature_names
+
+        src_feat_names = _extract_feature_names(info)
     global_frame = 0
     export_failed = False
 

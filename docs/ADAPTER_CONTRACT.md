@@ -1,124 +1,81 @@
-# Adapter Contract v1
+# 数据源探测与格式适配契约（v2.4.0）
 
-本文件定义“支持一种输入格式”在 RoboData 里的确切含义。它不是插件宣传页，而是**可测试的接口承诺**：核心导入流程只依赖契约，新增格式不修改 `robodata/importing.py` 或业务阶段编排。
+本文档说明 RoboData `v2.4.0` 中“支持一种机器人数据格式”的确切工程边界：包括 **Studio / `robodata check` 的零拷贝六格式原生直读层**，以及 **`robodata adapters` 的可测试数据源探测契约（Contract v1.0）**。所有源数据读取均严格只读，**零强制拷贝**，不改动用户原始数据目录中的任何字节。
 
-- 契约版本：`1.0`
-- 实现：`robodata/adapters/contract.py`
-- 注册表：`robodata/adapters/registry.py`
-- 描述符 Schema：`robodata/adapters/schema/adapter.schema.json`
-- 命令：`robodata adapters list|detect|inspect`、`robodata doctor`
+- 契约版本：`1.0`（`ADAPTER_CONTRACT_VERSION = "1.0"`）
+- 零拷贝多格式直读实现：`robodata/studio/formats.py`（含 `hdf5_loader.py`、`hdf5_per_frame.py`、`mcap_loader.py`、`ros1_bag_loader.py`、`rlds_loader.py`）
+- 适配器契约与注册表：`robodata/adapters/contract.py`、`robodata/adapters/registry.py`、`robodata/adapters/schema/adapter.schema.json`
+- CLI 入口：`robodata adapters list|detect|inspect`、`robodata check`、`robodata open`、`robodata doctor`
 
-> 兼容性的正确口径不是“所有版本都支持”，而是：**声明支持的版本有契约测试；未知版本能被识别并明确拒绝。**
+> 兼容性原则：**声明支持的格式与版本均有回归测试覆盖；无法识别或结构损坏的输入明确报出原因并拒绝，绝不静默猜测或伪造字段。**
 
-## 1. 阶段与职责
+---
 
-一次导入固定经过四个契约点：
+## 1. 六种原生零拷贝支持格式（`v2.4.0`）
 
-| 阶段 | 方法 | 职责 | 不允许做的事 |
+`robodata open`、`robodata check` 与 Studio 网页工作台通过 `detect_local_format()` 和按需 `FrameProvider` 原生识别并原地检查以下 **6 种主流具身智能数据格式**（无需安装 ROS 1/2 或 TensorFlow 运行时）：
+
+| 格式类别 | 识别特征 | 原生能力（Studio & `robodata check`） | 依赖要求 |
 | --- | --- | --- | --- |
-| 探测 | `detect(path)` | 判断输入是否属于本适配器，给出置信度、检测版本和拒绝原因 | 不复制、不下载、不修改输入 |
-| 预检 | `preflight(path)` | 给出结构摘要（Episode 数、帧数、相机、版本） | 不做完整字段校验，不构建预览 |
-| 托管复制 | `prepare(request, raw, managed)` | 把输入复制/下载到批次管理目录，返回文件记录与解释块 | 不覆盖已有 `raw/`，不跳过固定哈希校验 |
-| 预览与清单 | `preview(...)` / `inventory(...)` | 生成只读预览，产出 `source` 与 `episodes` | 不把预览缓存当成源数据的替代品 |
+| **LeRobot v3.0** | `meta/info.json`（`codebase_version: "v3.0"`）+ 分片 Parquet + MP4 | 毫秒级列式直读、23 项物理/视觉质检、非破坏配方清洗、~0.2s 硬链接零拷贝导出、多批次安全合并 | 核心依赖即可 |
+| **LeRobot v2.0 / v2.1** | `meta/info.json`（`v2.0` / `v2.1`）+ `episodes.jsonl` / `episodes_stats.jsonl` + 逐条 Parquet/MP4 | 原地零拷贝打开与完整质检，支持一键物理导出升级为标准 LeRobot v3.0 | 核心依赖即可 |
+| **HDF5（单条 / 多条 / 逐帧目录）** | `.hdf5` / `.h5`（ALOHA 单集、`robomimic` `data/demo_*` 多集、或数字子目录逐帧 `.hdf5`） | 自动嗅探 `qpos` / `action` / 多路相机数据集树，支持映射向导缓存与并行转码导出 LeRobot v3.0 | `h5py`（包含于 `[formats]` / `[all]`） |
+| **ROS 2 MCAP** | `.mcap` 单文件或包含多个 `.mcap` 的采集目录 | 纯 Python CDR 反序列化 `JointState`、`CompressedImage`、裸 `Image`、`PoseStamped` 与浮点数组，自动按高频相机时间轴最近邻对齐并支持质检与导出 | `mcap` + `mcap-ros2-support`（包含于 `[formats]` / `[all]`） |
+| **ROS 1 Bag** | `#ROSBAG V2.0` `.bag` 单文件或目录（支持 `none` 与 `bz2` chunk 压缩） | 纯 Python 解析连接头与消息块（零 `rosbag` / `rospy` 依赖），支持多话题预览、质检与导出 LeRobot v3.0 | 核心依赖即可 |
+| **RLDS / OXE TFRecord** | `dataset_info.json` + 分片 `.tfrecord` / `.tfrecord.gz` | 纯 Python Protobuf wire-format 流式解析 `steps/*` 嵌套特征与图像帧（零 TensorFlow 依赖），支持质检与导出 LeRobot v3.0 | 核心依赖即可 |
 
-核心层负责：批次目录、`input_fingerprint`、阶段证据、失败诊断、业务门禁。
+---
 
-## 2. 描述符
+## 2. `robodata adapters` 契约接口（Contract v1.0）
 
-每个适配器必须提供 `AdapterDescriptor`：
+除 Studio 多格式直读引擎外，`robodata/adapters/` 提供标准化的 `SourceAdapter` 探测与预检注册表，供 CLI 脚本、第三方插件（通过 `robodata.adapters` Python entry point）和 `robodata doctor` 进行确定性格式核验。
 
-```json
-{
-  "contract_version": "1.0",
-  "adapter_id": "matching_cable",
-  "label": "Matching Cable（逐帧 HDF5 目录）",
-  "source_kind": "matching_cable",
-  "input_kind": "directory",
-  "supported_versions": ["matching_cable_frames_v1"],
-  "pinned": false,
-  "supports_test_label": false,
-  "description": "父目录下每个数字子目录是一条 Episode，每个 .hdf5 是一帧。"
-}
+### 契约方法职责
+
+| 阶段 | 方法 | 职责 | 红线约束 |
+| --- | --- | --- | --- |
+| **探测** | `detect(path, test_label=...)` | 判断输入是否匹配本适配器，返回 `supported`、置信度、`detected_version` 与拒绝原因 | 绝不抛未捕获异常、不复制、不下载、不改动源目录 |
+| **结构预检** | `preflight(path, test_label=...)` | 快速读取元数据摘要（Episode 数、总帧数、相机列表、检测版本与提示） | 不修改源数据，不做重型全量转码 |
+| **描述符校验** | `descriptor` (`AdapterDescriptor`) | 声明 `adapter_id`、`source_kind`、`input_kind`（`file` / `directory`）及 `supported_versions` | `adapter_id` 必须与 `source_kind` 严格一致，符合 `adapter.schema.json` |
+
+### `detect` 返回结果口径
+
+`robodata adapters detect --input <路径>` 会遍历全部已注册适配器并按匹配度排序输出：
+
+- **`supported=true`**：结构与声明版本匹配，可继续调用 `robodata adapters inspect --input <路径>` 输出结构预检摘要；
+- **`supported=true` + `inspection_only=true`**：支持结构探测与只读预检摘要；
+- **`supported=false` + `detected_version`**：识别出格式家族但版本或来源约束不满足，明确给出原因；
+- **`supported=false` + `unsupported_reason`**：未发现对应格式特征，逐个列出不匹配原因，不盲猜。
+
+### 已注册内置契约适配器（`robodata adapters list`）
+
+| `adapter_id` | `input_kind` | 声明 `supported_versions` | 说明 |
+| --- | --- | --- | --- |
+| `aloha` | `directory` | `lerobot-v3.0-aloha-coffee-pinned` | 固定来源 ALOHA 双臂 LeRobot v3.0 样本探测与预检 |
+| `hdf5` | `file` | `robomimic-hdf5-pinned`、`hdf5-test-copy` | `robomimic` 多轨迹 `.hdf5` 文件（故障测试副本需显式传 `--test-label`） |
+| `lerobot_v21` | `directory` | `lerobot-v2.1-generic` | 通用 LeRobot v2.1 本地数据目录（校验 `meta/info.json` 与 `episodes_stats.jsonl`） |
+| `matching_cable` | `directory` | `matching_cable_frames_v1` | 逐帧 `.hdf5` Episode 子目录结构（`<root>/<episode_idx>/<frame>.hdf5`） |
+| `mcap` | `file` | `mcap-inspection-v0` | 本地 ROS 2 `.mcap` 文件话题、消息类型、计数与时间跨度预检 |
+| `so100` | `directory` | `lerobot-v3.0-so100-pinned`、`lerobot-v3.0-so100-test-copy` | 固定来源 SO-100 真机 LeRobot v3.0 样本探测与预检 |
+
+> **提示**：`robodata adapters` 用于按契约精确核验特定适配器与固定测试资产；日常对任意本地数据集做全量 23 项规则体检或可视化清洗时，直接使用 `robodata check --data-root <路径>` 或 `robodata open <路径>` 即可自动识别全部 6 种格式。
+
+---
+
+## 3. 扩展第三方适配器步骤
+
+1. 实现 `robodata.adapters.contract.SourceAdapter` 接口，确保 `descriptor.adapter_id == descriptor.source_kind`。
+2. 在第三方包的 `pyproject.toml` 中声明 `[project.entry-points."robodata.adapters"]`，或在内置模块中注册到 `robodata/adapters/registry.py` 的 `_BUILTIN_MODULES`。
+3. 补齐三类契约测试（正样本 `detect + preflight`、缺字段坏样本拒绝、未知版本明确拒绝），无需修改核心质检或 Studio 代码。
+
+## 4. 常用核验命令
+
+```bash
+uv run --locked --extra all robodata adapters list
+uv run --locked --extra all robodata adapters detect --input <本地文件或目录>
+uv run --locked --extra all robodata adapters inspect --input <本地文件或目录>
+uv run --locked --extra all robodata doctor
+uv run --locked --extra all python -m pytest tests/test_adapters.py -q
 ```
 
-硬约束：
-
-- `adapter_id == source_kind`，因为批次落盘后只记录 `source_kind`；两者不一致会让重启后的批次无法路由。
-- `supported_versions` 必须是非空字符串列表；版本名可以带来源前缀（如 `lerobot-v3.0-so100-pinned`）。
-- `pinned=true` 表示默认只接受固定 revision/哈希；故障副本必须显式标注（若 `supports_test_label=true`）。
-- `input_kind` 只能是 `file` 或 `directory`。
-
-完整 JSON Schema 见 `robodata/adapters/schema/adapter.schema.json`。
-
-## 3. 探测结果的三态
-
-`detect` 不抛异常；它返回一个 `Detection`：
-
-| 状态 | `supported` | 含义 | 调用方行为 |
-| --- | --- | --- | --- |
-| 支持 | `true` | 结构、版本、固定来源均匹配 | 可以进入 `prepare` |
-| 仅检查 | `true` + `inspection_only=true` | 可以检查，不可导入/转换 | 显示但 `--source auto` 跳过 |
-| 格式认识、版本不支持 | `false` + `detected_version` | 例如 LeRobot v2.0 | 明确拒绝，提示计划支持的版本 |
-| 完全不认识 | `false` + `unsupported_reason` | 没有结构证据 | 列出所有候选与原因，不猜 |
-
-`robodata adapters detect` 返回所有候选，不只返回最佳匹配；`--source auto` 只在存在**可导入**的 `supported=true` 时继续，否则以退出码 `3` 结束。
-
-## 4. 内置适配器（v0.15）
-
-| 适配器 | 输入 | 声明版本 | 固定来源 | 故障副本 / 仅检查 |
-| --- | --- | --- | --- | --- |
-| `hdf5` | 单个 `.hdf5/.h5` | `robomimic-hdf5-pinned`、`hdf5-test-copy` | 是 | 允许，必须 `--test-label` |
-| `so100` | LeRobot v3.0 目录 | `lerobot-v3.0-so100-pinned`、`lerobot-v3.0-so100-test-copy` | 是 | 允许，必须 `--test-label` |
-| `aloha` | LeRobot v3.0 目录 | `lerobot-v3.0-aloha-coffee-pinned` | 是 | 不允许 |
-| `lerobot_v21` | 任意 LeRobot v2.1 目录 | `lerobot-v2.1-generic` | 否 | 要求 `meta/episodes_stats.jsonl`；只支持全量 Episode |
-| `matching_cable` | 逐帧 HDF5 目录 | `matching_cable_frames_v1` | 否（本机用户数据） | 不允许 |
-| `mcap` | 单个 `.mcap` | `mcap-inspection-v0` | 否 | **仅检查**，不可导入/转换 |
-
-明确**不支持**的输入（v0.15）：
-
-- 任意未固定的 LeRobot v3.0 目录（可质检，不可导入）；
-- LeRobot v2.0 导入（先升级到 v2.1）；
-- MCAP 导入/转换（只做 topic/type/计数与可选映射检查）；
-- 远程 URL、ZIP、对象存储路径。
-
-`robodata check` 与 `robodata import-batch` 的支持范围不同：前者是质检读取器，能读任意 LeRobot v2/v3；后者是**可追溯导入**，只接受有固定来源或明确测试标记的输入。不要用 `check` 能读来推断 `import` 也支持。
-
-## 5. 新增适配器的最小步骤
-
-1. 在 `robodata/adapters/builtin/` 下新增模块，或安装一个提供 `robodata.adapters` entry point 的包。
-2. 实现 `SourceAdapter` 的五个方法；`descriptor.adapter_id` 与 `source_kind` 保持一致。
-3. 在 `registry.py` 的 `_BUILTIN_MODULES` 注册（内置）或通过 entry point 注册（第三方）。
-4. 提交三类测试资产：
-   - **正样本**：最小可导入目录/文件，断言 `detect`、`preflight`、`prepare`、`preview`、`inventory` 全链路；
-   - **坏样本**：缺字段、错版本、哈希不符，断言明确拒绝而不是半成品；
-   - **未知版本**：断言 `detected_version` 与拒绝原因，不静默降级。
-5. 更新本文档的内置适配器表与 [README.md](../README.md) 说明。
-6. 跑 `uv run --locked pytest -q` 与 `robodata adapters detect`。
-
-一个新适配器如果必须改 `robodata/importing.py` 才能工作，说明契约还不完整；应先补契约，而不是在核心加 `if kind == ...`。
-
-## 6. 版本与弃用策略
-
-- 适配器新增版本：**minor** 发布，补 golden 测试。
-- 适配器移除版本：先标记 `deprecated` 至少一个 minor 周期，再移除；移除属于 **major** 变更。
-- 已发布数据集的 `source_kind` 与 `format_version` 不因升级而改写。
-- `lerobot` 固定版本变化必须同时更新转换环境锁、契约测试和 [tools/conversion/README.md](../tools/conversion/README.md)。
-
-## 7. 不覆盖的范围
-
-- **Writer/输出格式**：输入适配器不负责 LeRobot 写出；输出契约单独定义。
-- **UI 动态发现**：前端当前仍使用固定来源选项；`adapters` 是 CLI/SDK 能力。
-- **转换能力**：导入成功不等于转换成功；转换仍按 `source_kind` 选择 writer。
-- **自动修复**：适配器只记录来源事实，不补造缺失相机、深度、触觉或数值字段。
-
-## 8. 验收命令
-
-```powershell
-uv run --locked robodata adapters list
-uv run --locked robodata adapters detect --input <本地输入>
-uv run --locked robodata adapters inspect --input <本地输入>
-uv run --locked robodata doctor
-uv run --locked pytest -q tests/test_adapters.py
-```
-
-相关文档：[验收判据](RULES.md)、[无头计划](PROCESS_PLAN.md)、[Train 侧交接](TRAIN_HANDOFF.md)。
+相关文档：[验收判据](RULES.md)、[数据契约](DATA_CONTRACT.md)、[CI 集成指南](CI_INTEGRATION.md)。

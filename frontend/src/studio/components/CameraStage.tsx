@@ -17,6 +17,7 @@ import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { cn } from '../../lib/utils';
 import { useI18n } from '../i18n';
+import { translateBackendText } from '../i18n_messages';
 import type { DecisionState, StudioEpisodeDetail } from '../types';
 import { useStudioPlayback, safeSeekVideo } from '../useStudioPlayback';
 import { LatestFrameImage } from './LatestFrameImage';
@@ -66,10 +67,11 @@ export function CameraStage({
   onSetTrimOut,
   onAdoptSuggestedTrim,
 }: CameraStageProps) {
-  const { t } = useI18n();
+  const { lang, t } = useI18n();
   const [soloCamera, setSoloCamera] = useState<string | null>(null);
   const [editingTask, setEditingTask] = useState(false);
   const [draftTask, setDraftTask] = useState(taskText);
+  const cancelBlurRef = useRef(false);
   const [fallbackCams, setFallbackCams] = useState<Record<string, boolean>>({});
   const [camErrors, setCamErrors] = useState<Record<string, string>>({});
   const videoRefs = useRef<Record<string, HTMLVideoElement | null>>({});
@@ -142,6 +144,10 @@ export function CameraStage({
                 value={draftTask}
                 onChange={(e) => setDraftTask(e.target.value)}
                 onBlur={() => {
+                  if (cancelBlurRef.current) {
+                    cancelBlurRef.current = false;
+                    return;
+                  }
                   const cleaned = draftTask.trim();
                   if (cleaned !== taskText) {
                     onTaskChange(cleaned);
@@ -150,6 +156,9 @@ export function CameraStage({
                 }}
                 onKeyDown={(e) => {
                   if (e.key === 'Escape') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    cancelBlurRef.current = true;
                     setDraftTask(taskText);
                     setEditingTask(false);
                   }
@@ -162,13 +171,14 @@ export function CameraStage({
             <button
               type="button"
               onClick={() => {
+                cancelBlurRef.current = false;
                 setDraftTask(taskText);
                 setEditingTask(true);
               }}
               title={t('点击修改当前轨迹的任务语言指令', 'Click to edit episode task instruction')}
               className="group inline-flex min-w-0 items-center gap-1 rounded px-1.5 py-0.5 text-xs text-[var(--fg-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--fg-primary)] cursor-pointer"
             >
-              <span className="truncate max-w-[260px]">{taskText}</span>
+              <span className="truncate max-w-[260px]">{translateBackendText(taskText, lang)}</span>
               <Pencil className="h-3 w-3 shrink-0 opacity-60 group-hover:opacity-100 text-sky-400" />
               {taskOverridden && <Badge variant="accent">{t('已重标', 'Relabeled')}</Badge>}
             </button>

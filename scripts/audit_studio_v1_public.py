@@ -1,4 +1,4 @@
-"""Reproducible RoboData Studio v1.0.1 17-check audit across 9 public HuggingFace LeRobot v3.0 datasets.
+"""Reproducible RoboData Studio 23+1 rule audit across 9 public HuggingFace LeRobot v3.0 datasets.
 
 Uses locally cached copies under work/public-audit and work/community-audit when present,
 otherwise downloads pinned revisions via robodata.hf_hub automatically.
@@ -32,8 +32,8 @@ PUBLIC_CORPUS = [
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Run RoboData Studio 17-check audit on 9 public HF datasets.")
-    parser.add_argument("--out-json", type=Path, default=PROJECT_ROOT / "work" / "studio_public_audit_v101.json")
+    parser = argparse.ArgumentParser(description="Run RoboData Studio 23+1 rule audit on 9 public HF datasets.")
+    parser.add_argument("--out-json", type=Path, default=PROJECT_ROOT / "work" / "studio_public_audit.json")
     parser.add_argument("--out-md", type=Path, default=PROJECT_ROOT / "docs" / "PUBLIC_STUDIO_AUDIT.md")
     args = parser.parse_args()
 
@@ -142,7 +142,7 @@ def main() -> int:
 
     # Emit crisp reproducible Markdown report
     lines = [
-        "# RoboData Studio v1.0.1 — 9 Public HuggingFace LeRobot Datasets 17-Check Audit",
+        f"# RoboData Studio v{APP_VERSION} — 9 Public HuggingFace LeRobot Datasets Quality Audit",
         "",
         f"> Generated automatically by `scripts/audit_studio_v1_public.py` (`robodata-workbench {APP_VERSION}`, `RULE_VERSION {RULE_VERSION}`, Python `{platform.python_version()}`).",
         "",

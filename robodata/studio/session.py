@@ -315,6 +315,8 @@ class StudioSession:
                 {
                     "updated_at": self.recipe.get("updated_at"),
                     "n_ep": len(self.episodes),
+                    "scan_done": self.deep_scan_completed,
+                    "scan_status": self.deep_scan_status,
                     "dec": self.recipe.get("decisions") or {},
                     "trims": self.recipe.get("trims") or {},
                     "tasks": self.recipe.get("task_overrides") or {},
@@ -479,6 +481,7 @@ class StudioSession:
                 "info": self.info,
                 "fps": self.fps,
                 "cameras": list(self.cameras),
+                "feature_names": list(self.feature_names),
                 "robot": self.robot,
                 "media_kind": self.media_kind,
             }
@@ -500,14 +503,13 @@ def validate_saved_mapping(saved_raw: Any, probe: dict[str, Any]) -> dict[str, A
     img_keys = {str(c.get("key") or "") for c in (probe.get("image_candidates") or [])}
     s_key = str(saved_raw.get("state_key") or "").strip()
     a_key = str(saved_raw.get("action_key") or "").strip()
+    s_keys = [str(k).strip() for k in (saved_raw.get("state_keys") or []) if str(k).strip()]
+    a_keys = [str(k).strip() for k in (saved_raw.get("action_keys") or []) if str(k).strip()]
     ts_key = str(saved_raw.get("timestamp_key") or "").strip()
     layout_ok = (not probe_layout.startswith("hdf5_per_frame")) or (saved_layout == probe_layout)
-    keys_ok = (
-        bool(s_key)
-        and s_key in num_keys
-        and (not a_key or a_key in num_keys)
-        and (not ts_key or ts_key in num_keys)
-    )
+    has_valid_state = (bool(s_key) and s_key in num_keys) or (bool(s_keys) and all(k in num_keys for k in s_keys))
+    has_valid_action = (not a_key or a_key in num_keys) and (not a_keys or all(k in num_keys for k in a_keys))
+    keys_ok = has_valid_state and has_valid_action and (not ts_key or ts_key in num_keys)
     if not (layout_ok and keys_ok):
         return None
     valid_cams = [str(k) for k in (saved_raw.get("camera_keys") or []) if str(k) in img_keys]

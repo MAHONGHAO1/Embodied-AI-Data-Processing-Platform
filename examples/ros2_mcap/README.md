@@ -1,38 +1,46 @@
 # 隔离示例：ROS 2 MCAP 单传感器切片
 
-这是一个与当前 LeRobot `Episode` / 主工作台**隔离**的最小示例。它从 ROS 2 MCAP 中解析单一 `/sensor/value` topic（`std_msgs/msg/Float64`），输出带来源 SHA-256、采样计数、时间戳摘要与问题列表的 JSON。
+这是一个独立于多话题轨迹工作流的最小单传感器解析示例：从 ROS 2 `.mcap` 文件中读取单一 `/sensor/value` topic（`std_msgs/msg/Float64`），输出带来源 SHA-256、采样计数、时间戳摘要与间隔异常列表的 JSON。
 
-## 重要边界
+> **说明**：主项目 `pyproject.toml` 的 `[formats]` 与 `[all]` 可选依赖集现已直接内置 `mcap` 与 `mcap-ros2-support`，无需单独手动安装第三方 requirements。若要直接对完整多话题机器人 ROS 2 `.mcap` 数据集（含 `JointState`、多路相机 `CompressedImage`/`Image`、`PoseStamped`）做质检、可视化清洗或导出 LeRobot v3.0，请直接使用主命令 `robodata check --data-root <mcap路径>` 或 `robodata open <mcap路径>`。
 
-- 仓库当前没有用户真实 ROS bag/MCAP 样本。因此随仓库的 `tests/fixtures/ros2_mcap/synthetic_float64.mcap` 是用 `make_fixture.py` 生成的**合成测试数据**，不是实机采集数据，也不能证明传感器硬件同步。
-- 此切片只接受 `std_msgs/msg/Float64` + CDR 编码；不支持任意 ROS 消息、IDL schema、自动 topic/schema 推断或 ROS2 bag 数据库目录。
-- 时间戳使用 MCAP `log_time` 纳秒，不改用 publish time，不转换成固定 FPS。读取器明确设为物理文件顺序（`log_time_order=False`），不由适配层按时间重排；重复／倒退时间标为问题，间隔大于正间隔中位数的 1.5 倍标为 gap。它不与当前质检器的固定 FPS 时间规则混用。
-- 不生成 `action`，不构造成 `Episode`，不调用主工作台 API，也不更改 LeRobot 转换、数据指纹或交付契约。
-- 代码适配的是 MCAP 标准文件格式与 ROS2 `ros2msg` schema；本次验证数据是合成文件。接入真实机器人数据前，需要用户授权的数据来源、topic/type 定义、单位、frame_id、时钟语义与许可核验。
+## 本单传感器示例的适用边界
+
+- 随仓附带的 `tests/fixtures/ros2_mcap/synthetic_float64.mcap` 由 `make_fixture.py` 合成生成，仅用于回归测试，不代表真机采集数据，也不证明硬件时钟同步。
+- 本脚本 `sensor_slice.py` 仅针对 `std_msgs/msg/Float64`（CDR 编码）做单通道 `log_time` 纳秒序列核验（`log_time_order=False` 按物理写入顺序读取，标记重复/倒退时间与 `> 1.5×` 中位间隔 gap）。
 
 ## 安装与运行
 
-```powershell
-uv pip install --python .venv\Scripts\python.exe -r examples\ros2_mcap\requirements.txt
-.\.venv\Scripts\python.exe examples\ros2_mcap\sensor_slice.py tests\fixtures\ros2_mcap\synthetic_float64.mcap --topic /sensor/value --output work\ros2-synthetic-mcap-report.json
-```
-
-依赖只为示例安装：`mcap==1.6.0`、`mcap-ros2-support==0.6.0`；没有加入主项目 `pyproject.toml` / `uv.lock`。
-
-生成新合成样本：
+使用主仓库锁定的 `[formats]` 或 `[all]` 环境即可开箱运行：
 
 ```powershell
-.\.venv\Scripts\python.exe examples\ros2_mcap\make_fixture.py $env:TEMP\sensor.mcap --count 5 --interval-ns 50000000
+uv sync --locked --extra all
+uv run --locked --extra all python examples/ros2_mcap/sensor_slice.py `
+  tests/fixtures/ros2_mcap/synthetic_float64.mcap `
+  --topic /sensor/value `
+  --output work/ros2-synthetic-mcap-report.json
 ```
 
-使用自己的兼容 MCAP 文件：
+生成新的合成单通道 `.mcap` 测试样本：
 
 ```powershell
-.\.venv\Scripts\python.exe examples\ros2_mcap\sensor_slice.py C:\data\robot.mcap --topic /sensor/value --output sensor-report.json
+uv run --locked --extra all python examples/ros2_mcap/make_fixture.py `
+  work/sensor.mcap --count 5 --interval-ns 50000000
 ```
 
-当前 CI 基础依赖不包含 MCAP 包；`tests/test_ros2_mcap_example.py` 在可选依赖缺失时会跳过。安装上述 requirements 后本机 MCAP 专项测试为 6 项通过。
+检查自己的 `std_msgs/msg/Float64` MCAP 文件：
 
-## 结果
+```powershell
+uv run --locked --extra all python examples/ros2_mcap/sensor_slice.py `
+  C:\data\robot_sensor.mcap --topic /sensor/value --output work/sensor-report.json
+```
 
-随仓库的合成 fixture 在本机解码得到 5 条消息、50,000,000 ns 中位间隔、0 时间异常；报告记录样本文件 SHA-256。该结果只验证示例代码的解析与检查行为，不是硬件、数据真实性或生产适配证明。
+运行对应单元测试：
+
+```powershell
+uv run --locked --extra all python -m pytest tests/test_ros2_mcap_example.py -q
+```
+
+## 预期输出
+
+内置合成 fixture 解码得到 `5` 条消息、`50,000,000 ns` 中位采样间隔、`0` 条时间异常，并在报告中记录输入文件 SHA-256。

@@ -132,7 +132,7 @@ def load_frame_format(
     if fmt == "hdf5":
         return load_hdf5_dataset(root, mapping, max_episodes=max_episodes, progress_cb=progress_cb)
     if fmt == "mcap":
-        return load_mcap_dataset(root, mapping)
+        return load_mcap_dataset(root, mapping, max_episodes=max_episodes, progress_cb=progress_cb)
     if fmt == "rlds":
         return load_rlds_dataset(root, mapping, max_episodes=max_episodes, progress_cb=progress_cb)
     if fmt == "rosbag":

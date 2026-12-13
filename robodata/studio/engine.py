@@ -140,13 +140,15 @@ class StudioManager:
             old._cancelled = True
             with self._progress_lock:
                 self._export_progress.pop(old.session_id, None)
+            with self._video_frame_lock:
+                for ck in [k for k in self._video_frame_cache if k[0] == old.session_id]:
+                    self._video_frame_cache.pop(ck, None)
             old.broadcast("scan_complete", {
-                "elapsed_ms": old.deep_scan_ms or 0.0,
-                "completed": old.deep_scan_completed,
-                "total": old.deep_scan_total,
-                "episodes": [],
-                "summary": {},
+                "elapsed_ms": old.deep_scan_ms or 0.0, "completed": old.deep_scan_completed,
+                "total": old.deep_scan_total, "episodes": [], "summary": {},
             })
+            old.episodes_cache.clear()
+            old._insights_cache = None
 
     def list_sessions(self) -> list[dict[str, Any]]:
         with self._lock:

@@ -164,9 +164,8 @@ def _effective_repaired_mats(
 
 def _compute_channel_coverage(
     active_eps: list[dict[str, Any]],
-    episodes_cache: dict[int, dict[str, Any]],
+    eff_mats: dict[int, tuple[np.ndarray | None, np.ndarray | None]],
     trims: dict[str, Any],
-    spike_repairs: dict[str, Any],
     feature_names: list[str],
 ) -> dict[str, Any]:
     chunks: list[np.ndarray] = []
@@ -177,10 +176,10 @@ def _compute_channel_coverage(
         found: list[np.ndarray] = []
         for ep in active_eps:
             idx = int(ep["episode_index"])
-            cached = episodes_cache.get(idx)
-            if not cached:
+            pair = eff_mats.get(idx)
+            if not pair:
                 continue
-            s_mat, a_mat = _effective_repaired_mats(cached, spike_repairs.get(str(idx)))
+            s_mat, a_mat = pair
             raw_mat = a_mat if candidate_field == "action" else s_mat
             mat = _effective_slice(raw_mat, trims.get(str(idx)))
             if mat is not None and mat.shape[1] > 0:
@@ -259,20 +258,19 @@ def _compute_channel_coverage(
 
 def _collect_duplicate_curves(
     candidates: list[dict[str, Any]],
-    episodes_cache: dict[int, dict[str, Any]],
+    eff_mats: dict[int, tuple[np.ndarray | None, np.ndarray | None]],
     trims: dict[str, Any],
-    spike_repairs: dict[str, Any],
 ) -> tuple[list[int], list[int], list[np.ndarray]]:
     ep_indices: list[int] = []
     lengths: list[int] = []
     raw_curves: list[np.ndarray] = []
     for ep in candidates:
         idx = int(ep["episode_index"])
-        cached = episodes_cache.get(idx)
-        if not cached:
+        pair = eff_mats.get(idx)
+        if not pair:
             continue
         trim = trims.get(str(idx))
-        s_mat, a_mat = _effective_repaired_mats(cached, spike_repairs.get(str(idx)))
+        s_mat, a_mat = pair
         action = _effective_slice(a_mat, trim)
         state = _effective_slice(s_mat, trim)
         mat = action if (action is not None and action.shape[0] >= 4 and action.shape[1] > 0) else state
@@ -373,13 +371,12 @@ def _summarize_duplicate_groups(
 
 def _compute_duplicate_clusters(
     active_eps: list[dict[str, Any]],
-    episodes_cache: dict[int, dict[str, Any]],
+    eff_mats: dict[int, tuple[np.ndarray | None, np.ndarray | None]],
     trims: dict[str, Any],
-    spike_repairs: dict[str, Any],
 ) -> dict[str, Any]:
     """Detect exact & near-duplicate trajectories via resampled normalized curve signatures."""
     ep_indices, lengths, raw_curves = _collect_duplicate_curves(
-        active_eps[:_MAX_PAIRWISE_EPISODES], episodes_cache, trims, spike_repairs
+        active_eps[:_MAX_PAIRWISE_EPISODES], eff_mats, trims
     )
     m = len(raw_curves)
     capped = len(active_eps) > _MAX_PAIRWISE_EPISODES
@@ -472,13 +469,21 @@ def compute_dataset_insights(
         if int(ep["episode_index"]) in episodes_cache
     }
     channel_coverage = _compute_channel_coverage(
-        active_eps, episodes_cache, trims, spike_repairs, feature_names
+        active_eps, eff_mats, trims, feature_names
     )
     duplicate_clusters = _compute_duplicate_clusters(
-        active_eps, episodes_cache, trims, spike_repairs
+        active_eps, eff_mats, trims
     )
     outcome_triage = compute_task_outcome_triage(
-        active_eps, episodes_cache, trims, spike_repairs, task_overrides, feature_names, fps
+        active_eps,
+        episodes_cache,
+        trims,
+        spike_repairs,
+        task_overrides,
+        feature_names,
+        fps,
+        lag_shifts=lag_shifts,
+        smooth_configs=smooth_configs,
     )
     has_cameras = any(
         bool(c.get("camera_paths") or c.get("frame_providers"))

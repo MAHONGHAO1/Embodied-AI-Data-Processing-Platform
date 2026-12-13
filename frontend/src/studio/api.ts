@@ -39,11 +39,30 @@ import type {
   VlmTestResponse,
   VlmTriageResponse,
 } from './types';
+import { translateBackendText } from './i18n_messages';
+
+function getActiveApiLang(): 'zh' | 'en' {
+  if (typeof window === 'undefined') return 'zh';
+  try {
+    const saved = window.localStorage.getItem('robodata-studio-lang');
+    if (saved === 'en' || saved === 'zh') return saved;
+    const nav = (window.navigator?.language || '').toLowerCase();
+    if (nav && !nav.startsWith('zh')) return 'en';
+  } catch {
+    // ignore storage errors
+  }
+  return 'zh';
+}
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const lang = getActiveApiLang();
   const res = await fetch(url, {
-    headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
     ...init,
+    headers: {
+      'Content-Type': 'application/json',
+      'Accept-Language': lang === 'en' ? 'en-US,en;q=0.9' : 'zh-CN,zh;q=0.9',
+      ...(init?.headers ?? {}),
+    },
   });
   const text = await res.text();
   let data: Record<string, unknown> = {};
@@ -51,27 +70,30 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
     try {
       data = JSON.parse(text) as Record<string, unknown>;
     } catch {
-      throw new Error(`接口返回非 JSON 响应 (${res.status})`);
+      throw new Error(
+        lang === 'en' ? `Server returned non-JSON response (${res.status})` : `接口返回非 JSON 响应 (${res.status})`,
+      );
     }
   }
   if (!res.ok) {
-    let detail = `请求失败 (${res.status})`;
+    let detail = lang === 'en' ? `Request failed (${res.status})` : `请求失败 (${res.status})`;
     if (typeof data.detail === 'string') {
-      detail = data.detail;
+      detail = translateBackendText(data.detail, lang);
     } else if (Array.isArray(data.detail)) {
       const parts = data.detail
         .map((item) => {
-          if (typeof item === 'string') return item;
+          if (typeof item === 'string') return translateBackendText(item, lang);
           if (item && typeof item === 'object') {
             const rec = item as Record<string, unknown>;
             const loc = Array.isArray(rec.loc) ? rec.loc.filter((x) => x !== 'body').join('.') : '';
-            const msg = typeof rec.msg === 'string' ? rec.msg : JSON.stringify(rec);
+            const rawMsg = typeof rec.msg === 'string' ? rec.msg : JSON.stringify(rec);
+            const msg = translateBackendText(rawMsg, lang);
             return loc ? `${loc}: ${msg}` : msg;
           }
           return '';
         })
         .filter(Boolean);
-      if (parts.length) detail = parts.join('；');
+      if (parts.length) detail = parts.join(lang === 'en' ? '; ' : '；');
     }
     throw new Error(detail);
   }

@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { studioApi } from './api';
+import {
+  buildInverseUndoEntry,
+  mergeOptimisticRecipePatch,
+  stripUndoEntryId,
+  type CurationPatchPayload,
+} from './curationRecipeHelpers';
 import type { WizardStep } from './quality';
 import type {
   DatasetInsights,
@@ -9,7 +15,6 @@ import type {
   FieldMapping,
   FormatProbe,
   SmoothConfig,
-  SpikeRepairEntry,
   StudioRecipe,
   StudioSessionSnapshot,
   SubtaskSegment,
@@ -18,14 +23,8 @@ import { useCurationBatchActions } from './useCurationBatchActions';
 import { useRecipeHandoffAndSegments } from './useRecipeHandoff';
 import { useSessionStream } from './useSessionStream';
 
-export interface UndoEntry {
-  decisions?: Record<string, DecisionState>;
-  trims?: Record<string, [number, number] | null>;
-  task_overrides?: Record<string, string | null>;
-  segments?: Record<string, SubtaskSegment[] | null>;
-  spike_repairs?: Record<string, SpikeRepairEntry[] | null>;
-  lag_shifts?: Record<string, number | null>;
-  smooth_configs?: Record<string, SmoothConfig | null>;
+export interface UndoEntry extends CurationPatchPayload {
+  id?: number;
 }
 
 interface UseCurationSessionOptions {
@@ -57,8 +56,18 @@ export function useCurationSession({
   const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
   const filteredEpisodesRef = useRef<number[]>([]);
   const patchQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const opSeqRef = useRef<number>(0);
+  const latestRecipeRef = useRef<StudioRecipe | null>(null);
 
-  const { data: datasetInsights = null, isFetching: insightsLoading } = useQuery<DatasetInsights | null>({
+  useEffect(() => {
+    latestRecipeRef.current = session?.recipe ?? null;
+  }, [session?.session_id, session?.recipe]);
+
+  const {
+    data: datasetInsights = null,
+    isFetching: insightsLoading,
+    error: insightsQueryError,
+  } = useQuery<DatasetInsights | null>({
     queryKey: [
       'studio-insights',
       session?.session_id ?? null,
@@ -72,18 +81,15 @@ export function useCurationSession({
     ],
     queryFn: async () => {
       if (!session) return null;
-      try {
-        const res = await studioApi.insights(session.session_id);
-        return res && res.task_balance && res.channel_coverage && res.duplicate_clusters ? res : null;
-      } catch {
-        return null;
-      }
+      const res = await studioApi.insights(session.session_id);
+      return res && res.task_balance && res.channel_coverage && res.duplicate_clusters ? res : null;
     },
     enabled: Boolean(session),
     retry: false,
     staleTime: 10_000,
     placeholderData: (prev) => prev,
   });
+  const insightsError = insightsQueryError instanceof Error ? insightsQueryError.message : null;
 
   const handleOpenDataset = useCallback(
     async (payload: {
@@ -103,6 +109,8 @@ export function useCurationSession({
           return;
         }
         const snap = res as StudioSessionSnapshot;
+        opSeqRef.current += 1;
+        latestRecipeRef.current = snap.recipe;
         filteredEpisodesRef.current = [];
         setSession(snap);
         setUndoStack([]);
@@ -185,156 +193,66 @@ export function useCurationSession({
   );
 
   const applyCurationPatch = useCallback(
-    (
-      patch: {
-        decisions?: Record<string, DecisionState>;
-        trims?: Record<string, [number, number] | null>;
-        task_overrides?: Record<string, string | null>;
-        segments?: Record<string, SubtaskSegment[] | null>;
-        spike_repairs?: Record<string, SpikeRepairEntry[] | null>;
-        lag_shifts?: Record<string, number | null>;
-        smooth_configs?: Record<string, SmoothConfig | null>;
-      },
-      recordUndo = true,
-    ): Promise<boolean> => {
+    (patch: UndoEntry, recordUndo = true): Promise<boolean> => {
       if (!session) return Promise.resolve(false);
       const targetSessionId = session.session_id;
-      const prevRecipeSnapshot = session.recipe;
+      const opId = ++opSeqRef.current;
+      const cleanPatch = stripUndoEntryId(patch);
+      const prevRecipeSnapshot = latestRecipeRef.current ?? session.recipe;
       if (recordUndo) {
-        const inverse: UndoEntry = {};
-        if (patch.decisions) {
-          inverse.decisions = {};
-          for (const k of Object.keys(patch.decisions)) {
-            inverse.decisions[k] = session.recipe.decisions?.[k] ?? 'unreviewed';
-          }
-        }
-        if (patch.trims) {
-          inverse.trims = {};
-          for (const k of Object.keys(patch.trims)) {
-            inverse.trims[k] = session.recipe.trims?.[k] ?? null;
-          }
-        }
-        if (patch.task_overrides) {
-          inverse.task_overrides = {};
-          for (const k of Object.keys(patch.task_overrides)) {
-            inverse.task_overrides[k] = session.recipe.task_overrides?.[k] ?? null;
-          }
-        }
-        if (patch.segments) {
-          inverse.segments = {};
-          for (const k of Object.keys(patch.segments)) {
-            inverse.segments[k] = session.recipe.segments?.[k] ?? null;
-          }
-        }
-        if (patch.spike_repairs) {
-          inverse.spike_repairs = {};
-          for (const k of Object.keys(patch.spike_repairs)) {
-            inverse.spike_repairs[k] = session.recipe.spike_repairs?.[k] ?? null;
-          }
-        }
-        if (patch.lag_shifts) {
-          inverse.lag_shifts = {};
-          for (const k of Object.keys(patch.lag_shifts)) {
-            inverse.lag_shifts[k] = session.recipe.lag_shifts?.[k] ?? null;
-          }
-        }
-        if (patch.smooth_configs) {
-          inverse.smooth_configs = {};
-          for (const k of Object.keys(patch.smooth_configs)) {
-            inverse.smooth_configs[k] = session.recipe.smooth_configs?.[k] ?? null;
-          }
-        }
+        const inverse = buildInverseUndoEntry(cleanPatch, prevRecipeSnapshot, opId);
         setUndoStack((prev) => [...prev.slice(-24), inverse]);
       }
 
+      const optimisticRecipe = mergeOptimisticRecipePatch(prevRecipeSnapshot, cleanPatch);
+      latestRecipeRef.current = optimisticRecipe;
       setSession((prev) => {
         if (!prev || prev.session_id !== targetSessionId) return prev;
-        const nextDecisions = { ...(prev.recipe.decisions || {}) };
-        const nextTrims = { ...(prev.recipe.trims || {}) };
-        const nextTasks = { ...(prev.recipe.task_overrides || {}) };
-        const nextSegs = { ...(prev.recipe.segments || {}) };
-        const nextRepairs = { ...(prev.recipe.spike_repairs || {}) };
-        const nextLags = { ...(prev.recipe.lag_shifts || {}) };
-        const nextSmooth = { ...(prev.recipe.smooth_configs || {}) };
-        if (patch.decisions) {
-          for (const [k, v] of Object.entries(patch.decisions)) {
-            if (v === 'unreviewed') delete nextDecisions[k];
-            else nextDecisions[k] = v;
-          }
-        }
-        if (patch.trims) {
-          for (const [k, v] of Object.entries(patch.trims)) {
-            if (v === null) delete nextTrims[k];
-            else nextTrims[k] = v;
-          }
-        }
-        if (patch.task_overrides) {
-          for (const [k, v] of Object.entries(patch.task_overrides)) {
-            if (!v) delete nextTasks[k];
-            else nextTasks[k] = v;
-          }
-        }
-        if (patch.segments) {
-          for (const [k, v] of Object.entries(patch.segments)) {
-            if (!v || v.length === 0) delete nextSegs[k];
-            else nextSegs[k] = v;
-          }
-        }
-        if (patch.spike_repairs) {
-          for (const [k, v] of Object.entries(patch.spike_repairs)) {
-            if (!v || v.length === 0) delete nextRepairs[k];
-            else nextRepairs[k] = v;
-          }
-        }
-        if (patch.lag_shifts) {
-          for (const [k, v] of Object.entries(patch.lag_shifts)) {
-            if (!v) delete nextLags[k];
-            else nextLags[k] = v;
-          }
-        }
-        if (patch.smooth_configs) {
-          for (const [k, v] of Object.entries(patch.smooth_configs)) {
-            if (!v) delete nextSmooth[k];
-            else nextSmooth[k] = v;
-          }
-        }
-        const nextRecipe: StudioRecipe = {
-          ...prev.recipe,
-          decisions: nextDecisions,
-          trims: nextTrims,
-          task_overrides: nextTasks,
-          segments: nextSegs,
-          spike_repairs: nextRepairs,
-          lag_shifts: nextLags,
-          smooth_configs: nextSmooth,
-        };
+        const nextRecipe = mergeOptimisticRecipePatch(prev.recipe, cleanPatch);
+        latestRecipeRef.current = nextRecipe;
         return { ...prev, recipe: nextRecipe };
       });
 
       let succeeded = false;
       const nextOp = patchQueueRef.current
         .then(async () => {
-          const res = await studioApi.patchCuration(targetSessionId, patch);
+          const res = await studioApi.patchCuration(targetSessionId, cleanPatch);
           if (!res?.recipe || !res?.summary) return;
           succeeded = true;
-          setSession((prev) =>
-            prev && prev.session_id === targetSessionId
-              ? { ...prev, recipe: res.recipe, summary: res.summary }
-              : prev,
-          );
-          if (patch.spike_repairs || patch.lag_shifts || patch.smooth_configs) {
+          setSession((prev) => {
+            if (!prev || prev.session_id !== targetSessionId) return prev;
+            if (opId === opSeqRef.current) {
+              latestRecipeRef.current = res.recipe;
+              return { ...prev, recipe: res.recipe, summary: res.summary };
+            }
+            return { ...prev, summary: res.summary };
+          });
+          if (cleanPatch.spike_repairs || cleanPatch.lag_shifts || cleanPatch.smooth_configs) {
             void qc.invalidateQueries({ queryKey: ['studio-ep', targetSessionId] });
           }
         })
         .catch((err) => {
           succeeded = false;
-          setSession((prev) =>
-            prev && prev.session_id === targetSessionId
-              ? { ...prev, recipe: prevRecipeSnapshot }
-              : prev,
-          );
           if (recordUndo) {
-            setUndoStack((stack) => stack.slice(0, -1));
+            setUndoStack((stack) => stack.filter((entry) => entry.id !== opId));
+          }
+          if (opId === opSeqRef.current) {
+            latestRecipeRef.current = prevRecipeSnapshot;
+            setSession((prev) =>
+              prev && prev.session_id === targetSessionId
+                ? { ...prev, recipe: prevRecipeSnapshot }
+                : prev,
+            );
+          } else {
+            void Promise.resolve()
+              .then(() => patchQueueRef.current)
+              .then(() => studioApi.getSession(targetSessionId))
+              .then((snap) => {
+                if (!snap || snap.session_id !== targetSessionId || !Array.isArray(snap.episodes)) return;
+                latestRecipeRef.current = snap.recipe;
+                setSession((prev) => (prev && prev.session_id === targetSessionId ? snap : prev));
+              })
+              .catch(() => {});
           }
           showToast(
             err instanceof Error
@@ -448,22 +366,30 @@ export function useCurationSession({
     async (episodeIndex: number) => {
       if (!session) return;
       const sid = session.session_id;
-      const res = await studioApi.deepVisualScan(sid, episodeIndex, 2.0);
-      setSession((prev) => {
-        if (!prev || prev.session_id !== sid) return prev;
-        return {
-          ...prev,
-          summary: res.summary,
-          episodes: prev.episodes.map((e) => (e.episode_index === episodeIndex ? res.episode : e)),
-        };
-      });
-      void qc.invalidateQueries({ queryKey: ['studio-ep', sid, episodeIndex] });
-      showToast(
-        tr(
-          `深度视觉精扫完成（${res.audit.elapsed_ms}ms，发现 ${res.audit.issues.length} 项视觉提示）`,
-          `Deep visual scan done (${res.audit.elapsed_ms}ms, ${res.audit.issues.length} visual findings)`,
-        ),
-      );
+      try {
+        const res = await studioApi.deepVisualScan(sid, episodeIndex, 2.0);
+        setSession((prev) => {
+          if (!prev || prev.session_id !== sid) return prev;
+          return {
+            ...prev,
+            summary: res.summary,
+            episodes: prev.episodes.map((e) => (e.episode_index === episodeIndex ? res.episode : e)),
+          };
+        });
+        void qc.invalidateQueries({ queryKey: ['studio-ep', sid, episodeIndex] });
+        showToast(
+          tr(
+            `深度视觉精扫完成（${res.audit.elapsed_ms}ms，发现 ${res.audit.issues.length} 项视觉提示）`,
+            `Deep visual scan done (${res.audit.elapsed_ms}ms, ${res.audit.issues.length} visual findings)`,
+          ),
+        );
+      } catch (err) {
+        showToast(
+          err instanceof Error
+            ? tr(`深度视觉精扫失败：${err.message}`, `Deep visual scan failed: ${err.message}`)
+            : tr('深度视觉精扫失败', 'Deep visual scan failed'),
+        );
+      }
     },
     [session, qc, showToast, tr],
   );
@@ -483,6 +409,7 @@ export function useCurationSession({
     setSession,
     setUndoStack,
     patchQueueRef,
+    opSeqRef,
     applyCurationPatch,
     episodeDetail,
     selectedEp,
@@ -508,6 +435,7 @@ export function useCurationSession({
     setSession,
     setUndoStack,
     patchQueueRef,
+    opSeqRef,
     applyCurationPatch,
     qc,
     showToast,
@@ -519,6 +447,7 @@ export function useCurationSession({
     episodeDetail,
     datasetInsights,
     insightsLoading,
+    insightsError,
     selectedEp,
     currentFrame,
     setCurrentFrame,

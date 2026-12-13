@@ -2,6 +2,7 @@ import {
   computeDatasetOverviewStats,
   computeDimensionScores,
   formatDurationCN,
+  formatSessionLabel,
   getPlainRuleLabel,
 } from './quality';
 import type { DatasetInsights, ExportResponse, StudioSessionSnapshot } from './types';
@@ -28,7 +29,8 @@ export function generateHtmlQualityReport(
   const isEn = lang === 'en';
   const tx = (zh: string, en: string) => (isEn ? en : zh);
   const s = session.summary;
-  const stats = computeDatasetOverviewStats(session);
+  const stats = computeDatasetOverviewStats(session, lang);
+  const displayLabel = formatSessionLabel(session, lang);
   const dims = computeDimensionScores(session.episodes, session.recipe, lang, insights);
   const nowStr = new Date().toLocaleString(isEn ? 'en-US' : 'zh-CN', { hour12: false });
   const scoreColor =
@@ -70,7 +72,7 @@ export function generateHtmlQualityReport(
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>${tx('RoboData 数据体检与清洗报告', 'RoboData Dataset Quality & Curation Report')} — ${escapeHtml(session.label)}</title>
+  <title>${tx('RoboData 数据体检与清洗报告', 'RoboData Dataset Quality & Curation Report')} — ${escapeHtml(displayLabel)}</title>
   <style>
     * { box-sizing: border-box; }
     body { margin: 0; padding: 32px 20px; background: #f7f6f2; color: #111827; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; line-height: 1.6; }
@@ -118,7 +120,7 @@ export function generateHtmlQualityReport(
     <div class="header">
       <div>
         <div class="brand">${tx('RoboData Studio · 具身数据体检报告', 'RoboData Studio · Embodied Dataset Quality Report')}</div>
-        <h1>${escapeHtml(session.label)}</h1>
+        <h1>${escapeHtml(displayLabel)}</h1>
         <div class="meta">${tx(
           `生成时间：${escapeHtml(nowStr)} · 格式：${escapeHtml(session.format_version)} · 相机：${stats.cameraCount} 路 · 任务：${stats.uniqueTasksCount} 种 · 总时长：${escapeHtml(formatDurationCN(stats.totalDurationS, lang))}`,
           `Generated: ${escapeHtml(nowStr)} · Format: ${escapeHtml(session.format_version)} · Cameras: ${stats.cameraCount} · Tasks: ${stats.uniqueTasksCount} · Duration: ${escapeHtml(formatDurationCN(stats.totalDurationS, lang))}`,

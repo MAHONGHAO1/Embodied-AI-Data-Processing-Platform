@@ -1,6 +1,6 @@
-# Docker / Linux 运行边界
+# Docker / Linux 容器运行说明
 
-这个镜像只做一件事：把**同一个本地单用户工作台**放进 Linux 容器，证明它不依赖 Windows 桌面或作者本机的 `work/` 目录。
+这个镜像的目标很直接：把**本地单用户 RoboData Studio 与 CLI 质检工具**打包进干净的 Linux 容器，开箱自带前端构建产物、`ffmpeg` 和全部六种格式解析依赖，不依赖宿主机 Python 或 Node.js 环境。
 
 ## 构建与运行
 
@@ -9,49 +9,57 @@ docker build -t robodata-workbench:local .
 docker run --rm -p 127.0.0.1:8765:8765 robodata-workbench:local
 ```
 
-打开 `http://127.0.0.1:8765/`。端口只发布到宿主机的 loopback；容器内 `ROBODATA_WEB_HOST=0.0.0.0` 是为了让 Docker 端口映射可达，不是公网部署。
+浏览器打开 `http://127.0.0.1:8765/`。
 
-持久化工作目录（可选）：
+- 宿主机端口默认只绑定到 `127.0.0.1:8765`（本机回环；远端 Linux 服务器推荐通过 `ssh -L 8765:127.0.0.1:8765 user@server` 转发访问）。
+- 容器内预设环境变量：`ROBODATA_WEB_HOST=0.0.0.0`、`ROBODATA_WEB_PORT=8765`、`ROBODATA_ALLOW_REMOTE_BROWSE=1`、`ROBODATA_HOME=/app/work`，使得 Docker 端口映射可达且工作台内目录选择器（`/api/studio/fs/browse`）开箱可用。
+- 前端静态产物在构建期直接打入 `.venv` 内的 `robodata/_frontend_dist`，从任意工作目录启动都能正常托管页面；容器内同时安装了轻量 `ffmpeg`，供视频流探测与 H.264 重编码使用。
+
+## 挂载宿主机数据与工作目录
+
+直接用 `docker run` 挂载宿主机目录：
 
 ```bash
+mkdir -p docker-work docker-data
 docker run --rm -p 127.0.0.1:8765:8765 \
   -v "$PWD/docker-work:/app/work" \
   -v "$PWD/docker-data:/app/data" \
   robodata-workbench:local
 ```
 
-镜像内已包含 React 构建产物、Python 依赖和已知坏样本；`robodata verify-fixtures` 可直接运行。
-
-## Web + 队列 worker
+或使用仓库根目录的 `docker-compose.yml`（仅包含单个 `web` 服务）：
 
 ```bash
 docker compose up --build
 ```
 
-`docker-compose.yml` 有两个服务：
+`docker-compose.yml` 行为说明：
 
-- `web`：FastAPI + React，端口只映射到 `127.0.0.1:8765`；
-- `worker`：一次性执行 `robodata.worker --once`，用来验证容器内 SQLite 队列能打开；空队列时正常退出 0。
+- **单一 `web` 容器**：运行 FastAPI + React 同源工作台（`/app/.venv/bin/python -m robodata.web`），不存在额外的后台 `worker` 容器或数据库队列进程；
+- **端口绑定**：固定 `127.0.0.1:8765:8765`；
+- **双卷挂载**：同时挂载 `./docker-work:/app/work`（配方缓存、报告与导出目录）和 `./docker-data:/app/data`（待质检或清洗的本地数据集）；
+- **权限兼容**：镜像内预先创建 `/app/work`、`/app/data`、`/app/reports` 并设为 `0777` 权限，无论使用默认非特权用户 `USER robodata`（UID `10001`）还是传入 `--user $(id -u):$(id -g)` 挂载宿主机目录，都不会触发 `PermissionError`。
 
-两者共享 `./docker-work:/app/work`。worker 仍是单机单用户、并发 1，不是分布式调度。
+在运行中的容器内执行 CLI 质检或反例集回归：
 
-## CI 中验证了什么
+```bash
+docker exec robodata /app/.venv/bin/robodata verify-fixtures
+docker exec robodata /app/.venv/bin/robodata check --data-root /app/data/<your_dataset> --output /app/work/report
+```
 
-`.github/workflows/acceptance.yml` 的 `docker-linux` job 在 `ubuntu-latest` 上：
+## CI 验证范围
 
-1. 构建镜像；
-2. 启动容器并等待 `/api/health`；
-3. 断言版本与 `pyproject.toml` 一致、健康检查 scope 为 `container`；
-4. 请求 `/`，确认 React 页面由 FastAPI 同源托管；
-5. 在容器内运行 `robodata verify-fixtures`，确认 8 个已知坏样本（`8/8`）仍命中预期判据；
-6. 在镜像内启动一次 `robodata.worker --once`，确认 SQLite 队列能打开。
+`.github/workflows/acceptance.yml` 中的 `docker-linux` 任务在 `ubuntu-latest` 上自动执行以下检查：
 
-`acceptance/linux-conversion` 另外在 Ubuntu 主机上安装隔离转换环境，跑 v2.1 官方转换/加载与 Episode 级预览续跑；这不是容器内转换。
+1. 执行 `docker build` 构建完整多阶段镜像（Node 24 前端构建 + Python 3.12 `uv sync --locked --no-dev --extra all --no-editable`）；
+2. 在 `127.0.0.1:8765` 启动容器并轮询 `/api/health`；
+3. 校验健康检查返回 `status == "ok"`、`scope == "container"`，且 `version` 与 `pyproject.toml` 完全一致；
+4. 请求 `/` 确认内置 React 前端页面正常返回；
+5. 在容器内运行 `/app/.venv/bin/robodata verify-fixtures`，验证全部 8 个已知坏样本（`8/8`）命中预期规则。
 
-## 不证明什么
+（注：`acceptance.yml` 中的 `linux-conversion` 任务是在 Ubuntu 宿主机上验证 `tools/conversion` 隔离环境，不在本容器镜像内运行。）
 
-- 没有在本机 Windows 上运行 Docker；Docker 结论只来自上述 Linux CI。
-- 镜像没有安装 `tools/conversion` 的 PyTorch / LeRobot 隔离环境，因此**容器内不执行真实数据转换**。
-- 不是公网服务、不是多用户、不是云部署；没有鉴权、配额或反向代理配置。
-- 没有验证 Linux 桌面启动、GPU、CUDA 或训练吞吐。
-- 容器仍按本地单用户设计，不要直接暴露到公网。
+## 明确边界
+
+- 本容器面向单机或可信内网单用户场景，内置无账号鉴权、无多租户隔离，请勿直接将 `8765` 端口暴露在公网网卡上。
+- 镜像保持精简，不打包 PyTorch、CUDA 或 `tools/conversion` 训练/官方转换环境，也不做云端训练调度。

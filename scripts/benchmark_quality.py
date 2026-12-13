@@ -31,12 +31,16 @@ from robodata.quality import run_checks
 
 def make_episode(rows: int) -> Episode:
     frames = np.arange(rows, dtype=np.int64)
+    ts = frames.astype(np.float64) / 30.0
+    phases = np.arange(6, dtype=np.float64) * 0.35
+    state_mat = np.sin(ts[:, None] * 1.5 + phases[None, :]).astype(np.float32)
+    action_mat = np.cos(ts[:, None] * 1.5 + phases[None, :]).astype(np.float32)
     table = pd.DataFrame({
         "episode_index": np.zeros(rows, dtype=np.int64),
         "frame_index": frames,
-        "timestamp": frames.astype(np.float64) / 30.0,
-        "observation.state": [np.zeros(6, dtype=np.float32) for _ in range(rows)],
-        "action": [np.ones(6, dtype=np.float32) for _ in range(rows)],
+        "timestamp": ts,
+        "observation.state": list(state_mat),
+        "action": list(action_mat),
     })
     return Episode(
         episode_index=0,
@@ -133,7 +137,7 @@ def main() -> None:
     report = {
         "benchmark": "robodata.quality.run_checks table-only scale experiment",
         "scope": "synthetic fixed-width Episode records; check_video=False; excludes fixture construction, Parquet IO, video decoding, conversion and packaging",
-        "seed": "deterministic zero/one vectors; no random values",
+        "seed": "deterministic smooth sinusoidal state/action trajectories; no random values",
         "environment": {
             "python": platform.python_version(),
             "platform": platform.platform(),
@@ -143,7 +147,7 @@ def main() -> None:
             "numpy": np.__version__,
         },
         "results": [measure(rows, repeats) for rows, repeats in zip(row_counts, repeat_counts)],
-        "real_sample": measure_real_sample(args.dataset_root, args.repeats) if args.dataset_root else None,
+        "real_sample": measure_real_sample(args.dataset_root, repeat_counts[0]) if args.dataset_root else None,
         "interpretation": "Current table-check path only. Does not establish full-pipeline capacity or a before/after speedup.",
     }
     encoded = json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + "\n"

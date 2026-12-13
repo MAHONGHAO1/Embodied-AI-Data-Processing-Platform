@@ -375,10 +375,20 @@ def _mcap_file_worker(
     return ep_idx, payload, ep_names
 
 
-def load_mcap_dataset(root: Path, mapping: dict[str, Any]) -> dict[str, Any]:
+def load_mcap_dataset(
+    root: Path,
+    mapping: dict[str, Any],
+    *,
+    max_episodes: int | None = None,
+    progress_cb: Any = None,
+) -> dict[str, Any]:
     """Decode single- or multi-topic numeric streams & build lazy McapFrameProviders for every `.mcap`."""
     make_reader, DecoderFactory = _get_mcap()
     files = _discover_mcap_files(root)
+    if max_episodes and max_episodes > 0:
+        files = files[:max_episodes]
+    if callable(progress_cb):
+        progress_cb(0, len(files), f"MCAP 0/{len(files)}")
     state_topics, action_topics, cam_topics, clock_mode = resolve_mcap_topic_lists(mapping)
     fps = float(mapping.get("fps") or 20.0)
 

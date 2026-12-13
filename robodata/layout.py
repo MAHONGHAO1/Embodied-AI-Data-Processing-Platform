@@ -30,10 +30,12 @@ class Layout:
     samples: Path
     reports: Path
     cache: Path
+    explicit_business: bool = False
 
     @classmethod
     def current(cls, business_root=None, runs_root=None) -> "Layout":
         home = config.runtime_home().resolve()
+        has_explicit_business = bool(business_root or os.environ.get("ROBODATA_BUSINESS_ROOT", "").strip())
         business = (Path(business_root).expanduser().resolve() if business_root
                     else _env_path("ROBODATA_BUSINESS_ROOT", home / "business"))
         runs = (Path(runs_root).expanduser().resolve() if runs_root
@@ -42,10 +44,12 @@ class Layout:
         return cls(home=home, business=business, runs=runs, queue=business / "queue",
                    registry=business / "registry.sqlite3", exports=home / "exports",
                    samples=home / "samples", reports=reports,
-                   cache=home / "cache")
+                   cache=home / "cache", explicit_business=has_explicit_business)
 
     def ensure(self) -> "Layout":
-        for path in (self.home, self.business, self.runs, self.queue, self.exports,
-                     self.samples, self.cache):
+        paths = [self.home, self.runs, self.exports, self.samples, self.cache]
+        if self.explicit_business:
+            paths.extend((self.business, self.queue))
+        for path in paths:
             path.mkdir(parents=True, exist_ok=True)
         return self

@@ -167,6 +167,36 @@ def fetch_hf_dataset(
     endpoint = (endpoint or os.environ.get("HF_ENDPOINT") or DEFAULT_ENDPOINT).strip().rstrip("/")
 
     session = _session(proxy)
+    try:
+        return _fetch_hf_dataset_with_session(
+            session,
+            repo=repo,
+            revision=revision,
+            cache_dir=cache_dir,
+            endpoint=endpoint,
+            episodes=episodes,
+            max_episodes=max_episodes,
+            skip_video=skip_video,
+            progress=progress,
+        )
+    finally:
+        close_fn = getattr(session, "close", None)
+        if callable(close_fn):
+            close_fn()
+
+
+def _fetch_hf_dataset_with_session(
+    session: requests.Session,
+    *,
+    repo: str,
+    revision: str,
+    cache_dir: Path | None,
+    endpoint: str,
+    episodes: str | None,
+    max_episodes: int | None,
+    skip_video: bool,
+    progress: Callable[[str], None] | None,
+) -> dict:
     repo_info = _resolve_repo_info(session, endpoint, repo, revision)
     commit_sha = str(repo_info["sha"])
     card_data = repo_info.get("cardData") if isinstance(repo_info.get("cardData"), dict) else {}

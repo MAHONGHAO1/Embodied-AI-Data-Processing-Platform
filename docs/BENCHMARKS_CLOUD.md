@@ -2,7 +2,7 @@
 
 Every table below comes from end-to-end NVIDIA Colab GPU runs (`L4 bf16` and `T4 fp16`) using **unmodified official HuggingFace LeRobot policies** (`ACTPolicy` and `DiffusionPolicy`).
 
-All curation was performed with **zero ground-truth fault labels** (`robodata-workbench==1.6.1`, whose 17 deterministic checks and batch rescue actions — `repair_all_spikes`, `align_tail_mismatches`, `adopt_all_trims`, `drop_below_score` — match `v2.0.1`). To keep the comparison honest, we include a **Fair Drop-Only baseline (Arm D)** that trims the same idle regions as RoboData and drops every unrecoverable, spike, and tail-mismatch episode instead of repairing fixable ones.
+All curation was performed with **zero ground-truth fault labels** (`robodata-workbench`, whose core deterministic batch rescue actions — `repair_all_spikes`, `align_tail_mismatches`, `adopt_all_trims`, `drop_below_score` — carry forward through `v2.4.0`). To keep the comparison honest, we include a **Fair Drop-Only baseline (Arm D)** that trims the same idle regions as RoboData and drops every unrecoverable, spike, and tail-mismatch episode instead of repairing fixable ones.
 
 ## Reproducible Colab Notebooks
 

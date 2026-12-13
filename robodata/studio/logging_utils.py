@@ -43,10 +43,9 @@ def _resolve_log_dir() -> Path:
     explicit = os.getenv("ROBODATA_LOG_DIR", "").strip()
     if explicit:
         return Path(explicit).expanduser()
-    home_override = os.getenv("ROBODATA_HOME", "").strip()
-    if home_override:
-        return Path(home_override).expanduser() / "logs"
-    return Path.home() / ".robodata" / "logs"
+    from ..config import runtime_home
+
+    return runtime_home() / "logs"
 
 
 def configure_studio_logging(log_dir: Path | None = None) -> logging.Logger:

@@ -12,7 +12,9 @@ import {
 import { Button } from '../../components/ui/button';
 import { studioApi } from '../api';
 import { useI18n } from '../i18n';
+import { translateBackendText } from '../i18n_messages';
 import type { ExportResponse } from '../types';
+import { copyTextToClipboard } from './RecipeHandoffPopover';
 
 interface ExportResultCardProps {
   exportResult: ExportResponse;
@@ -35,12 +37,10 @@ export function ExportResultCard({
 
   const handleCopyHf = async () => {
     if (!exportResult.hf_upload_command) return;
-    try {
-      await navigator.clipboard.writeText(exportResult.hf_upload_command);
+    const ok = await copyTextToClipboard(exportResult.hf_upload_command);
+    if (ok) {
       setCopiedHf(true);
       window.setTimeout(() => setCopiedHf(false), 1800);
-    } catch {
-      // clipboard unavailable
     }
   };
 
@@ -87,7 +87,7 @@ export function ExportResultCard({
               {exportResult.stats_warnings.map((w, i) => (
                 <div key={i} className="flex items-start gap-1">
                   <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
-                  <span>{w.message}</span>
+                  <span>{translateBackendText(w.message, lang)}</span>
                 </div>
               ))}
             </div>

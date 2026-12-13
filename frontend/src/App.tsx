@@ -4,7 +4,7 @@ import { studioApi } from './studio/api';
 import { I18nProvider, useI18n } from './studio/i18n';
 import { ProWorkbenchShell } from './studio/components/ProWorkbenchShell';
 import { StudioGlobalNoticeBar } from './studio/components/RecipeHandoffPopover';
-import { EMPTY_CUSTOM_RULES } from './studio/components/SettingsCustomRulesTab';
+import { EMPTY_CUSTOM_RULES, computeActiveCustomRulesCount } from './studio/components/SettingsCustomRulesTab';
 import type { SettingsTab } from './studio/components/SettingsModal';
 import { SimpleTopBar } from './studio/components/SimpleTopBar';
 import { StepAnnotatePage } from './studio/components/StepAnnotatePage';
@@ -35,6 +35,10 @@ const queryClient = new QueryClient({
     },
   },
 });
+
+export function resetStudioQueryCache(): void {
+  queryClient.clear();
+}
 
 function StudioWorkbench() {
   const { lang } = useI18n();
@@ -72,7 +76,7 @@ function StudioWorkbench() {
   const [conflictDismissedFor, setConflictDismissedFor] = useState<string | null>(null);
   const [globalSettings, setGlobalSettings] = useState<StudioSettings | null>(null);
   const [defaultExportRoot, setDefaultExportRoot] = useState<string>('~/.cache/robodata/exports');
-  const [appVersion, setAppVersion] = useState<string>('2.0.1');
+  const [appVersion, setAppVersion] = useState<string>('2.4.0');
   const [browseEnabled, setBrowseEnabled] = useState<boolean>(true);
   const [osFamily, setOsFamily] = useState<'windows' | 'macos' | 'linux'>('linux');
   const [toast, setToast] = useState<string>('');
@@ -160,19 +164,20 @@ function StudioWorkbench() {
     onSetDecision: cur.handleSetDecision,
   });
 
-  const openSettingsModal = useCallback((tab: SettingsTab = 'general') => {
-    setSettingsInitialTab(tab);
-    setSettingsModal(true);
-  }, []);
+  const seekAndPause = useCallback(
+    (f: number) => {
+      cur.setPlaying(false);
+      cur.setCurrentFrame(f);
+    },
+    [cur.setPlaying, cur.setCurrentFrame],
+  );
 
-  const activeCustomRulesCount =
-    globalSettings?.active_custom_rules_count ??
-    (globalSettings?.custom_rules?.enabled
-      ? Number(globalSettings.custom_rules.min_duration_s != null || globalSettings.custom_rules.max_duration_s != null) +
-        Number(globalSettings.custom_rules.min_frames != null || globalSettings.custom_rules.max_frames != null) +
-        Number((globalSettings.custom_rules.required_cameras?.length ?? 0) > 0) +
-        (globalSettings.custom_rules.channel_bounds?.length ?? 0)
-      : 0);
+  const editMappingHandler =
+    session?.media_kind === 'frames'
+      ? () => void cur.handleOpenDataset({ kind: 'local', path: session.root_path, force_probe: true })
+      : undefined;
+
+  const activeCustomRulesCount = computeActiveCustomRulesCount(globalSettings);
 
   const handleDisableCustomRules = useCallback(async () => {
     try {
@@ -180,12 +185,21 @@ function StudioWorkbench() {
         custom_rules: { ...(globalSettings?.custom_rules ?? EMPTY_CUSTOM_RULES), enabled: false },
       });
       setGlobalSettings(res.settings);
-      await cur.refreshSessionSnapshot();
-      showToast(tr('已关闭自定义检查规矩并重新打分', 'Disabled custom rules and re-scored'));
+      const ok = await cur.refreshSessionSnapshot();
+      showToast(
+        ok
+          ? tr('已关闭自定义检查规矩并重新打分', 'Disabled custom rules and re-scored')
+          : tr('已关闭自定义规矩，但刷新当前数据集失败', 'Disabled custom rules, but failed to refresh session'),
+      );
     } catch (err) {
       showToast(err instanceof Error ? err.message : tr('关闭自定义规矩失败', 'Failed to disable custom rules'));
     }
   }, [globalSettings, cur.refreshSessionSnapshot, showToast, tr]);
+
+  const openSettingsModal = useCallback((tab: SettingsTab = 'general') => {
+    setSettingsInitialTab(tab);
+    setSettingsModal(true);
+  }, []);
 
   const handleOpenVideoReview = useCallback(
     (preset: ReviewPresetFilter, jumpEpisode?: number) => {
@@ -257,11 +271,7 @@ function StudioWorkbench() {
           onOpenBatchClick={openBatchModal}
           onOpenCatalogClick={() => setCatalogModal(true)}
           onOpenVlmClick={() => setVlmModal(true)}
-          onEditMappingClick={
-            session?.media_kind === 'frames'
-              ? () => void cur.handleOpenDataset({ kind: 'local', path: session.root_path, force_probe: true })
-              : undefined
-          }
+          onEditMappingClick={editMappingHandler}
           onOpenExportClick={() => setExportModal(true)}
           onOpenSettingsClick={() => openSettingsModal('general')}
           inspectorOpen={inspectorOpen}
@@ -279,8 +289,12 @@ function StudioWorkbench() {
         conflictDismissedFor={conflictDismissedFor}
         activeCustomRulesCount={activeCustomRulesCount}
         onAcceptSidecarConflict={async (recipe) => {
-          await cur.handleImportRecipe(recipe);
-          if (session) setConflictDismissedFor(session.session_id);
+          try {
+            const ok = await cur.handleImportRecipe(recipe);
+            if (ok && session) setConflictDismissedFor(session.session_id);
+          } catch (err) {
+            showToast(err instanceof Error ? err.message : tr('载入同事进度失败', 'Failed to import folder progress'));
+          }
         }}
         onKeepLocalConflict={() => {
           if (session) setConflictDismissedFor(session.session_id);
@@ -315,25 +329,17 @@ function StudioWorkbench() {
                 session={session}
                 insights={cur.datasetInsights}
                 insightsLoading={cur.insightsLoading}
+                insightsError={cur.insightsError}
                 busy={cur.busyBatch}
                 canUndo={cur.canUndo}
                 onAutoClean={cur.handleAutoClean}
                 onDropDuplicates={cur.handleDropDuplicates}
-                onAlignTailMismatches={async () => {
-                  await cur.handleAlignTailMismatches();
-                }}
+                onAlignTailMismatches={async () => { await cur.handleAlignTailMismatches(); }}
                 onResetAll={() => void cur.handleBatchAction('reset_all')}
                 onUndo={cur.handleUndo}
                 onOpenVideoReview={handleOpenVideoReview}
-                onEditMappingClick={
-                  session.media_kind === 'frames'
-                    ? () => void cur.handleOpenDataset({ kind: 'local', path: session.root_path, force_probe: true })
-                    : undefined
-                }
-                onNextStep={() => {
-                  cur.setPlaying(false);
-                  setWizardStep(3);
-                }}
+                onEditMappingClick={editMappingHandler}
+                onNextStep={() => { cur.setPlaying(false); setWizardStep(3); }}
               />
             ) : (
               <StepVideoReview
@@ -349,10 +355,7 @@ function StudioWorkbench() {
                 onSelectEpisode={cur.selectEpisode}
                 onPrefetchEpisode={cur.prefetchEpisode}
                 onFrameChange={cur.setCurrentFrame}
-                onSeekFrame={(f) => {
-                  cur.setPlaying(false);
-                  cur.setCurrentFrame(f);
-                }}
+                onSeekFrame={seekAndPause}
                 onTogglePlay={() => cur.setPlaying((p) => !p)}
                 onPlaybackRateChange={cur.setPlaybackRate}
                 onSetDecision={(d, autoAdv) => cur.handleSetDecision(d, autoAdv)}
@@ -364,14 +367,8 @@ function StudioWorkbench() {
                 onSetTrimIn={cur.handleSetTrimIn}
                 onSetTrimOut={cur.handleSetTrimOut}
                 onUndo={cur.handleUndo}
-                onBackToOverview={() => {
-                  cur.setPlaying(false);
-                  setReviewSubView('overview');
-                }}
-                onNextStep={() => {
-                  cur.setPlaying(false);
-                  setWizardStep(3);
-                }}
+                onBackToOverview={() => { cur.setPlaying(false); setReviewSubView('overview'); }}
+                onNextStep={() => { cur.setPlaying(false); setWizardStep(3); }}
                 filteredEpisodesRef={cur.filteredEpisodesRef}
               />
             )
@@ -401,15 +398,8 @@ function StudioWorkbench() {
               onDeleteSegment={cur.handleDeleteSegment}
               onClearSegments={cur.handleClearSegments}
               onUndo={cur.handleUndo}
-              onBack={() => {
-                cur.setPlaying(false);
-                setWizardStep(2);
-                setReviewSubView('overview');
-              }}
-              onNextStep={() => {
-                cur.setPlaying(false);
-                setWizardStep(4);
-              }}
+              onBack={() => { cur.setPlaying(false); setWizardStep(2); setReviewSubView('overview'); }}
+              onNextStep={() => { cur.setPlaying(false); setWizardStep(4); }}
             />
           ) : (
             <StepExportPage
@@ -554,8 +544,13 @@ function StudioWorkbench() {
             hadSavedUiModeRef.current = false;
             setUiMode(res.settings.default_ui_mode);
           }
-          void cur.refreshSessionSnapshot();
-          showToast(tr('全局设置已保存', 'Global settings saved'));
+          void cur.refreshSessionSnapshot().then((ok) => {
+            showToast(
+              ok
+                ? tr('全局设置已保存', 'Global settings saved')
+                : tr('全局设置已保存（刷新当前数据集失败）', 'Global settings saved (failed to refresh session)'),
+            );
+          });
         }}
         onJumpToEpisodeFrame={(epIdx, frameIdx) => {
           cur.selectEpisode(epIdx);

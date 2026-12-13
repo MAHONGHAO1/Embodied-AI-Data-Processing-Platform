@@ -34,10 +34,9 @@ ALLOWED_ORIGINS = {
 }
 _LOOPBACK_ORIGIN_RE = re.compile(r"^https?://(?:127\.0\.0\.1|localhost)(?::\d{1,5})?/?$")
 PRIVATE_KEYS = {
-    "input_path", "archive_path", "business_root", "data_root", "hdf5_path", "output_path",
-    "managed_path", "manifest_path", "artifact_path", "zip_path", "report_path",
-    "basic_report_path", "quality_report_path", "request_path", "dataset_path",
-    "v21_work_path", "managed_dir", "staging_path", "preview_root", "unpacked_path", "log_path",
+    "input_path", "data_root", "hdf5_path", "output_path",
+    "manifest_path", "artifact_path", "report_path", "quality_report_path",
+    "request_path", "dataset_path", "log_path",
     "traceback", "exception_message", "stderr", "stdout",
 }
 TEXT_KEYS = {

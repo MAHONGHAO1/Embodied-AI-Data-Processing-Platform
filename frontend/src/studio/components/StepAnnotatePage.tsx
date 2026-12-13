@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -19,6 +19,7 @@ import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { cn } from '../../lib/utils';
 import { useI18n } from '../i18n';
+import { translateBackendText } from '../i18n_messages';
 import type { StudioEpisodeDetail, StudioSessionSnapshot, SubtaskSegment } from '../types';
 import { SimpleVideoPlayer } from './SimpleVideoPlayer';
 import { SmartVideoScrubber } from './SmartVideoScrubber';
@@ -84,7 +85,7 @@ export function StepAnnotatePage({
   onBack,
   onNextStep,
 }: StepAnnotatePageProps) {
-  const { t } = useI18n();
+  const { lang, t } = useI18n();
   const decisions = session.recipe.decisions || {};
   const taskOverrides = session.recipe.task_overrides || {};
   const allSegments = session.recipe.segments || {};
@@ -120,6 +121,7 @@ export function StepAnnotatePage({
   const [batchErr, setBatchErr] = useState('');
 
   const [segDrafts, setSegDrafts] = useState<string[]>([]);
+  const cancelSegBlurRef = useRef(false);
   const segSig = currentSegments.map((s) => `${s.start}:${s.end}:${s.task}`).join('|');
 
   useEffect(() => {
@@ -370,7 +372,9 @@ export function StepAnnotatePage({
                               )}
                             </div>
                           </div>
-                          <div className="mt-0.5 truncate text-[11px] text-[var(--fg-secondary)]">{label}</div>
+                          <div className="mt-0.5 truncate text-[11px] text-[var(--fg-secondary)]">
+                            {translateBackendText(label, lang)}
+                          </div>
                         </button>
                       );
                     })}
@@ -515,7 +519,14 @@ export function StepAnnotatePage({
                                     const v = e.target.value;
                                     setSegDrafts((prev) => prev.map((x, i) => (i === idx ? v : x)));
                                   }}
+                                  onFocus={() => {
+                                    cancelSegBlurRef.current = false;
+                                  }}
                                   onBlur={() => {
+                                    if (cancelSegBlurRef.current) {
+                                      cancelSegBlurRef.current = false;
+                                      return;
+                                    }
                                     const cleaned = (segDrafts[idx] ?? seg.task).trim();
                                     if (cleaned && cleaned !== seg.task) {
                                       onUpdateSegmentTask(idx, cleaned);
@@ -524,7 +535,15 @@ export function StepAnnotatePage({
                                     }
                                   }}
                                   onKeyDown={(e) => {
-                                    if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur();
+                                    if (e.key === 'Enter') {
+                                      (e.currentTarget as HTMLInputElement).blur();
+                                    } else if (e.key === 'Escape') {
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      cancelSegBlurRef.current = true;
+                                      setSegDrafts((prev) => prev.map((x, i) => (i === idx ? seg.task : x)));
+                                      (e.currentTarget as HTMLInputElement).blur();
+                                    }
                                   }}
                                   aria-label={t(`子任务 ${idx + 1} 指令`, `Subtask ${idx + 1} prompt`)}
                                   className="h-8 flex-1 min-w-[140px] text-xs"

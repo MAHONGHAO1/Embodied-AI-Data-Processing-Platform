@@ -9,7 +9,9 @@ export function useSessionStream(
   qc: QueryClient,
 ) {
   useEffect(() => {
-    if (!session || !session.deep_scan || session.deep_scan.status === 'completed') return;
+    if (!session || !session.deep_scan || session.deep_scan.status === 'completed' || session.deep_scan.status === 'error') {
+      return;
+    }
     const sessionId = session.session_id;
     let alive = true;
     let fallbackTimer: number | null = null;
@@ -29,10 +31,16 @@ export function useSessionStream(
         .getSession(sessionId)
         .then((snap) => {
           if (!alive || !snap || !Array.isArray(snap.episodes)) return;
-          setSession((prev) => (prev && prev.session_id === sessionId ? snap : prev));
+          setSession((prev) =>
+            prev && prev.session_id === sessionId
+              ? { ...snap, recipe: prev ? prev.recipe : snap.recipe }
+              : prev,
+          );
           syncCachedEpisodes(snap.episodes);
           if (snap.deep_scan.status === 'running') {
             fallbackTimer = window.setTimeout(pollFallback, 1500);
+          } else if (snap.deep_scan.status === 'completed') {
+            void qc.invalidateQueries({ queryKey: ['studio-insights', sessionId] });
           }
         })
         .catch(() => {
@@ -83,6 +91,7 @@ export function useSessionStream(
           };
         });
         if (finalEps && finalEps.length) syncCachedEpisodes(finalEps);
+        void qc.invalidateQueries({ queryKey: ['studio-insights', sessionId] });
       },
       onError: () => {
         if (alive) {

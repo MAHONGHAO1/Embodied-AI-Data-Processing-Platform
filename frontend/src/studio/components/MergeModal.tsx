@@ -7,6 +7,7 @@ import { Input } from '../../components/ui/input';
 import { cn } from '../../lib/utils';
 import { studioApi } from '../api';
 import { useI18n } from '../i18n';
+import { translateBackendText } from '../i18n_messages';
 import type { MergeProbeResponse, MergeRunResponse } from '../types';
 import { DirectoryBrowserModal } from './DirectoryBrowserModal';
 
@@ -27,7 +28,7 @@ export function MergeModal({
   defaultExportRoot,
   onOpenMergedDataset,
 }: MergeModalProps) {
-  const { t } = useI18n();
+  const { lang, t } = useI18n();
   const [sources, setSources] = useState<string[]>([initialSourcePath || '', '']);
   const [probe, setProbe] = useState<MergeProbeResponse | null>(null);
   const [probing, setProbing] = useState(false);
@@ -263,16 +264,16 @@ export function MergeModal({
                 {probe.blocking_errors.map((err, i) => (
                   <div key={i} className="flex items-start gap-1.5">
                     <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                    <span>{err}</span>
+                    <span>{translateBackendText(err, lang)}</span>
                   </div>
                 ))}
               </div>
             )}
 
             {probe.warnings.length > 0 && (
-              <div className="space-y-1 rounded-md border border-amber-500/35 bg-amber-500/10 p-2.5 text-[11px] text-amber-300">
+              <div className="space-y-1 rounded-md border border-amber-500/35 bg-amber-500/10 p-2.5 text-[11px] text-amber-700 dark:text-amber-300">
                 {probe.warnings.map((w, i) => (
-                  <div key={i}>• {w}</div>
+                  <div key={i}>• {translateBackendText(w, lang)}</div>
                 ))}
               </div>
             )}
@@ -456,14 +457,14 @@ export function MergeModal({
               {t(`已重算 meta/stats.json · 时间戳自检：${result.timestamp_verification.ok ? 'PASS' : 'WARN'}（最大漂移 ${result.timestamp_verification.max_duration_drift_s}s）`, `Recomputed meta/stats.json · Timestamp check: ${result.timestamp_verification.ok ? 'PASS' : 'WARN'} (max drift ${result.timestamp_verification.max_duration_drift_s}s)`)}
             </div>
             {result.cross_device_copy && (
-              <div className="text-[11px] text-amber-300">
+              <div className="text-[11px] text-amber-700 dark:text-amber-300">
                 {t('ℹ 检测到跨磁盘合并，已自动将 MP4 分片切换为安全文件拷贝（原目录仍 100% 只读）。', 'ℹ Cross-device merge detected; switched MP4 shards to safe file copy (sources stay 100% read-only).')}
               </div>
             )}
             {result.stats_warnings.length > 0 && (
-              <div className="text-[11px] text-amber-300">
+              <div className="text-[11px] text-amber-700 dark:text-amber-300">
                 {result.stats_warnings.map((w, i) => (
-                  <div key={i}>⚠ {w.message}</div>
+                  <div key={i}>⚠ {translateBackendText(w.message, lang)}</div>
                 ))}
               </div>
             )}

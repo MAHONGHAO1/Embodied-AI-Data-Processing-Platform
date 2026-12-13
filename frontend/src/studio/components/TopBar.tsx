@@ -39,7 +39,7 @@ interface TopBarProps {
   canUndo: boolean;
   onUndo: () => void;
   onSaveSidecar?: () => Promise<void>;
-  onImportRecipe?: (raw: unknown) => Promise<void>;
+  onImportRecipe?: (raw: unknown) => Promise<boolean | void>;
   onDownloadRecipe?: () => void;
 }
 

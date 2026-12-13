@@ -21,6 +21,7 @@ interface UseCurationBatchActionsOptions {
   setSession: Dispatch<SetStateAction<StudioSessionSnapshot | null>>;
   setUndoStack: Dispatch<SetStateAction<UndoEntry[]>>;
   patchQueueRef: MutableRefObject<Promise<void>>;
+  opSeqRef: MutableRefObject<number>;
   applyCurationPatch: (patch: UndoEntry, recordUndo?: boolean) => Promise<boolean>;
   qc: QueryClient;
   showToast: (msg: string) => void;
@@ -32,6 +33,7 @@ export function useCurationBatchActions({
   setSession,
   setUndoStack,
   patchQueueRef,
+  opSeqRef,
   applyCurationPatch,
   qc,
   showToast,
@@ -43,6 +45,7 @@ export function useCurationBatchActions({
     async (payload: { task_text?: string; find_text?: string; replace_text?: string }) => {
       if (!session) return;
       const targetSessionId = session.session_id;
+      opSeqRef.current += 1;
       await patchQueueRef.current.catch(() => {});
       const res = await studioApi.batchAction(targetSessionId, {
         action: 'relabel_tasks',
@@ -56,7 +59,7 @@ export function useCurationBatchActions({
       setUndoStack([]);
       showToast(tr(`已批量修改 ${res.affected} 条轨迹的任务指令`, `Updated task labels across ${res.affected} episodes`));
     },
-    [session, patchQueueRef, setSession, setUndoStack, showToast, tr],
+    [session, opSeqRef, patchQueueRef, setSession, setUndoStack, showToast, tr],
   );
 
   const handleAlignTailMismatches = useCallback(async (): Promise<number> => {
@@ -309,6 +312,7 @@ export function useCurationBatchActions({
       }
       setBusyBatch(true);
       try {
+        opSeqRef.current += 1;
         await patchQueueRef.current.catch(() => {});
         const res = await studioApi.batchAction(targetSessionId, { action, score_threshold });
         setSession((prev) =>
@@ -337,7 +341,7 @@ export function useCurationBatchActions({
         setBusyBatch(false);
       }
     },
-    [session, patchQueueRef, setSession, setUndoStack, showToast, qc, tr],
+    [session, opSeqRef, patchQueueRef, setSession, setUndoStack, showToast, qc, tr],
   );
 
   return {

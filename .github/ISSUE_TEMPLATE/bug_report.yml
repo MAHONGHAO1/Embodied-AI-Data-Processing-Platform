@@ -1,24 +1,24 @@
 name: 问题反馈
-description: 报告本地运行、界面或数据来源方面的问题
+description: 报告本地运行、界面或数据格式质检方面的问题
 title: "[Bug] "
 labels: []
 body:
   - type: markdown
     attributes:
       value: |
-        提交前请确认：本项目仅在本机 `127.0.0.1` 运行，不提供公网交互服务。
+        提交前请确认：本项目默认在本机 `127.0.0.1` 运行，对源数据只读，不提供公网多租户托管实例。
   - type: input
     id: version
     attributes:
       label: 版本与入口
-      description: 例如 v0.19.1 / React 工作台，或 CLI 命令
+      description: 例如 v2.4.0 / Studio 网页工作台、双击启动器，或 CLI 命令（如 robodata check）
     validations:
       required: true
   - type: textarea
     id: steps
     attributes:
       label: 复现步骤
-      description: 写出可重复的命令或操作顺序
+      description: 写出可重复执行的命令、数据格式（LeRobot / HDF5 / MCAP / ROS1 bag / RLDS）或界面操作顺序
     validations:
       required: true
   - type: textarea
@@ -31,7 +31,7 @@ body:
     id: env
     attributes:
       label: 环境与日志
-      description: OS、Python / Node 版本、是否使用 uv --locked、相关报错或截图
+      description: OS、Python / uv 版本（若重编前端附 Node.js 版本）、完整报错或截图
     validations:
       required: false
   - type: checkboxes
@@ -39,5 +39,5 @@ body:
     attributes:
       label: 边界确认
       options:
-        - label: 我理解本项目不提供公网交互实例，也不宣称相机硬件同步
+        - label: 我理解本项目为本地单用户工具，不提供公网托管实例，也不宣称物理相机硬件同步
           required: true

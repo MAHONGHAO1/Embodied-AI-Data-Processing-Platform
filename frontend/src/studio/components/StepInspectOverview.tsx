@@ -33,6 +33,7 @@ interface StepInspectOverviewProps {
   session: StudioSessionSnapshot;
   insights: DatasetInsights | null;
   insightsLoading: boolean;
+  insightsError?: string | null;
   busy: boolean;
   canUndo: boolean;
   onAutoClean: (options: {
@@ -55,6 +56,7 @@ export function StepInspectOverview({
   session,
   insights,
   insightsLoading,
+  insightsError = null,
   busy,
   canUndo,
   onAutoClean,
@@ -79,7 +81,7 @@ export function StepInspectOverview({
   const prevDeepCompletedRef = useRef<number>(session.deep_scan.completed);
   const [newlyFoundAlert, setNewlyFoundAlert] = useState<number>(0);
 
-  const stats = useMemo(() => computeDatasetOverviewStats(session), [session]);
+  const stats = useMemo(() => computeDatasetOverviewStats(session, lang), [session, lang]);
   const dimensions = useMemo(
     () => computeDimensionScores(session.episodes, session.recipe, lang, insights),
     [session.episodes, session.recipe, lang, insights],
@@ -476,6 +478,7 @@ export function StepInspectOverview({
         <DatasetInsightsPanel
           insights={insights}
           loading={insightsLoading}
+          error={insightsError}
           busy={busy}
           onJumpEpisode={(epIdx) => onOpenVideoReview('all', epIdx)}
           onDropDuplicates={onDropDuplicates}

@@ -6,6 +6,7 @@ services:
       - "127.0.0.1:8765:8765"
     volumes:
       - ./docker-work:/app/work
+      - ./docker-data:/app/data
     healthcheck:
       test: ["CMD", "/app/.venv/bin/python", "-c",
              "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/api/health', timeout=2)"]

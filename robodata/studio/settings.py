@@ -105,6 +105,39 @@ def is_public_global_ip(raw_ip: str) -> bool:
     )
 
 
+def _is_rfc1918_lan_ip(raw_ip: str) -> bool:
+    """Return True iff raw_ip is a canonical IPv4 RFC1918 LAN address (10/8, 172.16/12, 192.168/16)."""
+    if _NON_CANONICAL_NUMERIC_HOST_RE.match(raw_ip) and raw_ip.count(".") != 3:
+        return False
+    try:
+        ip = ipaddress.ip_address(raw_ip)
+    except ValueError:
+        return False
+    if not isinstance(ip, ipaddress.IPv4Address):
+        return False
+    return any(
+        ip in net
+        for net in (
+            ipaddress.IPv4Network("10.0.0.0/8"),
+            ipaddress.IPv4Network("172.16.0.0/12"),
+            ipaddress.IPv4Network("192.168.0.0/16"),
+        )
+    )
+
+
+def _is_explicit_lan_or_local_vlm_host(host: str) -> bool:
+    if host in {"127.0.0.1", "localhost", "::1"}:
+        return True
+    if _is_rfc1918_lan_ip(host):
+        return True
+    if host.endswith((".local", ".lan", ".internal")):
+        return True
+    # Single-label intranet hostnames (e.g. `dgx-station` or `ollama-box`), excluding numeric IP shorthands
+    if "." not in host and ":" not in host and not _NON_CANONICAL_NUMERIC_HOST_RE.match(host):
+        return bool(re.match(r"^[a-z0-9][a-z0-9-]{0,62}$", host))
+    return False
+
+
 def _validate_outbound_url(raw: str, *, label: str, allow_local_http: bool) -> str:
     url = raw.strip().rstrip("/")
     if not url:
@@ -124,12 +157,11 @@ def _validate_outbound_url(raw: str, *, label: str, allow_local_http: bool) -> s
     host = parsed.hostname.strip().lower().rstrip(".")
     if "%" in host:
         raise ValueError(f"{label} 不能包含 IPv6 作用域标识")
-    is_local = host in {"127.0.0.1", "localhost", "::1"}
-    allow_local = allow_local_http and is_local
-    if parsed.scheme == "http" and not allow_local:
-        raise ValueError(f"非本机 {label} 必须使用 https://")
-    if not allow_local:
-        if host in {"localhost"} or host.endswith((".localhost", ".local", ".internal")):
+    is_local_or_lan = allow_local_http and _is_explicit_lan_or_local_vlm_host(host)
+    if parsed.scheme == "http" and not is_local_or_lan:
+        raise ValueError(f"公网 {label} 必须使用 https://（仅本机或局域网内网 VLM 支持 http://）")
+    if not is_local_or_lan:
+        if host in {"localhost"} or host.endswith((".localhost", ".local", ".lan", ".internal")):
             raise ValueError(f"{label} 不能指向本机或内网域名")
         try:
             ipaddress.ip_address(host)
@@ -155,26 +187,35 @@ def validate_vlm_base_url(raw: str) -> str:
 
 
 def verify_resolved_vlm_host(base_url: str) -> None:
-    """Resolve hostname immediately before HTTP request to block DNS-to-private/metadata SSRF."""
+    """Resolve hostname immediately before HTTP request to block DNS-to-metadata/rebinding SSRF."""
     parsed = urlparse(base_url)
     host = (parsed.hostname or "").strip().lower().rstrip(".")
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
-    is_local = host in {"127.0.0.1", "localhost", "::1"}
+    is_loopback_host = host in {"127.0.0.1", "localhost", "::1"}
+    is_lan_host = not is_loopback_host and _is_explicit_lan_or_local_vlm_host(host)
     try:
         infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     except OSError:
         return  # Let requests surface connection/DNS failure cleanly
     for _fam, _st, _proto, _canon, sockaddr in infos:
         ip_str = str(sockaddr[0]).split("%", 1)[0]
-        if is_local:
+        if is_loopback_host:
             try:
                 if not ipaddress.ip_address(ip_str).is_loopback:
                     raise ValueError(f"本地 VLM 地址 {host} 解析到了非回环 IP ({ip_str})")
             except ValueError as exc:
                 if "解析到了" in str(exc):
                     raise
+        elif is_lan_host:
+            try:
+                ip_obj = ipaddress.ip_address(ip_str)
+                if ip_obj.is_link_local or ip_obj.is_multicast or ip_obj.is_unspecified or not (ip_obj.is_loopback or _is_rfc1918_lan_ip(ip_str)):
+                    raise ValueError(f"局域网 VLM 地址 {host} 解析到了非内网或云元数据 IP ({ip_str})")
+            except ValueError as exc:
+                if "解析到了" in str(exc):
+                    raise
         elif not is_public_global_ip(ip_str):
-            raise ValueError(f"VLM 域名 {host} 解析到了私网或云元数据 IP ({ip_str})，已出于 SSRF 防护拦截")
+            raise ValueError(f"公网 VLM 域名 {host} 解析到了私网或云元数据 IP ({ip_str})，已出于 SSRF 防护拦截")
 
 
 def _parse_bounded_int(val: Any, *, field: str, lo: int, hi: int) -> int:

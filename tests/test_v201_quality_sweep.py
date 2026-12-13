@@ -62,9 +62,14 @@ def test_ui_clear_cache_preserves_user_recipes_and_mappings(tmp_path: Path, monk
     assert (mappings_dir / "m1.json").is_file()
     assert not hdf5_idx.exists()
 
-    # Version-upgrade cleanup still wipes caches cleanly as designed
+    # Version-upgrade cleanup wipes rebuildable caches while preserving user recipes & mappings
+    (tmp_path / "studio_demo_v1").mkdir(parents=True)
+    (tmp_path / "studio_demo_v1" / ".demo_ready.json").write_text("{}", encoding="utf-8")
     res = ensure_clean_runtime_caches(home=tmp_path)
     assert res["cleaned"] is True
+    assert not (tmp_path / "studio_demo_v1").exists()
+    assert (recipes_dir / "r1.json").is_file()
+    assert (mappings_dir / "m1.json").is_file()
 
 
 def test_settings_env_cleanup_and_preset_precedence(tmp_path: Path, monkeypatch):

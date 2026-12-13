@@ -234,17 +234,21 @@ def _init_v3_containers(
     streams: dict[str, av.video.stream.VideoStream] = {}
     stats: dict[str, OnlineRgbStatsAccumulator] = {}
     codecs: dict[str, str] = {}
-    for cam in cameras:
-        (target / "videos" / cam / "chunk-000").mkdir(parents=True, exist_ok=True)
-        w, h = out_dims[cam]
-        c, s, used = open_h264_output_stream(
-            target / "videos" / cam / "chunk-000" / "file-000.mp4",
-            width=w, height=h, export_fps=export_fps, preset=eff_preset,
-            x264_threads=x264_threads, video_crf=eff_crf,
-            preferred_codec=str(pref_codecs.get(cam) or "libx264"), preferred_opts=pref_opts.get(cam),
-        )
-        containers[cam], streams[cam], codecs[cam] = c, s, used
-        stats[cam] = OnlineRgbStatsAccumulator(max_samples=48, total_expected_frames=total_planned_frames)
+    try:
+        for cam in cameras:
+            (target / "videos" / cam / "chunk-000").mkdir(parents=True, exist_ok=True)
+            w, h = out_dims[cam]
+            c, s, used = open_h264_output_stream(
+                target / "videos" / cam / "chunk-000" / "file-000.mp4",
+                width=w, height=h, export_fps=export_fps, preset=eff_preset,
+                x264_threads=x264_threads, video_crf=eff_crf,
+                preferred_codec=str(pref_codecs.get(cam) or "libx264"), preferred_opts=pref_opts.get(cam),
+            )
+            containers[cam], streams[cam], codecs[cam] = c, s, used
+            stats[cam] = OnlineRgbStatsAccumulator(max_samples=48, total_expected_frames=total_planned_frames)
+    except Exception:
+        _close_v3_containers(containers, streams, flush=False)
+        raise
     return containers, streams, stats, codecs
 
 
@@ -475,11 +479,21 @@ def export_dataset_multiformat(
     arrays: dict[str, list[np.ndarray]] = {k: [] for k in ("ep", "frame", "index", "ts", "task", "state", "action")}
     v21_ep_stats: list[dict[str, Any]] = []
     cam_slug_map = unique_cam_names(cameras)
+    raw_fnames = session_meta.get("feature_names")
+    if isinstance(raw_fnames, dict):
+        feat_names = list(raw_fnames.get("state") or raw_fnames.get("action") or []) or None
+    elif isinstance(raw_fnames, (list, tuple)) and raw_fnames:
+        feat_names = [str(x) for x in raw_fnames]
+    else:
+        from .session import _extract_feature_names
+
+        feat_names = _extract_feature_names(info) or None
     prepared, tasks_list, state_dim, action_dim, global_frame = _prepare_multiformat_episodes(
         kept_plan=kept_plan, episodes_data=episodes_data,
         spike_repairs_map=recipe.get("spike_repairs", {}),
         lag_shifts_map=recipe.get("lag_shifts", {}),
         smooth_configs_map=recipe.get("smooth_configs", {}),
+        feature_names=feat_names,
         spec=spec, export_fps=export_fps, fmt=fmt,
     )
     new_episode_rows = [item["ep_row"] for item in prepared]

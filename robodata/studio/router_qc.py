@@ -43,8 +43,11 @@ async def save_recipe_sidecar_endpoint(session_id: str) -> dict[str, Any]:
 
 @router_qc.post("/sessions/{session_id}/recipe/import")
 async def import_session_recipe_endpoint(session_id: str, request: RecipeImportRequest) -> dict[str, Any]:
+    from .router import _scrub_session_paths
+
     try:
-        return await asyncio.to_thread(get_studio_manager().import_session_recipe, session_id, request.recipe)
+        res = await asyncio.to_thread(get_studio_manager().import_session_recipe, session_id, request.recipe)
+        return _scrub_session_paths(res)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except (ValueError, TypeError) as exc:
@@ -124,9 +127,16 @@ async def deep_visual_scan_episode(
         ep["metrics"] = metrics
         ep["score"] = score
         ep["grade"] = grade
+        session._insights_cache = None
         ep_payload = dict(ep)
         ep_list = _sort_episodes_bad_first(list(session.episodes.values()))
         summary = compute_before_after_summary(ep_list, session.recipe, repo_or_path=session.repo_or_path)
+
+    session.broadcast("episode_update", {
+        "episode": ep_payload,
+        "completed": session.deep_scan_completed,
+        "total": session.deep_scan_total,
+    })
 
     return {
         "episode": ep_payload,

@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, Field
+
+from .fs import is_remote_browse_allowed, normalize_user_path, reject_unc_path
 
 
 class OpenDatasetRequest(BaseModel):
@@ -123,3 +126,40 @@ class MergeRunRequest(BaseModel):
     val_ratio: float = Field(default=0.0, ge=0.0, lt=0.5)
     target_width: int | None = Field(default=None, ge=16, le=4096)
     target_height: int | None = Field(default=None, ge=16, le=4096)
+
+
+def _guard_local_path(raw: str | None) -> Path:
+    if not is_remote_browse_allowed():
+        raise PermissionError("远程监听模式下默认禁止访问或写入服务端任意本地路径（可通过 --allow-remote-browse 开启）")
+    reject_unc_path(str(raw or ""))
+    resolved = normalize_user_path(str(raw or ""))
+    reject_unc_path(str(resolved))
+    return resolved
+
+
+def _scrub_session_paths(payload: dict) -> dict:
+    if is_remote_browse_allowed() or not isinstance(payload, dict):
+        return payload
+    out = dict(payload)
+    for k in ("root_path", "repo_or_path"):
+        raw_v = out.get(k)
+        if isinstance(raw_v, str) and raw_v and (k == "root_path" or out.get("source_kind") != "hf_repo"):
+            out[k] = Path(raw_v.replace("\\", "/")).name or "remote_dataset"
+    if isinstance(out.get("recipe"), dict):
+        rec = dict(out["recipe"])
+        sr = rec.get("source_root")
+        if isinstance(sr, str) and sr:
+            rec["source_root"] = Path(sr.replace("\\", "/")).name or "remote_dataset"
+        out["recipe"] = rec
+    if isinstance(out.get("recipe_handoff"), dict):
+        rh = dict(out["recipe_handoff"])
+        if rh.get("sidecar_path"):
+            rh["sidecar_path"] = ".robodata_recipe.json"
+        out["recipe_handoff"] = rh
+    if isinstance(out.get("summary"), dict):
+        sm = dict(out["summary"])
+        cmd = sm.get("lerobot_edit_command")
+        if isinstance(cmd, str) and "--root " in cmd:
+            sm["lerobot_edit_command"] = ""
+        out["summary"] = sm
+    return out

@@ -17,7 +17,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
           cache-dependency-glob: uv.lock
@@ -35,7 +35,7 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
           cache-dependency-glob: uv.lock
@@ -90,7 +90,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
           cache-dependency-glob: uv.lock
@@ -99,7 +99,7 @@ jobs:
       - name: Install locked dependencies
         run: uv sync --locked --extra all
       - name: Run tests with coverage gate
-        run: uv run --locked --extra all python -m pytest -q --cov=robodata.studio --cov-report=term-missing --cov-fail-under=80 --junitxml=pytest-results.xml
+        run: uv run --locked --extra all python -m pytest -q --cov=robodata --cov-report=term-missing --cov-fail-under=80 --junitxml=pytest-results.xml
       - name: Emit failure annotations
         if: failure()
         shell: bash
@@ -127,7 +127,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
           cache-dependency-glob: uv.lock
@@ -152,7 +152,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@v7
       - name: Set up Python 3.10 + numpy 1.26 + pyarrow < 19 (ROS 2 Humble / legacy env)
         run: |
           uv python install 3.10

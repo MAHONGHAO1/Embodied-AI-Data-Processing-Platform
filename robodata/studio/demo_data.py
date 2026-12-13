@@ -240,15 +240,20 @@ def _build_studio_demo(root: Path, marker: Path) -> Path:
     }
     containers = {}
     streams = {}
-    for cam, vpath in video_paths.items():
-        container = av.open(str(vpath), mode="w")
-        stream = container.add_stream("h264", rate=DEMO_FPS)
-        stream.width = width
-        stream.height = height
-        stream.pix_fmt = "yuv420p"
-        stream.options = {"preset": "ultrafast", "crf": "28", "g": str(DEMO_FPS)}
-        containers[cam] = container
-        streams[cam] = stream
+    try:
+        for cam, vpath in video_paths.items():
+            container = av.open(str(vpath), mode="w")
+            containers[cam] = container
+            stream = container.add_stream("h264", rate=DEMO_FPS)
+            stream.width = width
+            stream.height = height
+            stream.pix_fmt = "yuv420p"
+            stream.options = {"preset": "ultrafast", "crf": "28", "g": str(DEMO_FPS)}
+            streams[cam] = stream
+    except BaseException:
+        for container in containers.values():
+            container.close()
+        raise
 
     global_frame = 0
     try:

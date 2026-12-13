@@ -126,7 +126,9 @@ def main() -> None:
 
     if args.steps < 1 or args.batch_size < 1 or args.learning_rate <= 0:
         parser.error("steps, batch size and learning rate must be positive")
-    if args.dataset_root:
+    if args.synthetic and args.dataset_root:
+        parser.error("--synthetic and --dataset-root are mutually exclusive")
+    if args.dataset_root and not args.synthetic:
         state, action, dataset = load_dataset_rows(args.dataset_root)
     else:
         state, action = synthetic_rows()

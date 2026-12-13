@@ -40,6 +40,10 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     window.localStorage.setItem(STORAGE_KEY, lang);
     document.documentElement.lang = lang === 'en' ? 'en' : 'zh-CN';
+    document.title =
+      lang === 'en'
+        ? 'RoboData Studio · Embodied Data QC & Refinery'
+        : 'RoboData Studio · 具身数据极速洗片工作台';
   }, [lang]);
 
   const setLang = useCallback((next: StudioLang) => {

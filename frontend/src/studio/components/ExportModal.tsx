@@ -6,8 +6,10 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from '../../components/ui/input';
 import { cn } from '../../lib/utils';
 import { useI18n } from '../i18n';
+import { translateBackendText } from '../i18n_messages';
 import type { AccelModeOption, ExportFormatOption, ExportResponse, StudioSessionSnapshot, StudioSettings, TransformSpec } from '../types';
 import { DirectoryBrowserModal } from './DirectoryBrowserModal';
+import { copyTextToClipboard, triggerJsonDownload } from './RecipeHandoffPopover';
 import { TransformToolboxPanel, validateTransformSpec } from './TransformToolboxPanel';
 
 interface ExportModalProps {
@@ -135,25 +137,16 @@ export function ExportModal({
   };
 
   const handleCopyCli = async () => {
-    try {
-      await navigator.clipboard.writeText(s.lerobot_edit_command);
+    const ok = await copyTextToClipboard(s.lerobot_edit_command);
+    if (ok) {
       setCopiedCmd(true);
-      setTimeout(() => setCopiedCmd(false), 1800);
-    } catch {
-      // clipboard unavailable in headless test
+      window.setTimeout(() => setCopiedCmd(false), 1800);
     }
   };
 
   const handleDownloadRecipe = () => {
-    const blob = new Blob([JSON.stringify({ summary: s, recipe: session.recipe }, null, 2)], {
-      type: 'application/json',
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `robodata-curation-${session.session_id}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    const safeName = (session.label || 'dataset').replace(/[^a-zA-Z0-9_\u4e00-\u9fa5.-]+/g, '_');
+    triggerJsonDownload(`${safeName}.robodata_recipe.json`, session.recipe);
   };
 
   return (
@@ -161,9 +154,15 @@ export function ExportModal({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>{t('清洗前后对比战报 & 导出标准 LeRobot v3.0', 'Before / After Summary & Export Standard LeRobot v3.0')}</DialogTitle>
+          <DialogTitle>
+            {t(`清洗前后对比战报 & 导出标准 ${formatLabel}`, `Before / After Summary & Export Standard ${formatLabel}`)}
+          </DialogTitle>
           <DialogDescription>
-            {t('原目录 100% 只读；自动重算完整 meta/stats.json（含 q01/q99）并校验视频时间戳容差，直接喂给 lerobot-train / OpenPI。', 'Source directory stays 100% read-only; automatically recomputes full meta/stats.json (including q01/q99) and verifies video timestamp tolerance for lerobot-train / OpenPI.')}
+            {exportFormat === 'aloha_hdf5'
+              ? t('原目录 100% 只读；自动按清洗配方重切图像与关节序列，打包逐条 ALOHA episode_*.hdf5 及质检报告。', 'Source directory stays 100% read-only; re-cuts image & joint arrays into per-episode ALOHA episode_*.hdf5 files with quality reports.')
+              : exportFormat === 'lerobot_v21'
+                ? t('原目录 100% 只读；自动生成逐条 Parquet / H.264 MP4 与 meta/episodes_stats.jsonl，兼容传统 ACT / Diffusion Policy。', 'Source directory stays 100% read-only; writes per-episode Parquet / H.264 MP4 and meta/episodes_stats.jsonl for legacy ACT / Diffusion Policy.')
+                : t('原目录 100% 只读；自动重算完整 meta/stats.json（含 q01/q99）并校验视频时间戳容差，直接喂给 lerobot-train / OpenPI。', 'Source directory stays 100% read-only; automatically recomputes full meta/stats.json (including q01/q99) and verifies video timestamp tolerance for lerobot-train / OpenPI.')}
           </DialogDescription>
         </DialogHeader>
 
@@ -259,12 +258,14 @@ export function ExportModal({
             <div className="flex items-center justify-between">
               <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--fg-primary)]">
                 <Sparkles className="h-3.5 w-3.5 text-sky-400" />
-                {t('统一洗练转码导出标准 LeRobot v3.0', 'Unified Curation & Transcode to Standard LeRobot v3.0')}
+                {t(`统一洗练转码导出标准 ${formatLabel}`, `Unified Curation & Transcode to Standard ${formatLabel}`)}
               </span>
-              <Badge variant="accent">{session.format_version} → v3.0</Badge>
+              <Badge variant="accent">
+                {session.format_version} → {exportFormat === 'lerobot_v21' ? 'v2.1' : exportFormat === 'aloha_hdf5' ? 'HDF5' : 'v3.0'}
+              </Badge>
             </div>
             <p className="mt-1 text-[11px] leading-relaxed text-[var(--fg-secondary)]">
-              {t('一步完成「剔除坏片 + 首尾裁剪 + 改指令 + 格式转换 + 重算 stats.json」。', 'One-step drop bad episodes + head/tail trim + relabel + format conversion + stats.json recomputation.')}
+              {t('一步完成「剔除坏片 + 首尾裁剪 + 改指令 + 格式转换 + 重算统计量」。', 'One-step drop bad episodes + head/tail trim + relabel + format conversion + stats recomputation.')}
             </p>
           </div>
         ) : (
@@ -382,7 +383,7 @@ export function ExportModal({
 
         {/* Zero-Crash Training Guardrails */}
         {(s.short_episodes_count ?? 0) > 0 && (
-          <div className="mb-3 flex items-center gap-2 rounded-md border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-300">
+          <div className="mb-3 flex items-center gap-2 rounded-md border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-700 dark:text-amber-300">
             <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
             <span>
               {lang === 'en' ? (
@@ -442,7 +443,7 @@ export function ExportModal({
             </div>
           </div>
           <pre className="overflow-x-auto rounded-md border border-[var(--border-subtle)] bg-black/30 p-2 font-mono text-[11px] text-[var(--fg-secondary)]">
-            {s.lerobot_edit_command}
+            {translateBackendText(s.lerobot_edit_command, lang)}
           </pre>
         </div>
 
@@ -483,9 +484,11 @@ export function ExportModal({
                   variant="ghost"
                   size="xs"
                   onClick={() => {
-                    void navigator.clipboard?.writeText(result.hf_upload_command || '').catch(() => {});
-                    setCopiedHfCmd(true);
-                    window.setTimeout(() => setCopiedHfCmd(false), 1800);
+                    void copyTextToClipboard(result.hf_upload_command || '').then((ok) => {
+                      if (!ok) return;
+                      setCopiedHfCmd(true);
+                      window.setTimeout(() => setCopiedHfCmd(false), 1800);
+                    });
                   }}
                 >
                   {copiedHfCmd ? <Check className="h-3 w-3 text-[var(--ok)]" /> : <Copy className="h-3 w-3" />}
@@ -494,16 +497,16 @@ export function ExportModal({
               </div>
             )}
             {result.cross_device_copy && (
-              <div className="text-[11px] text-amber-300">
+              <div className="text-[11px] text-amber-700 dark:text-amber-300">
                 {t('ℹ 检测到跨磁盘导出，无法使用硬链接，已自动切换为安全文件拷贝（原目录仍 100% 只读）。', 'ℹ Cross-device export detected; fell back from hard links to safe file copy (source stays 100% read-only).')}
               </div>
             )}
             {result.stats_warnings && result.stats_warnings.length > 0 && (
-              <div className="mt-1 space-y-0.5 rounded bg-amber-500/15 px-2 py-1.5 text-[11px] text-amber-300">
+              <div className="mt-1 space-y-0.5 rounded bg-amber-500/15 px-2 py-1.5 text-[11px] text-amber-700 dark:text-amber-300">
                 {result.stats_warnings.map((w, i) => (
                   <div key={i} className="flex items-start gap-1">
                     <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
-                    <span>{w.message}</span>
+                    <span>{translateBackendText(w.message, lang)}</span>
                   </div>
                 ))}
               </div>

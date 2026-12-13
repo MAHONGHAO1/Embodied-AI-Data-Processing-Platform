@@ -1,5 +1,22 @@
 # 变更记录
 
+## v2.4.0（2026-12-13）· 全栈历史欠债彻底清零：升级不丢进度、全格式命令行统一、导出与洞察物理对齐、全双语体验与跨端容器加固
+
+- **保护用户进度与多格式导出物理一致性**：
+  - **版本升级绝不误删本地进度**：`ensure_clean_runtime_caches()` 从清理名单中移除 `studio_recipes` 与 `studio_mappings`，升级版本后所有本地筛选进度与字段映射记录完整保留；
+  - **多格式导出四元数 SLERP 与欧拉角最短弧修复**：向多格式导出与坐标系变换链路完整透传 `feature_names`，确保导出为 LeRobot v2.1 / ALOHA HDF5 / Parquet 时严格执行四元数球面插值与欧拉角解卷绕；Windows 下导出视频流初始化异常时自动释放全部已打开句柄，杜绝文件锁残留；
+  - **四维洞察与成败初筛实时同步全部修复**：`insights.py` 与 `outcome_triage.py` 完整纳入滞后对齐（`lag_shifts`）与几何平滑（`smooth_configs`），并在 Stage-2 后台扫描及 2 fps 深度视觉精扫完成后即时刷新缓存与会话快照；多 Topic ROS 2 `.mcap` 的保存映射（`state_keys`/`action_keys`）重开直通免重复弹窗；嵌套子目录 ROS 1 `.bag` 自动发现并做同名相机话题防撞名保护。
+- **命令行 `robodata check` / `inspect` / `adapters` 与网页工作台全格式合一**：
+  - `robodata check --data-root` 现原生支持 **全部 6 种格式**（通用 LeRobot v2.0 / v2.1 / v3.0、HDF5、逐帧 HDF5、ROS 2 `.mcap`、ROS 1 `.bag`、RLDS TFRecord）同进程极速体检，并附带 `studio_summary` 23+1 规则评分摘要，同时 100% 保持既有 CI 契约、JUnit/SARIF 与退出码（`0/1/2/3/4`）；
+  - `robodata adapters list|detect|inspect` 接入 Studio 全格式探测器（对任意本地 6 格式数据集均精准识别并返回退出码 `0`）；Studio 导出目录随附的 `QUALITY_REPORT.json` 补齐 `contract_digest` 哈希摘要字段，与 `verify_contract()` 完全互通。
+- **前端高自由度交互、全链路英文双语与跨平台双击启动器加固**：
+  - **高自由度机械臂波形分组切换**：超过 6 通道（如双臂 14-DoF ALOHA / 灵巧手）新增通道分组切换条（`1–6` / `7–12` / `13+`），彻底告别后半段关节无法查看波形的盲区；
+  - **高频并发防回跳与键盘安全**：筛选更新引入单调请求序号与精确撤销栈，SSE 轮询回退保留本地最新进度；全局单键快捷键自动避开按钮、复选框与下拉菜单焦点，子任务切段与标注支持 `Escape` 一键取消；英文模式下所有规则诊断、问题提示与提示语实现完整双语展示，默认浅色主题首帧零闪屏，并允许内网工作站配置局域网 HTTP 视觉模型服务（Ollama / vLLM）；
+  - **Windows / macOS 双击启动器防自毁与国内镜像兜底**：修复桌面快捷方式在运行中改写自身批处理文件的致命隐患（改为指向工作目录内部启动桩，桌面仅保留单一干净图标，原生兼容 Windows OneDrive 桌面与 Linux XDG 桌面），新增 `setlocal` 防 `(x86)` 路径括号崩溃、国内清华源自动回退与 `--upgrade` 一键升级。
+- **容器镜像、4 份云端实验手册、全套文档与互动官网一致性闭环**：
+  - 修复 `Dockerfile` 多阶段构建（补齐 `README.md`、`ffmpeg`、站点包内置前端与容器目录浏览权限）、修复 `acceptance.yml` 验收参数并将全包覆盖率门禁提升至 `--cov=robodata --cov-fail-under=80`；
+  - 修复 `colab_04` 在 Python 3.13 环境下的独立 `Python 3.12` 训练环境引导与多随机种子参数解析；清退全仓 10 个零引用历史草稿/旧脚本与官网 11 个无引用历史旧图（再瘦身逾 7.5 MB），并由 `test_version_consistency.py` 自动锁死中英文 `README`、`RULES.md` 与文档脚本引用。
+
 ## v2.3.2（2026-12-12）· 全库零豁免代码质量收敛、历史边角料大扫除与自动化流水线防挤爆治理
 
 - **全代码库抹平「新老双标」，取消全部复杂度白名单**：

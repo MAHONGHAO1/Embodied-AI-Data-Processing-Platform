@@ -16,6 +16,7 @@ import { generateHtmlQualityReport } from '../quality';
 import type { AccelModeOption, DatasetInsights, ExportFormatOption, ExportProgressResponse, ExportResponse, StudioSessionSnapshot, StudioSettings, TransformSpec } from '../types';
 import { DirectoryBrowserModal } from './DirectoryBrowserModal';
 import { ExportResultCard } from './ExportResultCard';
+import { copyTextToClipboard } from './RecipeHandoffPopover';
 import { StepExportAdvancedOptions } from './StepExportAdvancedOptions';
 import { StepExportDeliverables, StepExportPipelineBar } from './StepExportDeliverables';
 import { validateTransformSpec } from './TransformToolboxPanel';
@@ -195,22 +196,18 @@ export function StepExportPage({
   };
 
   const handleCopyPath = async (text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
+    const ok = await copyTextToClipboard(text);
+    if (ok) {
       setCopiedPath(true);
       window.setTimeout(() => setCopiedPath(false), 1800);
-    } catch {
-      // clipboard unavailable
     }
   };
 
   const handleCopyCli = async () => {
-    try {
-      await navigator.clipboard.writeText(s.lerobot_edit_command);
+    const ok = await copyTextToClipboard(s.lerobot_edit_command);
+    if (ok) {
       setCopiedCli(true);
       window.setTimeout(() => setCopiedCli(false), 1800);
-    } catch {
-      // clipboard unavailable
     }
   };
 

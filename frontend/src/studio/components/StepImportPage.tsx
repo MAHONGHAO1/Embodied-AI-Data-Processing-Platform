@@ -17,6 +17,7 @@ import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { studioApi } from '../api';
 import { useI18n } from '../i18n';
+import { formatSessionLabel } from '../quality';
 import type { OpenProgressResponse, RecentDatasetEntry, StudioSessionSnapshot } from '../types';
 import { DirectoryBrowserModal } from './DirectoryBrowserModal';
 
@@ -49,7 +50,7 @@ export function StepImportPage({
   onOpenMergeClick,
   onContinueCurrent,
 }: StepImportPageProps) {
-  const { t } = useI18n();
+  const { lang, t } = useI18n();
   const [localPath, setLocalPath] = useState('');
   const [browseOpen, setBrowseOpen] = useState(false);
   const [browseScanDefault, setBrowseScanDefault] = useState(false);
@@ -116,7 +117,7 @@ export function StepImportPage({
 
             {session && (
               <Button variant="outline" size="md" onClick={onContinueCurrent} className="gap-1.5">
-                <span className="max-w-[180px] truncate">{session.label}</span>
+                <span className="max-w-[180px] truncate">{formatSessionLabel(session, lang)}</span>
                 <ArrowRight className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
               </Button>
             )}
@@ -213,7 +214,7 @@ export function StepImportPage({
                     type="button"
                     variant="outline"
                     size="md"
-                    disabled={loading}
+                    disabled={loading || !browseEnabled}
                     onClick={() => {
                       setBrowseScanDefault(false);
                       setBrowseOpen(true);
@@ -339,7 +340,7 @@ export function StepImportPage({
                   type="button"
                   onClick={() => setShowHf(true)}
                   className="flex w-full items-center justify-between gap-3 text-left cursor-pointer"
-                  title="直接在线拉取 HuggingFace 数据集"
+                  title={t('直接在线拉取 HuggingFace 数据集', 'Fetch dataset directly from HuggingFace Hub')}
                 >
                   <div className="flex items-center gap-2.5">
                     <CloudDownload className="h-4 w-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
@@ -393,9 +394,10 @@ export function StepImportPage({
                   <button
                     key={`${item.kind}:${item.target}`}
                     type="button"
-                    disabled={loading}
+                    disabled={loading || item.exists === false}
                     title={item.target}
                     onClick={() => {
+                      if (item.exists === false) return;
                       onClearError();
                       if (item.kind === 'hf_repo') {
                         onOpenDataset({ kind: 'hf_repo', hf_repo: item.target });
@@ -403,7 +405,7 @@ export function StepImportPage({
                         onOpenDataset({ kind: 'local', path: item.target });
                       }
                     }}
-                    className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-left transition-colors hover:border-indigo-300 hover:bg-[var(--bg-panel)] dark:hover:border-indigo-500/40 cursor-pointer"
+                    className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-left transition-colors hover:border-indigo-300 hover:bg-[var(--bg-panel)] dark:hover:border-indigo-500/40 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <span className="truncate text-xs font-medium text-[var(--fg-primary)]">{item.label}</span>
                     <div className="flex shrink-0 items-center gap-1">

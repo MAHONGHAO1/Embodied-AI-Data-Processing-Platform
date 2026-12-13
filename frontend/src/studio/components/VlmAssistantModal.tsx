@@ -9,11 +9,12 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { Button } from '../../components/ui/button';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../../components/ui/dialog';
 import { Input } from '../../components/ui/input';
 import { cn } from '../../lib/utils';
 import { studioApi } from '../api';
 import { useI18n } from '../i18n';
+import { translateBackendText } from '../i18n_messages';
 import type {
   StudioSessionSnapshot,
   SubtaskSegment,
@@ -144,8 +145,11 @@ export function VlmAssistantModal({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-base">
             <Bot className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
-            <span>{t('VLM 多模态 AI 数据助手（v2.0）', 'Pluggable VLM AI Assistant (v2.0)')}</span>
+            <span>{t('VLM 多模态 AI 数据助手', 'Pluggable VLM AI Assistant')}</span>
           </DialogTitle>
+          <DialogDescription className="sr-only">
+            {t('自然语言语义检索、视觉成败复核与自动子任务切段', 'Semantic search, outcome triage, and automatic subtask segmentation')}
+          </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-4 text-xs">
@@ -310,7 +314,7 @@ export function VlmAssistantModal({
                         </div>
                       )}
                       {triageRes.fallback_reason && (
-                        <div className="text-[10px] text-[var(--warn)]">{triageRes.fallback_reason}</div>
+                        <div className="text-[10px] text-[var(--warn)]">{translateBackendText(triageRes.fallback_reason, lang)}</div>
                       )}
                     </div>
                   )}
@@ -348,7 +352,7 @@ export function VlmAssistantModal({
                         )}
                       </div>
                       {segRes.fallback_reason && (
-                        <div className="text-[10px] text-[var(--warn)]">{segRes.fallback_reason}</div>
+                        <div className="text-[10px] text-[var(--warn)]">{translateBackendText(segRes.fallback_reason, lang)}</div>
                       )}
                       {segRes.segments.map((seg, i) => (
                         <div key={i} className="rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 py-1 text-[11px] flex justify-between gap-2">

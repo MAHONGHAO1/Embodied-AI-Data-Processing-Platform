@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from ..config import APP_VERSION, RULE_VERSION
+from ..contract import CONTRACT_VERSION, VERDICT_DELIVERABLE, digest_of
 
 
 def build_lerobot_v3_features(
@@ -89,7 +90,12 @@ def write_export_quality_reports(
     tasks_count: int,
 ) -> None:
     """Write QUALITY_REPORT.json and QUALITY_REPORT.md for a completed LeRobot export."""
-    report_payload = {
+    report_payload: dict[str, Any] = {
+        "schema_version": "1.0",
+        "contract_version": CONTRACT_VERSION,
+        "app_version": APP_VERSION,
+        "rule_version": RULE_VERSION,
+        "verdict": VERDICT_DELIVERABLE,
         "generator": f"robodata-studio {APP_VERSION} (rules {RULE_VERSION})",
         "exported_at": datetime.now(timezone.utc).isoformat(),
         "export_mode": effective_mode,
@@ -105,6 +111,7 @@ def write_export_quality_reports(
         "before_after": summary,
         "recipe": recipe,
     }
+    report_payload["contract_digest"] = digest_of(report_payload)
     (target / "QUALITY_REPORT.json").write_text(json.dumps(report_payload, ensure_ascii=False, indent=2), encoding="utf-8")
     md_lines = [
         "# RoboData Studio 清洗导出报告",

@@ -406,19 +406,19 @@ def test_version_upgrade_auto_cleans_ephemeral_caches_and_preserves_exports(tmp_
     export_marker.write_text("precious user output", encoding="utf-8")
     (home / ".runtime_version").write_text("1.3.1\n", encoding="utf-8")
 
-    # 1. Version mismatch (1.3.1 -> current) cleans ephemeral caches but NEVER touches exports/
+    # 1. Version mismatch (1.3.1 -> current) cleans ephemeral caches while preserving exports/, recipes, and mappings
     res1 = ensure_clean_runtime_caches(home)
     assert res1["cleaned"] is True
     assert res1["previous_version"] == "1.3.1"
-    assert not (home / "studio_mappings").exists()
-    assert not (home / "studio_recipes").exists()
+    assert (home / "studio_mappings" / "old.json").is_file()
+    assert (home / "studio_recipes" / "old.json").is_file()
     assert not (home / "hdf5_index").exists()
-    assert not (home / "studio_recent.json").exists()
+    assert (home / "studio_recent.json").is_file()
     assert export_marker.read_text(encoding="utf-8") == "precious user output"
     assert (home / ".runtime_version").read_text(encoding="utf-8").strip() == APP_VERSION
 
     # 2. Subsequent launch on same version is a no-op (keeps newly created caches)
-    (home / "studio_mappings").mkdir(parents=True)
+    (home / "studio_mappings").mkdir(parents=True, exist_ok=True)
     (home / "studio_mappings" / "new.json").write_text("{}", encoding="utf-8")
     res2 = ensure_clean_runtime_caches(home)
     assert res2["cleaned"] is False

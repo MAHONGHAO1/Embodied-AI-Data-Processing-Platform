@@ -18,8 +18,8 @@ IS_SOURCE_CHECKOUT = (PROJECT_ROOT / "pyproject.toml").is_file()
 REPO_ID = "jmrog/so100_sweet_pick"
 REVISION = "54141acb0bd6bcb868e34b4eb328f26481d333b2"
 CAMERA = "observation.images.laptop"
-APP_VERSION = "2.3.2"
-RULE_VERSION = "2.3.2"
+APP_VERSION = "2.4.0"
+RULE_VERSION = "2.4.0"
 
 
 def runtime_home() -> Path:
@@ -32,11 +32,9 @@ def runtime_home() -> Path:
     return (Path.home() / ".cache" / "robodata").expanduser().resolve()
 
 
+# Version-bump cache reset ONLY removes rebuildable indexes/demo caches — NEVER user recipes or mappings!
 _EPHEMERAL_CACHE_ENTRIES = (
-    "studio_mappings",
-    "studio_recipes",
     "hdf5_index",
-    "studio_recent.json",
     "studio_demo_v1",
 )
 
@@ -163,9 +161,16 @@ def parse_episode_range(raw, default):
     return sorted(set(items))
 
 
-HDF5_EPISODES = parse_episode_range(os.environ.get("ROBODATA_HDF5_EPISODES"), (0, 1, 2))
+def _safe_env_episode_range(env_name: str, default: tuple[int, ...]) -> list[int]:
+    try:
+        return parse_episode_range(os.environ.get(env_name), default)
+    except ValueError:
+        return list(default)
+
+
+HDF5_EPISODES = _safe_env_episode_range("ROBODATA_HDF5_EPISODES", (0, 1, 2))
 
 # SO-100 任务范围。默认 5 条（浏览子集，约 53 MB）；全集 50 条 / 32068 帧
 # 通过 ROBODATA_SO100_EPISODES=0-49 启用（单相机约 650 MB）。
-SO100_EPISODES = parse_episode_range(os.environ.get("ROBODATA_SO100_EPISODES"), (0, 1, 2, 3, 4))
+SO100_EPISODES = _safe_env_episode_range("ROBODATA_SO100_EPISODES", (0, 1, 2, 3, 4))
 EPISODES = tuple(SO100_EPISODES)

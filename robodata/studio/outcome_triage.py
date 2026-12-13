@@ -17,7 +17,7 @@ from typing import Any
 
 import numpy as np
 
-from .metrics import apply_spike_repairs_to_matrices
+from .signal_remedies import apply_all_signal_remedies
 
 
 _GRIPPER_TOKENS = ("gripper", "finger", "jaw", "claw", "hand", "pinch")
@@ -52,6 +52,9 @@ def _slice_effective_matrices(
     cached: dict[str, Any] | None,
     trim: list[int] | tuple[int, int] | None,
     repairs: list[dict[str, Any]] | None,
+    lag_shift: int = 0,
+    smooth_config: dict[str, Any] | None = None,
+    feature_names: list[str] | None = None,
 ) -> tuple[np.ndarray | None, np.ndarray | None]:
     if not cached:
         return None, None
@@ -61,8 +64,17 @@ def _slice_effective_matrices(
         return None, None
     s_mat = s_raw[:, None] if s_raw.ndim == 1 else s_raw
     a_mat = (a_raw[:, None] if a_raw.ndim == 1 else a_raw) if isinstance(a_raw, np.ndarray) and a_raw.size > 0 else s_mat
-    if repairs:
-        s_mat, a_mat, _ = apply_spike_repairs_to_matrices(s_mat, a_mat, repairs)
+    if repairs or lag_shift or smooth_config:
+        s_fix, a_fix, _ = apply_all_signal_remedies(
+            s_mat,
+            a_mat,
+            spike_repairs=repairs,
+            lag_shift=lag_shift,
+            smooth_config=smooth_config,
+            feature_names=feature_names,
+        )
+        s_mat = s_fix if s_fix is not None else s_mat
+        a_mat = a_fix if a_fix is not None else a_mat
     n = int(s_mat.shape[0])
     if trim and len(trim) == 2 and n > 0:
         t0 = max(0, min(n - 1, int(trim[0])))
@@ -110,11 +122,20 @@ def _build_episode_kinematic_record(
     task_overrides: dict[str, str],
     feature_names: list[str],
     safe_fps: float,
+    lag_shifts: dict[str, Any] | None = None,
+    smooth_configs: dict[str, Any] | None = None,
 ) -> tuple[str, dict[str, Any]]:
     ep_idx = int(ep["episode_index"])
     key = str(ep_idx)
     task = (task_overrides.get(key) or ep.get("task") or "default").strip() or "default"
-    s_mat, a_mat = _slice_effective_matrices(episodes_cache.get(ep_idx), trims.get(key), spike_repairs.get(key))
+    s_mat, a_mat = _slice_effective_matrices(
+        episodes_cache.get(ep_idx),
+        trims.get(key),
+        spike_repairs.get(key),
+        lag_shift=int((lag_shifts or {}).get(key) or 0),
+        smooth_config=(smooth_configs or {}).get(key),
+        feature_names=feature_names,
+    )
     if s_mat is None or not np.isfinite(s_mat).all() or s_mat.shape[0] < 2:
         n_f = int(ep.get("row_count") or 0)
         return task, {
@@ -252,6 +273,9 @@ def compute_task_outcome_triage(
     task_overrides: dict[str, str],
     feature_names: list[str],
     fps: float,
+    *,
+    lag_shifts: dict[str, Any] | None = None,
+    smooth_configs: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Compute Layer-3 task completion / suspected failure triage across active episodes."""
     safe_fps = max(1.0, float(fps or 30.0))
@@ -269,7 +293,15 @@ def compute_task_outcome_triage(
     records_by_task: dict[str, list[dict[str, Any]]] = {}
     for ep in active_eps:
         task, rec = _build_episode_kinematic_record(
-            ep, episodes_cache, trims, spike_repairs, task_overrides, feature_names, safe_fps
+            ep,
+            episodes_cache,
+            trims,
+            spike_repairs,
+            task_overrides,
+            feature_names,
+            safe_fps,
+            lag_shifts=lag_shifts,
+            smooth_configs=smooth_configs,
         )
         records_by_task.setdefault(task, []).append(rec)
 
