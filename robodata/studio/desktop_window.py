@@ -45,6 +45,7 @@ __all__ = [
     "is_desktop_app_mode",
     "notify_desktop_launch_error",
     "open_app_window",
+    "open_windows_folder_foreground",
     "probe_existing_studio_instance",
     "record_desktop_instance",
     "require_loopback_desktop_control",
@@ -280,6 +281,74 @@ def find_chromium_app_binary(platform_override: str | None = None) -> tuple[str,
     return cands[0] if cands else None
 
 
+def _win32_normal_startupinfo() -> Any:
+    si = subprocess.STARTUPINFO()  # type: ignore[attr-defined]
+    si.dwFlags |= getattr(subprocess, "STARTF_USESHOWWINDOW", 1)
+    si.wShowWindow = 1  # SW_SHOWNORMAL — never inherit SW_HIDE (0) or SW_SHOWMINNOACTIVE (7)
+    return si
+
+
+def _promote_windows_explorer_to_front(folder_name: str) -> None:
+    """Ensure the newly opened Windows 11 Tabbed File Explorer window is visible and raised above `--app`."""
+    if sys.platform != "win32":
+        return
+    try:
+        user32 = ctypes.windll.user32
+        wnd_enum_proc = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+        target_lower = folder_name.strip().lower()
+        deadline = time.monotonic() + 1.5
+        while time.monotonic() < deadline:
+            matched: list[int] = []
+
+            def _cb(hwnd: int, _lparam: int) -> bool:
+                if not hwnd:
+                    return True
+                cls_buf = ctypes.create_unicode_buffer(64)
+                user32.GetClassNameW(hwnd, cls_buf, 64)
+                if cls_buf.value not in {"CabinetWClass", "ExploreWClass"}:
+                    return True
+                title_buf = ctypes.create_unicode_buffer(512)
+                user32.GetWindowTextW(hwnd, title_buf, 512)
+                if target_lower and target_lower in title_buf.value.lower():
+                    matched.append(hwnd)
+                return True
+
+            user32.EnumWindows(wnd_enum_proc(_cb), 0)
+            if matched:
+                hwnd = matched[0]
+                user32.ShowWindow(hwnd, 9 if user32.IsIconic(hwnd) else 1)
+                swp_flags = 0x0001 | 0x0002 | 0x0040  # SWP_NOSIZE | SWP_NOMOVE | SWP_SHOWWINDOW
+                user32.SetWindowPos(hwnd, -1, 0, 0, 0, 0, swp_flags)  # HWND_TOPMOST
+                user32.SetWindowPos(hwnd, -2, 0, 0, 0, 0, swp_flags)  # HWND_NOTOPMOST
+                user32.SetForegroundWindow(hwnd)
+                return
+            time.sleep(0.15)
+    except (AttributeError, OSError) as exc:
+        logger.debug("Explorer foreground promotion skipped: %s", exc)
+
+
+def open_windows_folder_foreground(target: Path) -> None:
+    """Open `target` visibly in Windows Explorer without inheriting `os.startfile`'s hidden/minimized STARTUPINFO."""
+    resolved = str(target)
+    try:
+        subprocess.Popen(
+            ["explorer.exe", resolved],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            close_fds=True,
+            startupinfo=_win32_normal_startupinfo(),
+        )
+    except OSError:
+        ctypes.windll.shell32.ShellExecuteW(None, "open", resolved, None, None, 1)
+    threading.Thread(
+        target=_promote_windows_explorer_to_front,
+        args=(target.name,),
+        name="robodata-explorer-focus",
+        daemon=True,
+    ).start()
+
+
 def open_app_window(url: str) -> dict[str, str]:
     """Open `url` in a chromeless standalone desktop window, falling back cleanly to default browser."""
     hit = find_chromium_app_binary()
@@ -295,6 +364,7 @@ def open_app_window(url: str) -> dict[str, str]:
             popen_kwargs["creationflags"] = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(
                 subprocess, "CREATE_NEW_PROCESS_GROUP", 0
             )
+            popen_kwargs["startupinfo"] = _win32_normal_startupinfo()
         else:
             popen_kwargs["start_new_session"] = True
         try:

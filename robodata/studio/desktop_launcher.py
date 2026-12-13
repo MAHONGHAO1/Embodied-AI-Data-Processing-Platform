@@ -116,6 +116,26 @@ def _is_running_same_script(candidate: Path) -> bool:
         return False
 
 
+def _ensure_windows_shortcut_icon(helper_dir: Path) -> Path | None:
+    ico_path = helper_dir / "robodata.ico"
+    if ico_path.is_file():
+        return ico_path
+    try:
+        from PIL import Image, ImageDraw
+
+        size = 256
+        img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(img)
+        draw.rounded_rectangle([(12, 12), (244, 244)], radius=56, fill=(79, 70, 229, 255))
+        draw.rounded_rectangle([(20, 20), (236, 236)], radius=48, outline=(165, 180, 252, 95), width=4)
+        bolt = [(146, 38), (74, 138), (124, 138), (108, 218), (184, 116), (132, 116)]
+        draw.polygon(bolt, fill=(255, 255, 255, 255))
+        img.save(ico_path, format="ICO", sizes=[(256, 256), (128, 128), (64, 64), (48, 48), (32, 32), (16, 16)])
+        return ico_path
+    except (ImportError, OSError):
+        return None
+
+
 def _create_windows_shortcut(desktop: Path, exe_path: str, args_str: str) -> dict[str, Any]:
     safe_bat_exe = exe_path.replace("%", "%%")
     is_pythonw = exe_path.lower().endswith("pythonw.exe")
@@ -128,6 +148,7 @@ def _create_windows_shortcut(desktop: Path, exe_path: str, args_str: str) -> dic
             "exit /b 0\r\n"
         )
         lnk_args = args_str
+        win_style = 1  # SW_SHOWNORMAL: pythonw.exe already has no console; 7 (SW_SHOWMINNOACTIVE) poisons child Explorer windows!
     else:
         bat_content = (
             "@echo off\r\n"
@@ -141,11 +162,13 @@ def _create_windows_shortcut(desktop: Path, exe_path: str, args_str: str) -> dic
             ")\r\n"
         )
         lnk_args = f"{args_str} --detach"
+        win_style = 7
     # Store internal runner in runtime_home so Desktop stays clean (1 icon) and never self-overwrites!
     helper_dir = runtime_home() / "launchers"
     helper_dir.mkdir(parents=True, exist_ok=True)
     bat_path = helper_dir / "launch_robodata_studio.bat"
     bat_path.write_bytes(bat_content.encode("utf-8"))
+    ico_path = _ensure_windows_shortcut_icon(helper_dir)
 
     lnk_path = desktop / "RoboData 工作台.lnk"
     created_path: Path | None = None
@@ -156,7 +179,8 @@ def _create_windows_shortcut(desktop: Path, exe_path: str, args_str: str) -> dic
             "$s.TargetPath = $env:ROBODATA_TARGET_EXE; "
             "$s.Arguments = $env:ROBODATA_TARGET_ARGS; "
             "$s.WorkingDirectory = $env:ROBODATA_WORK_DIR; "
-            "$s.WindowStyle = 7; "
+            "$s.WindowStyle = [int]$env:ROBODATA_WIN_STYLE; "
+            "if ($env:ROBODATA_ICO_PATH) { $s.IconLocation = $env:ROBODATA_ICO_PATH }; "
             "$s.Description = 'RoboData Studio Embodied AI Data Workbench'; "
             "$s.Save()"
         )
@@ -166,6 +190,8 @@ def _create_windows_shortcut(desktop: Path, exe_path: str, args_str: str) -> dic
             "ROBODATA_TARGET_EXE": str(exe_path),
             "ROBODATA_TARGET_ARGS": str(lnk_args),
             "ROBODATA_WORK_DIR": str(desktop),
+            "ROBODATA_WIN_STYLE": str(win_style),
+            "ROBODATA_ICO_PATH": f"{ico_path},0" if ico_path is not None else "",
         }
         try:
             res = subprocess.run(

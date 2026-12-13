@@ -538,7 +538,9 @@ def open_local_folder(path: str) -> dict[str, Any]:
     if os.getenv("ROBODATA_NO_OS_OPEN", "").strip().lower() in {"1", "true", "yes"}:
         return {"ok": True, "path": str(target), "dry_run": True}
     if sys.platform == "win32":
-        os.startfile(str(target), "explore")  # type: ignore[attr-defined]
+        from .desktop_window import open_windows_folder_foreground
+
+        open_windows_folder_foreground(target)
     else:
         safe_env = {
             k: v for k, v in os.environ.items()

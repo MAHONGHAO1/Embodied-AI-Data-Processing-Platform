@@ -26,6 +26,7 @@ from robodata.studio.desktop_window import (
     format_http_url,
     notify_desktop_launch_error,
     open_app_window,
+    open_windows_folder_foreground,
     probe_existing_studio_instance,
     record_desktop_instance,
     require_loopback_desktop_control,
@@ -452,6 +453,7 @@ def test_cross_platform_branches_dialogs_shortcuts_and_cli_detach(
         returncode = 0
 
     def _fake_ps_lnk(_cmd: Any, **kw: Any) -> OkCompleted:
+        assert kw["env"]["ROBODATA_WIN_STYLE"] == "1", "pythonw.exe .lnk must use WindowStyle=1 so Explorer children are never hidden"
         lnk = Path(kw["env"]["ROBODATA_LNK_PATH"])
         lnk.write_bytes(b"LNK")
         return OkCompleted()
@@ -459,6 +461,18 @@ def test_cross_platform_branches_dialogs_shortcuts_and_cli_detach(
     monkeypatch.setattr(desktop_launcher.subprocess, "run", _fake_ps_lnk)
     res_lnk = desktop_launcher.create_desktop_shortcut(target_dir=win_desk, port=8777)
     assert res_lnk["shortcut_path"].endswith(".lnk")
+
+    # Regression guard: Windows folder opener must pass explicit SW_SHOWNORMAL=1 to explorer.exe (never os.startfile)
+    explorer_calls: list[tuple[list[str], Any]] = []
+    monkeypatch.setattr(
+        desktop_window.subprocess,
+        "Popen",
+        lambda cmd, **kw: explorer_calls.append((list(cmd), kw.get("startupinfo"))),
+    )
+    if hasattr(desktop_window.subprocess, "STARTUPINFO"):
+        open_windows_folder_foreground(win_desk)
+        assert explorer_calls and explorer_calls[0][0] == ["explorer.exe", str(win_desk)]
+        assert explorer_calls[0][1] is not None and explorer_calls[0][1].wShowWindow == 1
 
     # 4. POSIX & no-pythonw Windows detached spawner + CLI `--detach` + invalid flag `--notify-error`
     spawned_cmds: list[list[str]] = []

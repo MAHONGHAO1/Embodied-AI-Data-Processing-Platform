@@ -33,6 +33,7 @@ export function ExportResultCard({
 }: ExportResultCardProps) {
   const { lang, t } = useI18n();
   const [openErr, setOpenErr] = useState('');
+  const [openedOk, setOpenedOk] = useState(false);
   const [copiedHf, setCopiedHf] = useState(false);
 
   const handleCopyHf = async () => {
@@ -48,6 +49,8 @@ export function ExportResultCard({
     setOpenErr('');
     try {
       await studioApi.openFolder(exportResult.output_dir);
+      setOpenedOk(true);
+      window.setTimeout(() => setOpenedOk(false), 1800);
     } catch (err) {
       setOpenErr(err instanceof Error ? err.message : t('无法打开本地文件夹', 'Failed to open local folder'));
     }
@@ -128,8 +131,12 @@ export function ExportResultCard({
           onClick={() => void handleOpenFolder()}
           className="bg-[var(--bg-panel)]"
         >
-          <FolderOpen className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
-          <span>{t('打开文件夹', 'Open Folder')}</span>
+          {openedOk ? (
+            <Check className="h-3.5 w-3.5 text-[var(--ok)]" />
+          ) : (
+            <FolderOpen className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+          )}
+          <span>{openedOk ? t('已打开文件夹 ✓', 'Opened ✓') : t('打开文件夹', 'Open Folder')}</span>
         </Button>
 
         <Button
