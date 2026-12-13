@@ -7,6 +7,7 @@ from typing import Any, Callable
 
 import numpy as np
 
+from .channel_semantics import fast_percentile_single, fast_percentiles_pair
 from .spike_repair import _detect_signal_spikes
 
 AddIssueFn = Callable[..., None]
@@ -88,17 +89,16 @@ def _detect_head_tail_idle(
     any_motion = False
     for m in mats:
         sub = m[:n]
-        span = np.ptp(sub, axis=0)
+        span = sub.max(axis=0) - sub.min(axis=0)
         active_dims = span > 1e-4
         if not active_dims.any():
             continue
         any_motion = True
-        robust_span = np.maximum(
-            np.percentile(sub[:, active_dims], 95, axis=0) - np.percentile(sub[:, active_dims], 5, axis=0),
-            span[active_dims] * 0.25,
-        )
+        p5, p95 = fast_percentiles_pair(sub[:, active_dims], 5.0, 95.0)
+        robust_span = np.maximum(p95 - p5, span[active_dims] * 0.25)
         robust_span = np.maximum(robust_span, 1e-4)
-        rel_step = np.abs(np.diff(sub[:, active_dims], axis=0)) / robust_span
+        sub_act = sub[:, active_dims]
+        rel_step = np.abs(sub_act[1:] - sub_act[:-1]) / robust_span
         step_norm = np.maximum(step_norm, rel_step.max(axis=1))
 
     if not any_motion:
@@ -161,22 +161,23 @@ def _detect_action_jerk(
     if mat is None or mat.shape[0] < 12 or not np.isfinite(mat).all():
         return {"jerk_index": 0.0, "reversal_rate": 0.0, "peak_frames": [], "flagged": False}
 
-    span = np.percentile(mat, 95, axis=0) - np.percentile(mat, 5, axis=0)
+    p5, p95_col = fast_percentiles_pair(mat, 5.0, 95.0)
+    span = p95_col - p5
     active_dims = span > 1e-3
     if not active_dims.any():
         return {"jerk_index": 0.0, "reversal_rate": 0.0, "peak_frames": [], "flagged": False}
 
     norm_mat = mat[:, active_dims] / np.maximum(span[active_dims], 1e-4)
-    vel = np.diff(norm_mat, axis=0)
-    accel = np.diff(vel, axis=0)
-    jerk = np.diff(accel, axis=0)
+    vel = norm_mat[1:] - norm_mat[:-1]
+    accel = vel[1:] - vel[:-1]
+    jerk = accel[1:] - accel[:-1]
 
     significant_vel = np.abs(vel) > 0.015
     sign_flip = (vel[:-1] * vel[1:] < 0) & significant_vel[:-1] & significant_vel[1:]
     reversal_rate = float(sign_flip.mean(axis=0).max())
 
     frame_jerk = np.linalg.norm(jerk, axis=1) / math.sqrt(norm_mat.shape[1])
-    p95 = float(np.percentile(frame_jerk, 95))
+    p95 = float(fast_percentile_single(frame_jerk, 95.0))
     clipped_rms = float(np.sqrt(np.mean(np.minimum(frame_jerk, p95) ** 2)))
 
     jerk_index = round(clipped_rms * 10.0, 3)
@@ -401,7 +402,7 @@ def _validate_motion_and_spikes(
         if mat is None or not np.isfinite(mat).all():
             continue
         if mat.shape[0] >= 5:
-            max_span = float(np.ptp(mat, axis=0).max())
+            max_span = float((mat.max(axis=0) - mat.min(axis=0)).max())
             if max_span <= 1e-6:
                 add_issue(
                     "signal_non_static",

@@ -189,8 +189,6 @@ def test_studio_module_size_error_handling_and_legacy_isolation():
     for ts_file in sorted(FRONTEND_SRC.rglob("*")):
         if not ts_file.is_file() or ts_file.suffix not in {".ts", ".tsx", ".css"}:
             continue
-        if ts_file.name.endswith((".test.ts", ".test.tsx")):
-            continue
         ts_lines = ts_file.read_text(encoding="utf-8", errors="ignore").splitlines()
         if len(ts_lines) >= 600:
             oversized_frontend.append((ts_file.relative_to(ROOT).as_posix(), len(ts_lines)))

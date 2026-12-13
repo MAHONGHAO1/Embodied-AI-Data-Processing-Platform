@@ -14,6 +14,7 @@ frontend/dist/
 robodata/_frontend_dist/
 frontend/test-results/
 frontend/playwright-report/
+frontend/coverage/
 frontend/tsconfig.tsbuildinfo
 /dist/
 *.log

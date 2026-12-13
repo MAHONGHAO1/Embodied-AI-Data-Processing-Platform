@@ -304,16 +304,16 @@ def _cluster_duplicate_pairs(
             parent[max(ra, rb)] = min(ra, rb)
 
     pair_records: dict[tuple[int, int], tuple[str, float]] = {}
-    for i in range(m):
-        for j in range(i + 1, m):
-            len_ratio = min(lengths[i], lengths[j]) / max(1, max(lengths[i], lengths[j]))
-            rms, cos = float(rms_mat[i, j]), float(cos_mat[i, j])
-            if rms < 0.03 and cos > 0.998 and len_ratio >= 0.95:
-                union(i, j)
-                pair_records[(i, j)] = ("exact_duplicate", rms)
-            elif rms < 0.14 and cos > 0.985 and len_ratio >= 0.85:
-                union(i, j)
-                pair_records[(i, j)] = ("near_duplicate", rms)
+    cand_i, cand_j = np.nonzero(np.triu((rms_mat < 0.14) & (cos_mat > 0.985), k=1))
+    for i, j in zip(cand_i.tolist(), cand_j.tolist()):
+        len_ratio = min(lengths[i], lengths[j]) / max(1, max(lengths[i], lengths[j]))
+        rms, cos = float(rms_mat[i, j]), float(cos_mat[i, j])
+        if rms < 0.03 and cos > 0.998 and len_ratio >= 0.95:
+            union(i, j)
+            pair_records[(i, j)] = ("exact_duplicate", rms)
+        elif rms < 0.14 and cos > 0.985 and len_ratio >= 0.85:
+            union(i, j)
+            pair_records[(i, j)] = ("near_duplicate", rms)
 
     groups: dict[int, list[int]] = {}
     for i in range(m):
@@ -331,23 +331,27 @@ def _summarize_duplicate_groups(
     exact_clusters = 0
     near_clusters = 0
     redundant: list[int] = []
-    for members in groups.values():
+    node_to_root: dict[int, int] = {}
+    for root_id, members in groups.items():
+        if len(members) >= 2:
+            for idx_m in members:
+                node_to_root[idx_m] = root_id
+    records_by_root: dict[int, list[tuple[str, float]]] = {}
+    for (a, _b), rec in pair_records.items():
+        root_id = node_to_root.get(a)
+        if root_id is not None:
+            records_by_root.setdefault(root_id, []).append(rec)
+
+    for root_id, members in groups.items():
         if len(members) < 2:
             continue
-        member_rms: list[float] = []
-        has_near = False
-        for idx_a in range(len(members)):
-            for idx_b in range(idx_a + 1, len(members)):
-                a, b = members[idx_a], members[idx_b]
-                rec = pair_records.get((min(a, b), max(a, b)))
-                if rec is not None:
-                    member_rms.append(rec[1])
-                    has_near = has_near or (rec[0] != "exact_duplicate")
-                else:
-                    r_val = float(rms_mat[a, b])
-                    member_rms.append(r_val)
-                    has_near = has_near or (r_val >= 0.03)
-        mean_rms = float(np.mean(member_rms)) if member_rms else 0.0
+        recs = records_by_root.get(root_id) or []
+        sub_rms = rms_mat[np.ix_(members, members)]
+        tri = sub_rms[np.triu_indices(len(members), k=1)]
+        mean_rms = float(tri.mean()) if tri.size > 0 else 0.0
+        has_near = any(r[0] != "exact_duplicate" for r in recs) or (
+            len(recs) < int(tri.size) and bool((tri >= 0.03).any())
+        )
         kind = "near_duplicate" if has_near else "exact_duplicate"
         if kind == "exact_duplicate":
             exact_clusters += 1

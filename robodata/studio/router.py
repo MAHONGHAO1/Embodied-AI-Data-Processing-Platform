@@ -355,6 +355,9 @@ def stream_episode_video(session_id: str, episode_index: int, camera_name: str):
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     resolved = Path(video_path).resolve()
+    root_resolved = Path(session.root_path).resolve()
+    if not resolved.is_relative_to(root_resolved):
+        raise HTTPException(status_code=403, detail="视频路径超出数据集根目录")
     if not resolved.is_file():
         raise HTTPException(status_code=404, detail=f"视频文件不存在：{resolved.name}")
     # Starlette FileResponse handles HTTP 206 Partial Content (Range) natively!

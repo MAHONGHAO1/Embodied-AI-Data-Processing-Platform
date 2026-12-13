@@ -1,6 +1,6 @@
 # Closed-Loop Simulation Ablation: Does RoboData Cleaning Actually Improve Policy Training?
 
-> **TL;DR**: On HuggingFace [`lerobot/pusht`](https://huggingface.co/datasets/lerobot/pusht) with realistic teleop faults injected (27.2% corrupted episodes + 70 head/tail idle dead-zones), **two clicks in RoboData Studio v1.0.1** (`drop_below_score < 80` + `adopt_all_trims`, completed in **6.81 s** with zero ground-truth labels) raised closed-loop **Visual DDIM Diffusion Policy** success rate from **0.0% -> 14.0% (+14.0 pp)** and mean peak PushT coverage from **12.5% -> 58.8% (+46.3 pp)** over **50 identical `gym-pusht/PushT-v0` evaluation seeds** — closely tracking the clean reference ceiling (**10.0%** success / **57.1%** peak coverage).
+> **TL;DR**: On HuggingFace [`lerobot/pusht`](https://huggingface.co/datasets/lerobot/pusht) with realistic teleop faults injected (27.2% corrupted episodes + 70 head/tail idle dead-zones), **two clicks in RoboData Studio** (`drop_below_score < 80` + `adopt_all_trims`, completed in **6.81 s** with zero ground-truth labels) raised closed-loop **Visual DDIM Diffusion Policy** success rate from **0.0% -> 14.0% (+14.0 pp)** and mean peak PushT coverage from **12.5% -> 58.8% (+46.3 pp)** over **50 identical `gym-pusht/PushT-v0` evaluation seeds** — closely tracking the clean reference ceiling (**10.0%** success / **57.1%** peak coverage).
 
 ![PushT Closed-Loop Ablation Chart](assets/ablation-pusht-chart.png)
 
@@ -26,7 +26,7 @@ All three arms use the **exact same** model architecture (`SpatialSoftmax ResNet
 
 To mirror real-world teleop failure modes observed in our [9-dataset public HuggingFace audit](PUBLIC_STUDIO_AUDIT.md), Arm A injected **56 corrupted episodes** (14 frozen/stuck + 14 single-frame encoder spikes + 14 high-jerk teleop tremor + 14 camera blackouts with blind drift) and **3,080 head/tail idle dead-zone frames** across 70 clean episodes.
 
-Running `StudioManager` (`v1.0.1`) with strictly two batch actions (`drop_below_score < 80` + `adopt_all_trims` -> logical LeRobot v3.0 export):
+Running `StudioManager` (provenance: first recorded at `v1.0.1`; for current `v2.4+` 3-seed 3D ALOHA & native SO-101 experiments see [BENCHMARKS_CLOUD.md](BENCHMARKS_CLOUD.md)) with strictly two batch actions (`drop_below_score < 80` + `adopt_all_trims` -> logical LeRobot v3.0 export):
 
 | Metric | Measured Result |
 | :--- | :--- |

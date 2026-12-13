@@ -7,6 +7,7 @@ channels (no fabricated half-open linear midpoints).
 
 from __future__ import annotations
 
+from functools import lru_cache
 import math
 import re
 from typing import Any
@@ -53,29 +54,135 @@ def slerp_midpoint(q0: np.ndarray, q1: np.ndarray) -> np.ndarray | None:
     return (mid / nm) if nm > 1e-8 else a
 
 
-def _is_quat_quad(names: list[str], start: int, mat: np.ndarray) -> bool:
-    if start + 4 > mat.shape[1] or start + 4 > len(names):
-        return False
-    slice_names = [str(names[start + k]).strip() for k in range(4)]
-    axes: list[str] = []
-    has_quat_hint = False
-    for nm in slice_names:
-        m = _QUAT_AXIS_RE.search(nm)
-        if m:
-            axes.append(m.group(1).lower())
-        if _QUAT_GROUP_HINT_RE.search(nm):
-            has_quat_hint = True
-    is_named_quat = (axes in (["x", "y", "z", "w"], ["w", "x", "y", "z"])) or (
-        has_quat_hint and len(axes) == 4 and set(axes) == {"x", "y", "z", "w"}
+def fast_percentiles_pair(arr: np.ndarray, q_lo: float, q_hi: float) -> tuple[np.ndarray, np.ndarray]:
+    """Single-sort O(N log N) column percentiles matching `np.percentile(arr, (q_lo, q_hi), axis=0)` without _ureduce overhead."""
+    s = np.sort(arr, axis=0)
+    nm1 = s.shape[0] - 1
+    v0 = (q_lo * 0.01) * nm1
+    i0 = int(v0)
+    f0 = v0 - i0
+    p_lo = s[i0] if f0 == 0.0 else (s[i0] + f0 * (s[i0 + 1] - s[i0]))
+
+    v1 = (q_hi * 0.01) * nm1
+    i1 = int(v1)
+    f1 = v1 - i1
+    p_hi = s[i1] if f1 == 0.0 else (s[i1] + f1 * (s[i1 + 1] - s[i1]))
+    return p_lo, p_hi
+
+
+def fast_percentile_single(arr: np.ndarray, q: float) -> np.ndarray | float:
+    """Single-sort percentile along axis=0 matching `np.percentile(arr, q, axis=0)`."""
+    s = np.sort(arr, axis=0)
+    nm1 = s.shape[0] - 1
+    v = (q * 0.01) * nm1
+    idx = int(v)
+    frac = v - idx
+    res = s[idx] if frac == 0.0 else (s[idx] + frac * (s[idx + 1] - s[idx]))
+    return float(res) if arr.ndim == 1 else res
+
+
+@lru_cache(maxsize=64)
+def _cached_name_hints(
+    names: tuple[str, ...],
+    n_dims: int,
+) -> tuple[tuple[int, ...], frozenset[int], frozenset[int]]:
+    """Pre-parse regex hints per schema tuple once per dataset instead of per episode."""
+    quat_starts: list[int] = []
+    if names:
+        for start in range(max(0, min(n_dims, len(names)) - 3)):
+            slice_names = [names[start + k].strip() for k in range(4)]
+            axes: list[str] = []
+            has_hint = False
+            for nm in slice_names:
+                m = _QUAT_AXIS_RE.search(nm)
+                if m:
+                    axes.append(m.group(1).lower())
+                if _QUAT_GROUP_HINT_RE.search(nm):
+                    has_hint = True
+            if (axes in (["x", "y", "z", "w"], ["w", "x", "y", "z"])) or (
+                has_hint and len(axes) == 4 and set(axes) == {"x", "y", "z", "w"}
+            ):
+                quat_starts.append(start)
+
+    euler_named = frozenset(
+        d for d in range(min(n_dims, len(names))) if names[d] and _EULER_RE.search(names[d])
     )
-    if not is_named_quat:
-        return False
-    norms = np.linalg.norm(mat[:, start : start + 4].astype(np.float64), axis=1)
-    finite_norms = norms[np.isfinite(norms)]
-    if finite_norms.size == 0:
-        return False
-    med_norm = float(np.median(finite_norms))
-    return 0.85 <= med_norm <= 1.15
+    discrete_named = frozenset(
+        d for d in range(n_dims) if d >= len(names) or not names[d] or _DISCRETE_NAME_RE.search(names[d])
+    )
+    return tuple(quat_starts), euler_named, discrete_named
+
+
+def _classify_finite_dims(
+    matrix: np.ndarray,
+    n_rows: int,
+    n_dims: int,
+    quat_dims: set[int],
+    euler_named: frozenset[int],
+    discrete_named: frozenset[int],
+) -> tuple[set[int], set[int]]:
+    euler_dims: set[int] = set()
+    discrete_dims: set[int] = set()
+    for d in euler_named:
+        if d not in quat_dims:
+            col = matrix[:, d]
+            if float(col.min()) >= -(2.0 * np.pi + 0.25) and float(col.max()) <= (2.0 * np.pi + 0.25):
+                euler_dims.add(d)
+    if n_rows < 5:
+        return euler_dims, discrete_dims
+
+    probe_rows = (0, 1, n_rows // 2, n_rows - 1)
+    unit_set = {0.0, 1.0, -1.0}
+    for d in range(n_dims):
+        if d in quat_dims or d in euler_dims:
+            continue
+        is_named_disc = d in discrete_named
+        probe_vals = {round(float(matrix[r, d]), 4) for r in probe_rows}
+        if len(probe_vals) > 2 or (not is_named_disc and not probe_vals.issubset(unit_set)):
+            continue
+        rcol = np.round(matrix[:, d].astype(np.float64, copy=False), 4)
+        v0_k = float(rcol[0])
+        col_diff = rcol != v0_k
+        if not bool(col_diff.any()):
+            continue
+        v1_k = float(rcol[int(np.argmax(col_diff))])
+        if (is_named_disc or (v0_k in unit_set and v1_k in unit_set)) and bool(
+            np.all((~col_diff) | (rcol == v1_k))
+        ):
+            discrete_dims.add(d)
+    return euler_dims, discrete_dims
+
+
+def _classify_nonfinite_dims(
+    matrix: np.ndarray,
+    n_rows: int,
+    n_dims: int,
+    quat_dims: set[int],
+    euler_named: frozenset[int],
+    discrete_named: frozenset[int],
+) -> tuple[set[int], set[int]]:
+    euler_dims: set[int] = set()
+    discrete_dims: set[int] = set()
+    for d in range(n_dims):
+        if d in quat_dims:
+            continue
+        col = matrix[:, d].astype(np.float64, copy=False)
+        finite = col[np.isfinite(col)]
+        if finite.size < 3:
+            continue
+        if d in euler_named and float(np.min(finite)) >= -(2.0 * np.pi + 0.25) and float(np.max(finite)) <= (2.0 * np.pi + 0.25):
+            euler_dims.add(d)
+            continue
+        if n_rows >= 5:
+            rcol = np.round(finite, 4)
+            v0_f = float(rcol[0])
+            dmask = rcol != v0_f
+            if not dmask.any():
+                continue
+            v1_f = float(rcol[int(np.argmax(dmask))])
+            if bool(np.all((~dmask) | (rcol == v1_f))) and (d in discrete_named or {v0_f, v1_f}.issubset({0.0, 1.0, -1.0})):
+                discrete_dims.add(d)
+    return euler_dims, discrete_dims
 
 
 def classify_channels(
@@ -84,44 +191,28 @@ def classify_channels(
 ) -> dict[str, Any]:
     """Classify trajectory columns into quaternion 4-tuples, Euler angles, and discrete/binary dims."""
     n_rows, n_dims = (int(matrix.shape[0]), int(matrix.shape[1])) if matrix.ndim == 2 else (0, 0)
-    names = [str(x) for x in (feature_names or [])]
     quat_groups: list[tuple[int, int, int, int]] = []
     quat_dims: set[int] = set()
-    euler_dims: set[int] = set()
-    discrete_dims: set[int] = set()
-
     if n_rows < 3 or n_dims <= 0:
-        return {"quat_groups": quat_groups, "quat_dims": quat_dims, "euler_dims": euler_dims, "discrete_dims": discrete_dims}
+        return {"quat_groups": quat_groups, "quat_dims": quat_dims, "euler_dims": set(), "discrete_dims": set()}
 
-    # 1. Detect unit quaternion 4-tuples
-    i = 0
-    while i + 4 <= n_dims:
-        if names and _is_quat_quad(names, i, matrix):
-            group = (i, i + 1, i + 2, i + 3)
+    names_tuple = tuple(str(x) for x in (feature_names or ()))
+    quat_starts, euler_named, discrete_named = _cached_name_hints(names_tuple, n_dims)
+
+    next_free = 0
+    for start in quat_starts:
+        if start < next_free:
+            continue
+        norms = np.linalg.norm(matrix[:, start : start + 4].astype(np.float64, copy=False), axis=1)
+        finite_norms = norms[np.isfinite(norms)]
+        if finite_norms.size > 0 and 0.85 <= float(np.median(finite_norms)) <= 1.15:
+            group = (start, start + 1, start + 2, start + 3)
             quat_groups.append(group)
             quat_dims.update(group)
-            i += 4
-        else:
-            i += 1
+            next_free = start + 4
 
-    # 2. Detect Euler radian channels and binary/discrete channels
-    for d in range(n_dims):
-        if d in quat_dims:
-            continue
-        col = matrix[:, d].astype(np.float64, copy=False)
-        finite = col[np.isfinite(col)]
-        if finite.size < 3:
-            continue
-        name = names[d] if d < len(names) else ""
-        if name and _EULER_RE.search(name):
-            if float(np.min(finite)) >= -(2.0 * np.pi + 0.25) and float(np.max(finite)) <= (2.0 * np.pi + 0.25):
-                euler_dims.add(d)
-                continue
-        if n_rows >= 5:
-            uniq = np.unique(np.round(finite, 4))
-            if uniq.size == 2 and (not name or _DISCRETE_NAME_RE.search(name) or set(uniq.tolist()).issubset({0.0, 1.0, -1.0})):
-                discrete_dims.add(d)
-
+    classifier = _classify_finite_dims if bool(np.isfinite(matrix).all()) else _classify_nonfinite_dims
+    euler_dims, discrete_dims = classifier(matrix, n_rows, n_dims, quat_dims, euler_named, discrete_named)
     return {
         "quat_groups": quat_groups,
         "quat_dims": quat_dims,
@@ -145,18 +236,18 @@ def compute_semantic_diffs_and_bridge(
 ) -> tuple[np.ndarray, np.ndarray]:
     """Compute step diffs (n-1, D) and 2-step bridge (n-2, D) respecting SO(3) & +-pi topology."""
     mat64 = np.asarray(matrix, dtype=np.float64)
-    diffs = np.abs(np.diff(mat64, axis=0))
+    diffs = np.abs(mat64[1:] - mat64[:-1])
     bridge = np.abs(mat64[2:] - mat64[:-2])
 
     for group in semantics.get("quat_groups") or ():
         idx = list(group)
         aligned = align_quaternion_signs(mat64[:, idx])
-        diffs[:, idx] = np.abs(np.diff(aligned, axis=0))
+        diffs[:, idx] = np.abs(aligned[1:] - aligned[:-1])
         bridge[:, idx] = np.abs(aligned[2:] - aligned[:-2])
 
     for d in semantics.get("euler_dims") or ():
         col = mat64[:, d]
-        diffs[:, d] = np.abs(wrap_to_pi(np.diff(col)))
+        diffs[:, d] = np.abs(wrap_to_pi(col[1:] - col[:-1]))
         bridge[:, d] = np.abs(wrap_to_pi(col[2:] - col[:-2]))
 
     return diffs, bridge

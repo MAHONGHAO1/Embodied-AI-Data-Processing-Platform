@@ -16,12 +16,13 @@ Also computes duration-invariant motion smoothness telemetry:
 
 from __future__ import annotations
 
+from functools import lru_cache
 import math
 from typing import Any
 
 import numpy as np
 
-from .channel_semantics import classify_channels
+from .channel_semantics import classify_channels, fast_percentile_single, fast_percentiles_pair
 from .robot_profiles import resolve_robot_profile
 
 
@@ -34,28 +35,30 @@ def _select_continuous_dims(
         return []
     sem = classify_channels(mat, feature_names)
     skip = set(sem.get("discrete_dims") or ()) | set(sem.get("quat_dims") or ())
-    dims: list[int] = []
-    for d in range(mat.shape[1]):
-        if d in skip:
-            continue
-        col = mat[:, d]
-        if np.isfinite(col).all() and float(np.ptp(col)) > 1e-4:
-            dims.append(d)
-    return dims
+    if not bool(np.isfinite(mat).all()):
+        return [
+            d for d in range(mat.shape[1])
+            if d not in skip and np.isfinite(mat[:, d]).all() and float(mat[:, d].max() - mat[:, d].min()) > 1e-4
+        ]
+    spans = mat.max(axis=0) - mat.min(axis=0)
+    return [d for d in range(mat.shape[1]) if d not in skip and float(spans[d]) > 1e-4]
 
 
 def _mean_channel_corr(a: np.ndarray, b: np.ndarray) -> float:
     """Compute mean Pearson correlation across active columns of equal-length 2D arrays."""
-    if a.shape[0] < 6 or a.shape != b.shape:
+    length = a.shape[0]
+    if length < 6 or a.shape != b.shape:
         return 0.0
-    a_c = a - np.mean(a, axis=0, keepdims=True)
-    b_c = b - np.mean(b, axis=0, keepdims=True)
-    denom = np.sqrt(np.sum(a_c * a_c, axis=0) * np.sum(b_c * b_c, axis=0))
+    ac = a - a.mean(axis=0, keepdims=True)
+    bc = b - b.mean(axis=0, keepdims=True)
+    var_a = np.einsum("ij,ij->j", ac, ac)
+    var_b = np.einsum("ij,ij->j", bc, bc)
+    denom = np.sqrt(var_a * var_b)
     valid = denom > 1e-8
-    if not valid.any():
+    if not bool(valid.any()):
         return 0.0
-    corrs = np.sum(a_c[:, valid] * b_c[:, valid], axis=0) / denom[valid]
-    return float(np.mean(corrs))
+    cov = np.einsum("ij,ij->j", ac[:, valid], bc[:, valid])
+    return float((cov / denom[valid]).mean())
 
 
 def _classify_action_space(
@@ -69,31 +72,67 @@ def _classify_action_space(
         return "position"
     s = state[:n, dims].astype(np.float64, copy=False)
     a = action[:n, dims].astype(np.float64, copy=False)
-    ds = np.diff(s, axis=0)
+    ds = s[1:] - s[:-1]
     r_pos = max(_mean_channel_corr(a[:-1], s[:-1]), _mean_channel_corr(a[:-1], s[1:]))
     r_vel = _mean_channel_corr(a[:-1], ds)
 
-    s_span = np.maximum(np.ptp(s, axis=0), 1e-4)
-    a_mag = np.percentile(np.abs(a), 90, axis=0)
+    s_span = np.maximum(s.max(axis=0) - s.min(axis=0), 1e-4)
+    a_mag = fast_percentile_single(np.abs(a), 90.0)
     scale_ratio = float(np.median(a_mag / s_span))
     if r_vel > r_pos + 0.15 or (scale_ratio < 0.15 and r_pos < 0.45):
         return "delta"
     return "position"
 
 
-def _shifted_corr(cmd: np.ndarray, meas: np.ndarray, lag: int) -> float:
-    """Correlation when `meas[t + lag]` tracks `cmd[t]` (positive lag = meas trails cmd)."""
-    n = min(cmd.shape[0], meas.shape[0])
-    if lag == 0:
-        return _mean_channel_corr(cmd[:n], meas[:n])
-    if lag > 0:
-        if n - lag < 8:
-            return 0.0
-        return _mean_channel_corr(cmd[: n - lag], meas[lag:n])
-    shift = -lag
-    if n - shift < 8:
-        return 0.0
-    return _mean_channel_corr(cmd[shift:n], meas[: n - shift])
+def _compute_lag_correlations(cmd: np.ndarray, meas: np.ndarray, lags: list[int]) -> dict[int, float]:
+    """Batched 2D cumulative-sum Pearson correlations across all candidate lags (mean-centered for float64 stability)."""
+    cmd = cmd - cmd.mean(axis=0, keepdims=True)
+    meas = meas - meas.mean(axis=0, keepdims=True)
+    m, d = cmd.shape
+    z = np.zeros((1, d), dtype=np.float64)
+    cs_a = np.vstack((z, np.cumsum(cmd, axis=0)))
+    cs_a2 = np.vstack((z, np.cumsum(cmd * cmd, axis=0)))
+    cs_b = np.vstack((z, np.cumsum(meas, axis=0)))
+    cs_b2 = np.vstack((z, np.cumsum(meas * meas, axis=0)))
+
+    k_count = len(lags)
+    sa0_arr = np.empty(k_count, dtype=np.intp)
+    sa1_arr = np.empty(k_count, dtype=np.intp)
+    sb0_arr = np.empty(k_count, dtype=np.intp)
+    sb1_arr = np.empty(k_count, dtype=np.intp)
+    len_arr = np.empty(k_count, dtype=np.intp)
+    ab_dots = np.zeros((k_count, d), dtype=np.float64)
+
+    for idx_k, lag in enumerate(lags):
+        if lag >= 0:
+            length = max(0, m - lag)
+            sa0, sa1, sb0, sb1 = 0, length, min(m, lag), min(m, lag + length)
+        else:
+            shift = -lag
+            length = max(0, m - shift)
+            sa0, sa1, sb0, sb1 = min(m, shift), min(m, shift + length), 0, length
+        sa0_arr[idx_k], sa1_arr[idx_k], sb0_arr[idx_k], sb1_arr[idx_k] = sa0, sa1, sb0, sb1
+        min_req = 6 if lag == 0 else 8
+        if length >= min_req:
+            len_arr[idx_k] = length
+            ab_dots[idx_k] = np.einsum("ij,ij->j", cmd[sa0:sa1], meas[sb0:sb1])
+        else:
+            len_arr[idx_k] = 0
+
+    safe_len = np.maximum(len_arr, 1)[:, None]
+    inv_l = 1.0 / safe_len
+    sum_a = cs_a[sa1_arr] - cs_a[sa0_arr]
+    sum_b = cs_b[sb1_arr] - cs_b[sb0_arr]
+    var_a = np.maximum(0.0, (cs_a2[sa1_arr] - cs_a2[sa0_arr]) - (sum_a * sum_a) * inv_l)
+    var_b = np.maximum(0.0, (cs_b2[sb1_arr] - cs_b2[sb0_arr]) - (sum_b * sum_b) * inv_l)
+    denom = np.sqrt(var_a * var_b)
+    cov = ab_dots - (sum_a * sum_b) * inv_l
+
+    valid = (denom > 1e-8) & (len_arr[:, None] > 0)
+    ratios = np.where(valid, cov / np.where(valid, denom, 1.0), 0.0)
+    counts = valid.sum(axis=1)
+    means = np.where(counts > 0, ratios.sum(axis=1) / np.maximum(counts, 1), 0.0)
+    return {lag: float(means[idx_k]) for idx_k, lag in enumerate(lags)}
 
 
 def detect_state_action_lag_and_stall(
@@ -103,6 +142,7 @@ def detect_state_action_lag_and_stall(
     *,
     feature_names: list[str] | None = None,
     profile: str = "balanced",
+    _precomputed_dims: list[int] | None = None,
 ) -> dict[str, Any]:
     """Detect sustained state-action control lag and command-vs-motion stalls."""
     empty = {
@@ -130,7 +170,7 @@ def detect_state_action_lag_and_stall(
         return empty
 
     n = min(state.shape[0], action.shape[0])
-    dims = _select_continuous_dims(state[:n], feature_names)
+    dims = _precomputed_dims if _precomputed_dims is not None else _select_continuous_dims(state[:n], feature_names)
     if not dims:
         return empty
 
@@ -138,10 +178,11 @@ def detect_state_action_lag_and_stall(
     s64 = state[:n, dims].astype(np.float64, copy=False)
     a64 = action[:n, dims].astype(np.float64, copy=False)
     # Use velocity cross-correlation in position space so smooth low-frequency trajectories have sharp lag peaks
-    cmd, meas = (a64[:-1], np.diff(s64, axis=0)) if space == "delta" else (np.diff(a64, axis=0), np.diff(s64, axis=0))
+    ds64 = s64[1:] - s64[:-1]
+    cmd, meas = (a64[:-1], ds64) if space == "delta" else (a64[1:] - a64[:-1], ds64)
 
     lags = list(range(-6, 9))
-    corrs = {k: _shifted_corr(cmd, meas, k) for k in lags}
+    corrs = _compute_lag_correlations(cmd, meas, lags)
     r0 = corrs[0]
     r1 = corrs[1]
     best_lag = max(lags, key=lambda k: (round(corrs[k], 6), -abs(k)))
@@ -171,11 +212,12 @@ def detect_state_action_lag_and_stall(
     tracking_nrmse = 0.0
     stall_runs: list[dict[str, int]] = []
     if space == "position":
-        span = np.maximum(np.percentile(s64, 98, axis=0) - np.percentile(s64, 2, axis=0), 1e-3)
+        p2, p98 = fast_percentiles_pair(s64, 2.0, 98.0)
+        span = np.maximum(p98 - p2, 1e-3)
         diff_norm = np.abs(a64 - s64) / span
         tracking_nrmse = round(float(np.sqrt(np.mean(diff_norm * diff_norm))), 4)
 
-        step_norm = np.abs(np.diff(s64, axis=0)) / span
+        step_norm = np.abs(s64[1:] - s64[:-1]) / span
         cmd_err_step = diff_norm[:-1].max(axis=1)
         vel_step = step_norm.max(axis=1)
         err_thresh = 0.18 if prof == "strict" else (0.30 if prof == "relaxed" else 0.24)
@@ -265,6 +307,8 @@ def detect_joint_limit_saturation(
     feature_names: list[str] | None = None,
     robot_profile_spec: str = "auto",
     profile: str = "balanced",
+    _precomputed_dims: list[int] | None = None,
+    _precomputed_space: str | None = None,
 ) -> dict[str, Any]:
     """Detect empirical flat-top joint clipping and optional profile limit/velocity violations."""
     empty = {
@@ -276,7 +320,7 @@ def detect_joint_limit_saturation(
     if state is None or state.ndim != 2 or state.shape[0] < 16 or not np.isfinite(state).all():
         return empty
 
-    dims = _select_continuous_dims(state, feature_names)
+    dims = _precomputed_dims if _precomputed_dims is not None else _select_continuous_dims(state, feature_names)
     if not dims:
         return empty
 
@@ -296,38 +340,40 @@ def detect_joint_limit_saturation(
         action is not None
         and action.shape == state.shape
         and np.isfinite(action).all()
-        and _classify_action_space(state, action, dims) == "position"
+        and (
+            _precomputed_space == "position"
+            if _precomputed_space in {"position", "delta"}
+            else (_classify_action_space(state, action, dims) == "position")
+        )
     )
     a64 = action.astype(np.float64, copy=False) if has_pos_action else None
     seen_dims = {h["dim"] for h in sat_hits}
-
-    for d in dims:
-        if d in seen_dims:
-            continue
-        col = s64[:, d]
-        lo, hi = float(np.min(col)), float(np.max(col))
-        span = hi - lo
-        if span <= 1e-3:
-            continue
-        vel = np.abs(np.diff(col))
-        pinned_hi = (col[:-1] >= hi - 0.012 * span) & (vel <= 1e-4 * span)
-        pinned_lo = (col[:-1] <= lo + 0.012 * span) & (vel <= 1e-4 * span)
-        if a64 is not None:
-            acol = a64[:-1, d]
-            # Require substantial outward push (>= 10% span) beyond flat ceiling so normal 2-3% servo offset never FPs
-            pushed_hi = pinned_hi & (acol >= hi + 0.10 * span)
-            pushed_lo = pinned_lo & (acol <= lo - 0.10 * span)
-            clip_mask = pushed_hi | pushed_lo
-        else:
-            clip_mask = np.zeros_like(pinned_hi, dtype=bool)
-        runs = _extract_contiguous_runs(clip_mask, min_run=min_run)
-        if runs:
-            sat_hits.append({
-                "dim": d,
-                "mode": "empirical_clipping",
-                "frame": runs[0]["start_frame"],
-                "length": runs[0]["length"],
-            })
+    rem_dims = [d for d in dims if d not in seen_dims]
+    if a64 is not None and rem_dims:
+        sub = s64[:, rem_dims]
+        lo_v = sub.min(axis=0)
+        hi_v = sub.max(axis=0)
+        span_v = hi_v - lo_v
+        asub = a64[:-1, rem_dims]
+        push_hi = asub >= (hi_v + 0.10 * span_v)
+        push_lo = asub <= (lo_v - 0.10 * span_v)
+        cand_cols = np.flatnonzero((span_v > 1e-3) & (((push_hi.sum(axis=0)) >= min_run) | ((push_lo.sum(axis=0)) >= min_run)))
+        for idx_c in cand_cols.tolist():
+            d = rem_dims[idx_c]
+            col = sub[:, idx_c]
+            lo, hi, span = float(lo_v[idx_c]), float(hi_v[idx_c]), float(span_v[idx_c])
+            vel = np.abs(np.diff(col))
+            pinned_hi = (col[:-1] >= hi - 0.012 * span) & (vel <= 1e-4 * span)
+            pinned_lo = (col[:-1] <= lo + 0.012 * span) & (vel <= 1e-4 * span)
+            clip_mask = (pinned_hi & push_hi[:, idx_c]) | (pinned_lo & push_lo[:, idx_c])
+            runs = _extract_contiguous_runs(clip_mask, min_run=min_run)
+            if runs:
+                sat_hits.append({
+                    "dim": d,
+                    "mode": "empirical_clipping",
+                    "frame": runs[0]["start_frame"],
+                    "length": runs[0]["length"],
+                })
 
     return {
         "profile_id": str(robot_cfg.get("id") or "auto"),
@@ -337,28 +383,38 @@ def detect_joint_limit_saturation(
     }
 
 
+@lru_cache(maxsize=32)
+def _cached_rfft_band(n_fft: int, dt: float, safe_fps: float) -> tuple[np.ndarray, np.ndarray]:
+    freqs = np.fft.rfftfreq(n_fft, d=dt)
+    fc_limit = min(10.0, safe_fps * 0.49)
+    in_band = freqs <= fc_limit
+    return in_band, freqs[in_band]
+
+
 def compute_sparc_and_ldj(
     mat: np.ndarray | None,
     fps: float,
     *,
     feature_names: list[str] | None = None,
+    _precomputed_dims: list[int] | None = None,
 ) -> dict[str, Any]:
     """Compute duration-invariant SPARC (Spectral Arc Length) and Log Dimensionless Jerk."""
     empty = {"sparc_score": None, "ldj_score": None}
     if mat is None or mat.ndim != 2 or mat.shape[0] < 12 or not np.isfinite(mat).all():
         return empty
 
-    dims = _select_continuous_dims(mat, feature_names)
+    dims = _precomputed_dims if _precomputed_dims is not None else _select_continuous_dims(mat, feature_names)
     if not dims:
         return empty
 
     safe_fps = max(1.0, float(fps or 30.0))
     dt = 1.0 / safe_fps
     sub = mat[:, dims].astype(np.float64, copy=False)
-    span = np.maximum(np.percentile(sub, 95, axis=0) - np.percentile(sub, 5, axis=0), 1e-4)
+    p5, p95 = fast_percentiles_pair(sub, 5.0, 95.0)
+    span = np.maximum(p95 - p5, 1e-4)
     norm_pos = sub / span
 
-    vel_vec = np.diff(norm_pos, axis=0) / dt
+    vel_vec = (norm_pos[1:] - norm_pos[:-1]) / dt
     speed = np.linalg.norm(vel_vec, axis=1) / math.sqrt(len(dims))
     v_peak = float(np.max(speed))
     if not math.isfinite(v_peak) or v_peak <= 1e-6:
@@ -371,10 +427,7 @@ def compute_sparc_and_ldj(
     if spec_max <= 1e-12:
         return empty
     spec_norm = spec / spec_max
-    freqs = np.fft.rfftfreq(n_fft, d=dt)
-    fc_limit = min(10.0, safe_fps * 0.49)
-    in_band = freqs <= fc_limit
-    f_band = freqs[in_band]
+    in_band, f_band = _cached_rfft_band(n_fft, round(dt, 8), round(safe_fps, 4))
     s_band = spec_norm[in_band]
     above = np.flatnonzero(s_band >= 0.05)
     if above.size < 2:
@@ -391,8 +444,8 @@ def compute_sparc_and_ldj(
     # Log Dimensionless Jerk (LDJ)
     ldj_val: float | None = None
     if vel_vec.shape[0] >= 4:
-        acc = np.diff(vel_vec, axis=0) / dt
-        jerk = np.diff(acc, axis=0) / dt
+        acc = (vel_vec[1:] - vel_vec[:-1]) / dt
+        jerk = (acc[1:] - acc[:-1]) / dt
         duration = float(speed.size) * dt
         jerk_sq_int = float(np.sum(np.sum(jerk * jerk, axis=1)) * dt)
         dimless = (duration ** 5 / max(v_peak * v_peak, 1e-12)) * jerk_sq_int / max(1, len(dims))
@@ -415,15 +468,28 @@ def analyze_episode_physics_qc(
     robot_profile: str = "auto",
 ) -> dict[str, Any]:
     """Run all v2.2 single-episode physics & control checks and return structured metrics + issues."""
+    state_dims = (
+        _select_continuous_dims(state_mat, feature_names)
+        if (state_mat is not None and state_mat.ndim == 2 and np.isfinite(state_mat).all())
+        else None
+    )
+    same_row_len = action_mat is None or (state_mat is not None and state_mat.shape[0] == action_mat.shape[0])
+    lag_dims = state_dims if same_row_len else None
     lag_res = detect_state_action_lag_and_stall(
-        state_mat, action_mat, fps, feature_names=feature_names, profile=inspect_profile
+        state_mat, action_mat, fps,
+        feature_names=feature_names, profile=inspect_profile, _precomputed_dims=lag_dims,
     )
     sat_res = detect_joint_limit_saturation(
         state_mat, action_mat, fps,
         feature_names=feature_names, robot_profile_spec=robot_profile, profile=inspect_profile,
+        _precomputed_dims=lag_dims, _precomputed_space=lag_res["action_space"],
     )
-    smooth_mat = action_mat if (action_mat is not None and np.isfinite(action_mat).all()) else state_mat
-    sparc_res = compute_sparc_and_ldj(smooth_mat, fps, feature_names=feature_names)
+    use_action = action_mat is not None and np.isfinite(action_mat).all()
+    smooth_mat = action_mat if use_action else state_mat
+    smooth_dims = state_dims if not use_action else None
+    sparc_res = compute_sparc_and_ldj(
+        smooth_mat, fps, feature_names=feature_names, _precomputed_dims=smooth_dims
+    )
 
     return {
         "lag": lag_res,

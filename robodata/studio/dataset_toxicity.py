@@ -58,7 +58,7 @@ def _episode_motion_vectors(s: np.ndarray, a: np.ndarray | None) -> tuple[np.nda
     if a is not None and a.shape == s.shape and np.isfinite(a).all():
         a64 = a.astype(np.float64, copy=False)
         s_span = np.maximum(np.ptp(s64, axis=0), 1e-4)
-        is_pos = float(np.median(np.percentile(np.abs(a64 - s64), 50, axis=0) / s_span)) < 0.45
+        is_pos = float(np.median(np.median(np.abs(a64 - s64), axis=0) / s_span)) < 0.45
         if is_pos:
             da = a64[h:] - a64[:-h]
             step_vec = 0.5 * (da + ds)
@@ -132,16 +132,21 @@ def _collect_task_anchors(
     phase_np = np.asarray(phases, dtype=np.float64)
     # Vision policies observe target object placement in camera images when departing a shared reset/home pose
     moving = (v_mag >= 0.38) & ((phase_np >= 0.12) if has_cameras else (phase_np >= 0.0))
-    if int(np.sum(moving)) < 4:
+    moving_idx = np.flatnonzero(moving)
+    if moving_idx.size < 4:
         return None
+    if moving_idx.size > _MAX_ANCHORS_PER_TASK:
+        pick_m = np.unique(np.linspace(0, moving_idx.size - 1, _MAX_ANCHORS_PER_TASK).round().astype(int))
+        moving_idx = moving_idx[pick_m]
 
-    v_unit = v_norm[moving] / np.maximum(np.linalg.norm(v_norm[moving], axis=1, keepdims=True), 1e-8)
+    v_sub = v_norm[moving_idx]
+    v_unit = v_sub / np.maximum(np.linalg.norm(v_sub, axis=1, keepdims=True), 1e-8)
     return (
-        s_norm[moving],
+        s_norm[moving_idx],
         v_unit,
-        np.asarray(ep_ids, dtype=np.int64)[moving],
-        np.asarray(frame_ids, dtype=np.int64)[moving],
-        phase_np[moving],
+        np.asarray(ep_ids, dtype=np.int64)[moving_idx],
+        np.asarray(frame_ids, dtype=np.int64)[moving_idx],
+        phase_np[moving_idx],
     )
 
 
@@ -178,17 +183,23 @@ def compute_action_conflicts(
 
         sq = np.sum(s_norm * s_norm, axis=1, keepdims=True)
         dist_sq = np.maximum(0.0, sq + sq.T - 2.0 * (s_norm @ s_norm.T))
-        max_joint_diff = np.max(np.abs(s_norm[:, None, :] - s_norm[None, :, :]), axis=2)
         cos_mat = v_unit @ v_unit.T
         diff_ep = ep_ids[:, None] != ep_ids[None, :]
         same_phase = np.abs(phase_arr[:, None] - phase_arr[None, :]) <= 0.15
-        close_state = (dist_sq <= state_eps * state_eps) & (max_joint_diff <= 0.30)
-        conflict_mask = diff_ep & same_phase & close_state & (cos_mat <= -0.55)
-
-        if not conflict_mask.any():
+        pre_mask = diff_ep & same_phase & (dist_sq <= state_eps * state_eps) & (cos_mat <= -0.55)
+        if not bool(pre_mask.any()):
             continue
-        total_conflict_anchors += int(np.sum(conflict_mask.any(axis=1)))
-        rows_i, cols_j = np.nonzero(np.triu(conflict_mask, k=1))
+
+        cand_i, cand_j = np.nonzero(np.triu(pre_mask, k=1))
+        if cand_i.size == 0:
+            continue
+        joint_ok = np.max(np.abs(s_norm[cand_i] - s_norm[cand_j]), axis=1) <= 0.30
+        if not bool(joint_ok.any()):
+            continue
+        rows_i = cand_i[joint_ok]
+        cols_j = cand_j[joint_ok]
+        involved_anchors = np.unique(np.concatenate((rows_i, cols_j)))
+        total_conflict_anchors += int(involved_anchors.size)
         for i, j in zip(rows_i.tolist(), cols_j.tolist()):
             ea, eb = int(ep_ids[i]), int(ep_ids[j])
             fa, fb = int(frame_ids[i]), int(frame_ids[j])

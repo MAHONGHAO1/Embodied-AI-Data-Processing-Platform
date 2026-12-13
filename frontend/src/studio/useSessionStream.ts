@@ -66,19 +66,19 @@ export function useSessionStream(
         });
         syncCachedEpisodes(syncedEps);
       },
-      onEpisodeUpdate: ({ episode: updatedEp, completed, total }) => {
+      onEpisodeUpdate: ({ episode: updatedEp, episodes: batchEps, completed, total }) => {
+        const batch = Array.isArray(batchEps) && batchEps.length > 0 ? batchEps : [updatedEp];
+        const byIndex = new Map(batch.map((ep) => [ep.episode_index, ep]));
         setSession((prev) => {
           if (!prev || prev.session_id !== sessionId) return prev;
-          const nextEps = prev.episodes.map((item) =>
-            item.episode_index === updatedEp.episode_index ? updatedEp : item,
-          );
+          const nextEps = prev.episodes.map((item) => byIndex.get(item.episode_index) ?? item);
           return {
             ...prev,
             episodes: nextEps,
             deep_scan: { ...prev.deep_scan, completed, total },
           };
         });
-        syncCachedEpisodes([updatedEp]);
+        syncCachedEpisodes(batch);
       },
       onScanComplete: ({ elapsed_ms, completed, total, episodes: finalEps, summary }) => {
         setSession((prev) => {

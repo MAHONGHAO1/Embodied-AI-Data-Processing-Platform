@@ -294,6 +294,7 @@ def _attach_lerobot_studio_summary(
             total_eps_to_scan=len(episode_indices),
             progress_cb=lambda *_a: None,
             custom_rules=cfg.get("custom_rules"),
+            robot_profile=str(cfg.get("robot_profile") or "auto"),
         )
         scores = [int(ep["score"]) for ep in ep_summaries.values()]
         rule_counts: dict[str, int] = {}
@@ -356,6 +357,7 @@ def _check_frame_native_dataset(
         idle_trim_sensitivity=str(cfg.get("idle_trim_sensitivity") or "normal"),
         progress_cb=lambda *_a: None,
         custom_rules=cfg.get("custom_rules"),
+        robot_profile=str(cfg.get("robot_profile") or "auto"),
     )
 
     report_episodes: list[dict[str, Any]] = []

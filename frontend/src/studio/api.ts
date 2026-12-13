@@ -413,6 +413,7 @@ export function subscribeSessionEvents(
     }) => void;
     onEpisodeUpdate: (data: {
       episode: StudioEpisodeSummary;
+      episodes?: StudioEpisodeSummary[];
       completed: number;
       total: number;
     }) => void;

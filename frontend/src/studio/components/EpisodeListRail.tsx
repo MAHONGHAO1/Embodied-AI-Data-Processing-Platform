@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   AlertTriangle,
@@ -50,27 +50,37 @@ export function EpisodeListRail({
   const [sortMode, setSortMode] = useState<SortMode>('bad_first');
   const scrollParentRef = useRef<HTMLDivElement>(null);
 
-  const visibleEpisodes = useMemo(() => {
+  const { visibleEpisodes, effByEp } = useMemo(() => {
     const decisions = recipe.decisions || {};
-    const filtered = episodes.filter((ep) => {
+    const effMap = new Map<number, ReturnType<typeof getEffectiveEpisodeStatus>>();
+    const decorated: Array<{
+      ep: StudioEpisodeSummary;
+      eff: ReturnType<typeof getEffectiveEpisodeStatus>;
+    }> = [];
+    for (const ep of episodes) {
       const dec: DecisionState = decisions[String(ep.episode_index)] ?? 'unreviewed';
       const eff = getEffectiveEpisodeStatus(ep, recipe);
-      if (filter === 'issues') return ep.issues.length > 0 && eff.grade !== 'good';
-      if (filter === 'low') return eff.score < 80;
-      if (filter === 'kept') return dec === 'keep';
-      if (filter === 'dropped') return dec === 'drop';
-      if (filter === 'unreviewed') return dec === 'unreviewed';
-      return true;
-    });
-    if (sortMode === 'index') {
-      return [...filtered].sort((a, b) => a.episode_index - b.episode_index);
+      effMap.set(ep.episode_index, eff);
+      let keep = true;
+      if (filter === 'issues') keep = ep.issues.length > 0 && eff.grade !== 'good';
+      else if (filter === 'low') keep = eff.score < 80;
+      else if (filter === 'kept') keep = dec === 'keep';
+      else if (filter === 'dropped') keep = dec === 'drop';
+      else if (filter === 'unreviewed') keep = dec === 'unreviewed';
+      if (keep) decorated.push({ ep, eff });
     }
-    const rank = { error: 0, warn: 1, good: 2 };
-    return [...filtered].sort((a, b) => {
-      const ea = getEffectiveEpisodeStatus(a, recipe);
-      const eb = getEffectiveEpisodeStatus(b, recipe);
-      return rank[ea.grade] - rank[eb.grade] || ea.score - eb.score || a.episode_index - b.episode_index;
-    });
+    if (sortMode === 'index') {
+      decorated.sort((a, b) => a.ep.episode_index - b.ep.episode_index);
+    } else {
+      const rank = { error: 0, warn: 1, good: 2 };
+      decorated.sort(
+        (a, b) =>
+          rank[a.eff.grade] - rank[b.eff.grade] ||
+          a.eff.score - b.eff.score ||
+          a.ep.episode_index - b.ep.episode_index,
+      );
+    }
+    return { visibleEpisodes: decorated.map((d) => d.ep), effByEp: effMap };
   }, [episodes, recipe, filter, sortMode]);
 
   if (filteredEpisodesRef) {
@@ -82,7 +92,14 @@ export function EpisodeListRail({
     getScrollElement: () => scrollParentRef.current,
     estimateSize: () => 68,
     overscan: 8,
+    initialRect: { width: 280, height: 540 },
   });
+
+  useEffect(() => {
+    if (!scrollParentRef.current || scrollParentRef.current.clientHeight <= 0) return;
+    const idx = visibleEpisodes.findIndex((e) => e.episode_index === selectedIndex);
+    if (idx >= 0) virtualizer.scrollToIndex(idx, { align: 'auto' });
+  }, [selectedIndex, visibleEpisodes, virtualizer]);
 
   const issueCount = useMemo(
     () => episodes.filter((e) => e.issues.some((i) => i.severity !== 'info')).length,
@@ -194,7 +211,7 @@ export function EpisodeListRail({
               const decision = recipe.decisions?.[String(ep.episode_index)] ?? 'unreviewed';
               const trim = recipe.trims?.[String(ep.episode_index)];
               const segs = recipe.segments?.[String(ep.episode_index)];
-              const eff = getEffectiveEpisodeStatus(ep, recipe);
+              const eff = effByEp.get(ep.episode_index) ?? getEffectiveEpisodeStatus(ep, recipe);
               const primaryIssue = ep.issues.find((i) => i.severity !== 'info');
 
               return (

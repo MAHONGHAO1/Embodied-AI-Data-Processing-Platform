@@ -1,5 +1,5 @@
 name: RoboData quality gate
-description: 对机器人演示数据集做交付前质检；不合格时让流水线停下。Linux runner。
+description: Embodied AI dataset quality gate (LeRobot/HDF5/MCAP/RLDS, 23 checks) · 机器人数据集交付前质检门禁
 author: MAHONGHAO1
 branding:
   icon: check-circle

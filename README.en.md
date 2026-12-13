@@ -11,7 +11,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Interactive Showcase](https://img.shields.io/badge/interactive-mahonghao1.github.io%2Frobodata-c43c1c.svg)](https://mahonghao1.github.io/robodata/)
 
-I built RoboData (`v2.4.0`) after losing too many imitation-learning runs to quiet teleoperation data bugs.
+I built RoboData (`v2.4.1`) after losing too many imitation-learning runs to quiet teleoperation data bugs.
 
 When you finish recording a few hundred real-robot episodes, a handful almost always hide frozen cameras, blurry frames, 1-frame sensor spikes, state–action lag, or half a minute of dead air before the arm moves. And when you merge two days of LeRobot logs, MP4 timestamp seams love to blow up training.
 
@@ -77,11 +77,11 @@ If you train ACT, Diffusion Policy, or VLA models, you have probably hit these f
 
 ---
 
-## 2. What `v2.4.0` actually does for you
+## 2. What `v2.4.1` actually does for you
 
-1. **Read 6 formats in pure Python + `4.1 ms` nested folder scan**
+1. **Read 6 formats in pure Python + `1.94 s` 5,000-episode open**
    - Open RLDS without TensorFlow and ROS 1 `.bag` without ROS 1 (including sequential recovery of crashed unindexed bags). Dual-arm multi-topic ROS 2 `.mcap` aligns automatically to the primary camera clock.
-   - Point "Scan Root" at nested OSS/drive folders and it groups every child dataset in `4.1 ms`. All 9 public HuggingFace datasets open under `0.5 s`; `1,000` episodes / `100k` frames load in `1.43 s` (`+38.3 MB` RAM).
+   - Point "Scan Root" at nested OSS/drive folders and it groups every child dataset in `4.1 ms`. All 9 public HuggingFace datasets open under `0.5 s`; `5,000` dual-camera 14-DoF episodes / `200k` frames load in `1.94 s` (`22.9 MB` zero-copy arrays).
 2. **23 physics & vision checks + zero-code custom rules**
    - Covers schema/timestamps, **state–action control lag** (auto-detects position vs. delta action space, and recognizes a cohort-wide `2–4` frame inherent servo lag as an informational blue badge instead of falsely penalizing every run), **actuator stalls**, **joint limit clipping** (presets for SO-101/ALOHA/Piper/Franka), **SPARC/LDJ smoothness**, **blur/exposure/occlusion**, **multi-modal action conflicts**, and an **8×8 2D workspace coverage heatmap**.
    - Define your own acceptance criteria in the browser (min duration, required cameras, joint bounds) and share them as plain safe JSON—no custom code execution.

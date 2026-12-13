@@ -17,6 +17,7 @@ from typing import Any
 
 import numpy as np
 
+from .channel_semantics import fast_percentiles_pair
 from .signal_remedies import apply_all_signal_remedies
 
 
@@ -149,22 +150,26 @@ def _build_episode_kinematic_record(
     n_f, s_dim = int(s_mat.shape[0]), int(s_mat.shape[1])
     grip_ptp = 0.0
     grip_series: list[np.ndarray] = []
+    s64 = s_mat.astype(np.float64, copy=False)
+    a64 = a_mat.astype(np.float64, copy=False) if (a_mat is not None and a_mat.shape == s_mat.shape) else None
     for gc in detect_gripper_channel_indices(feature_names, s_dim):
-        col = s_mat[:, gc].astype(np.float64)
-        ptp = float(np.percentile(col, 98) - np.percentile(col, 2))
+        col = s64[:, gc]
+        p2, p98 = fast_percentiles_pair(col, 2.0, 98.0)
+        ptp = float(p98 - p2)
         if ptp > grip_ptp:
             grip_ptp = ptp
         grip_series.append(col)
-        if a_mat is not None and a_mat.shape == s_mat.shape:
-            acol = a_mat[:, gc].astype(np.float64)
-            aptp = float(np.percentile(acol, 98) - np.percentile(acol, 2))
+        if a64 is not None:
+            acol = a64[:, gc]
+            ap2, ap98 = fast_percentiles_pair(acol, 2.0, 98.0)
+            aptp = float(ap98 - ap2)
             if aptp > grip_ptp:
                 grip_ptp = aptp
                 grip_series[-1] = acol
 
-    diffs = np.diff(s_mat.astype(np.float64), axis=0)
+    diffs = s64[1:] - s64[:-1]
     path_len = float(np.sum(np.linalg.norm(diffs, axis=1)))
-    terminal_pose = np.mean(s_mat[-min(3, n_f) :].astype(np.float64), axis=0)
+    terminal_pose = s64[-min(3, n_f) :].mean(axis=0)
     return task, {
         "episode_index": ep_idx,
         "task": task,
@@ -194,13 +199,16 @@ def _compute_terminal_consensus(valid_group: list[dict[str, Any]]) -> dict[str, 
         ref_mat = term_mat[::step]
         same_pool = False
     k = min(3, ref_mat.shape[0] - (1 if same_pool else 0))
-    dists_arr = np.empty(n, dtype=np.float64)
-    for i in range(n):
-        d_vec = np.linalg.norm(ref_mat - term_mat[i], axis=1)
-        if same_pool:
-            d_vec[i] = np.inf
-        nearest = np.partition(d_vec, k - 1)[:k]
-        dists_arr[i] = float(np.median(nearest))
+    mu = term_mat.mean(axis=0, keepdims=True)
+    term_c = term_mat - mu
+    ref_c = term_c if same_pool else (ref_mat - mu)
+    sq_t = np.sum(term_c * term_c, axis=1, keepdims=True)
+    sq_r = np.sum(ref_c * ref_c, axis=1, keepdims=True).T
+    dist_mat = np.sqrt(np.maximum(0.0, sq_t + sq_r - 2.0 * (term_c @ ref_c.T)))
+    if same_pool:
+        np.fill_diagonal(dist_mat, np.inf)
+    nearest_mat = np.partition(dist_mat, k - 1, axis=1)[:, :k]
+    dists_arr = np.median(nearest_mat, axis=1)
 
     med_dist = float(np.median(dists_arr))
     mad_dist = float(np.median(np.abs(dists_arr - med_dist)))

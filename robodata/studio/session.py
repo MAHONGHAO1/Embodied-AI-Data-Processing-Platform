@@ -471,7 +471,10 @@ class StudioSession:
                 rel_t = max(0.0, raw_t - t0)
             else:
                 rel_t = max(0, int(frame_index)) / max(fps, 1.0)
-        return Path(video_path), fps, seg_start, seg_end, rel_t
+        resolved_vp = Path(video_path).resolve()
+        if not resolved_vp.is_relative_to(Path(self.root_path).resolve()):
+            raise ValueError("视频路径超出数据集根目录")
+        return resolved_vp, fps, seg_start, seg_end, rel_t
 
     def export_inputs(self) -> tuple[dict[str, Any], dict[int, dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
         """Thread-safe snapshot of (session_meta, episodes_cache, episodes_list, recipe_copy) for v3 export."""

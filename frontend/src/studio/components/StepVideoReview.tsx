@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   Activity,
@@ -106,15 +106,33 @@ export function StepVideoReview({
     [session.episodes, session.recipe],
   );
 
-  const visibleEpisodes = useMemo(() => {
+  const { visibleEpisodes, effByEp } = useMemo(() => {
     const base = filterMode === 'issues' && issueEpisodes.length > 0 ? issueEpisodes : session.episodes;
-    const rank = { error: 0, warn: 1, good: 2 };
-    return [...base].sort((a, b) => {
-      const ea = getEffectiveEpisodeStatus(a, session.recipe);
-      const eb = getEffectiveEpisodeStatus(b, session.recipe);
-      return rank[ea.grade] - rank[eb.grade] || ea.score - eb.score || a.episode_index - b.episode_index;
+    const effMap = new Map<number, ReturnType<typeof getEffectiveEpisodeStatus>>();
+    const decorated = base.map((ep) => {
+      const eff = getEffectiveEpisodeStatus(ep, session.recipe);
+      effMap.set(ep.episode_index, eff);
+      return { ep, eff };
     });
+    const rank = { error: 0, warn: 1, good: 2 };
+    decorated.sort(
+      (a, b) =>
+        rank[a.eff.grade] - rank[b.eff.grade] ||
+        a.eff.score - b.eff.score ||
+        a.ep.episode_index - b.ep.episode_index,
+    );
+    return { visibleEpisodes: decorated.map((d) => d.ep), effByEp: effMap };
   }, [filterMode, issueEpisodes, session.episodes, session.recipe]);
+
+  const mobileStripEpisodes = useMemo(() => {
+    if (visibleEpisodes.length <= 60) return visibleEpisodes;
+    const selPos = Math.max(
+      0,
+      visibleEpisodes.findIndex((e) => e.episode_index === selectedEp),
+    );
+    const start = Math.max(0, Math.min(visibleEpisodes.length - 60, selPos - 25));
+    return visibleEpisodes.slice(start, start + 60);
+  }, [visibleEpisodes, selectedEp]);
 
   if (filteredEpisodesRef) {
     filteredEpisodesRef.current = visibleEpisodes.map((e) => e.episode_index);
@@ -125,7 +143,14 @@ export function StepVideoReview({
     getScrollElement: () => scrollParentRef.current,
     estimateSize: () => 58,
     overscan: 6,
+    initialRect: { width: 228, height: 520 },
   });
+
+  useEffect(() => {
+    if (!scrollParentRef.current || scrollParentRef.current.clientHeight <= 0) return;
+    const idx = visibleEpisodes.findIndex((e) => e.episode_index === selectedEp);
+    if (idx >= 0) virtualizer.scrollToIndex(idx, { align: 'auto' });
+  }, [selectedEp, visibleEpisodes, virtualizer]);
 
   const decisions = session.recipe.decisions || {};
   const trims = session.recipe.trims || {};
@@ -207,11 +232,11 @@ export function StepVideoReview({
             : t(`全部(${session.episodes.length})`, `All(${session.episodes.length})`)}
         </button>
         <div className="flex flex-1 items-center gap-1.5 overflow-x-auto">
-          {visibleEpisodes.map((ep) => {
+          {mobileStripEpisodes.map((ep) => {
             const key = String(ep.episode_index);
             const isSel = ep.episode_index === selectedEp;
             const dec = decisions[key] ?? 'unreviewed';
-            const eff = getEffectiveEpisodeStatus(ep, session.recipe);
+            const eff = effByEp.get(ep.episode_index) ?? getEffectiveEpisodeStatus(ep, session.recipe);
             const dot =
               dec === 'drop'
                 ? 'bg-slate-400'
@@ -282,7 +307,7 @@ export function StepVideoReview({
                 const isSelected = ep.episode_index === selectedEp;
                 const dec = decisions[key] ?? 'unreviewed';
                 const isTrimmed = Boolean(trims[key]);
-                const eff = getEffectiveEpisodeStatus(ep, session.recipe);
+                const eff = effByEp.get(ep.episode_index) ?? getEffectiveEpisodeStatus(ep, session.recipe);
                 const firstIssue = ep.issues.find((i) => i.severity !== 'info');
                 const dotColor =
                   dec === 'drop'

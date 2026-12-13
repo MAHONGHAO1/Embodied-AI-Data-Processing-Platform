@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import io
 import math
 import os
@@ -75,9 +75,60 @@ def decode_video_frame_jpeg(
     return buf.getvalue()
 
 
+def _merge_stage2_episode_result(
+    session: StudioSession,
+    ep_idx: int,
+    result: dict[str, Any],
+) -> tuple[dict[str, Any], int, int]:
+    """Merge one Stage-2 video/frame scan result into the in-memory session under lock."""
+    with session._lock:
+        ep = session.episodes[ep_idx]
+        base_issues = [
+            item
+            for item in ep["issues"]
+            if not item["rule"].startswith(("video_", "visual_")) and item["rule"] != "camera_blackout_or_freeze"
+        ]
+        merged_issues = base_issues + result["video_issues"]
+        min_cam_f = result.get("min_cam_frames")
+        n_rows = int(ep.get("row_count") or 0)
+        has_vfc = any(it.get("rule") == "video_frame_count" for it in merged_issues)
+        extra_min: dict[str, Any] = {}
+        if (
+            isinstance(min_cam_f, int)
+            and 1 <= min_cam_f < n_rows
+            and (session.media_kind == "frames" or has_vfc)
+        ):
+            extra_min["min_stream_frames"] = min_cam_f
+        metrics = {
+            **ep["metrics"],
+            "camera_blackout_frames": result["blackout_frames"],
+            "camera_freeze_runs": result["freeze_runs"],
+            "visual_blur_frames": result.get("blur_frames") or [],
+            "visual_exposure_frames": result.get("exposure_frames") or [],
+            "visual_occlusion_frames": result.get("occlusion_frames") or [],
+            "visual_sharpness_median": result.get("sharpness_median"),
+            **extra_min,
+        }
+        score, grade = compute_quality_score(merged_issues, metrics)
+        ep["issues"] = merged_issues
+        ep["metrics"] = metrics
+        ep["score"] = score
+        ep["grade"] = grade
+        ep["deep_scanned"] = True
+        session.deep_scan_completed += 1
+        session._insights_cache = None
+        return dict(ep), session.deep_scan_completed, session.deep_scan_total
+
+
+def _compute_sse_batch_stride(total_episodes: int) -> int:
+    """Bound Stage-2 intermediate SSE broadcasts to at most 40 flushes regardless of dataset scale."""
+    return max(1, (max(1, int(total_episodes)) + 39) // 40)
+
+
 def start_stage2_scan(session: StudioSession, indices: list[int]) -> None:
     """Run Stage-2 fast video demux PTS + 8-keyframe blackout/freeze scan in background pool."""
     t_start = time.perf_counter()
+    inspect_profile = str(load_settings(sync_env=False).get("inspect_profile") or "balanced")
 
     def scan_one(ep_idx: int) -> tuple[int, dict[str, Any]]:
         if session._cancelled:
@@ -102,7 +153,6 @@ def start_stage2_scan(session: StudioSession, indices: list[int]) -> None:
         sharpness_vals: list[float] = []
         cam_frame_counts: list[int] = []
 
-        inspect_profile = str(load_settings(sync_env=False).get("inspect_profile") or "balanced")
         for cam in session.cameras:
             if session._cancelled:
                 break
@@ -158,9 +208,28 @@ def start_stage2_scan(session: StudioSession, indices: list[int]) -> None:
         }
 
     def coordinator() -> None:
-        futures = [_SCAN_POOL.submit(scan_one, ep_idx) for ep_idx in indices]
-        for fut in futures:
+        fut_list = [_SCAN_POOL.submit(scan_one, ep_idx) for ep_idx in indices]
+        batch_stride = _compute_sse_batch_stride(session.deep_scan_total or len(indices))
+        pending_batch: list[dict[str, Any]] = []
+        latest_completed = 0
+        latest_total = session.deep_scan_total or len(indices)
+
+        def _flush_pending() -> None:
+            if not pending_batch or session._cancelled:
+                return
+            batch_copy = list(pending_batch)
+            pending_batch.clear()
+            session.broadcast("episode_update", {
+                "episode": batch_copy[-1],
+                "episodes": batch_copy,
+                "completed": latest_completed,
+                "total": latest_total,
+            })
+
+        for fut in as_completed(fut_list):
             if session._cancelled:
+                for pending_fut in fut_list:
+                    pending_fut.cancel()
                 break
             try:
                 ep_idx, result = fut.result()
@@ -168,68 +237,33 @@ def start_stage2_scan(session: StudioSession, indices: list[int]) -> None:
                 logger.warning("Stage-2 deep scan worker error: %s", scan_exc)
                 with session._lock:
                     session.deep_scan_completed += 1
+                    latest_completed = session.deep_scan_completed
                 continue
             if session._cancelled or not result:
                 continue
-            with session._lock:
-                ep = session.episodes[ep_idx]
-                base_issues = [
-                    item
-                    for item in ep["issues"]
-                    if not item["rule"].startswith(("video_", "visual_")) and item["rule"] != "camera_blackout_or_freeze"
-                ]
-                merged_issues = base_issues + result["video_issues"]
-                min_cam_f = result.get("min_cam_frames")
-                n_rows = int(ep.get("row_count") or 0)
-                has_vfc = any(it.get("rule") == "video_frame_count" for it in merged_issues)
-                extra_min: dict[str, Any] = {}
-                if (
-                    isinstance(min_cam_f, int)
-                    and 1 <= min_cam_f < n_rows
-                    and (session.media_kind == "frames" or has_vfc)
-                ):
-                    extra_min["min_stream_frames"] = min_cam_f
-                metrics = {
-                    **ep["metrics"],
-                    "camera_blackout_frames": result["blackout_frames"],
-                    "camera_freeze_runs": result["freeze_runs"],
-                    "visual_blur_frames": result.get("blur_frames") or [],
-                    "visual_exposure_frames": result.get("exposure_frames") or [],
-                    "visual_occlusion_frames": result.get("occlusion_frames") or [],
-                    "visual_sharpness_median": result.get("sharpness_median"),
-                    **extra_min,
-                }
-                score, grade = compute_quality_score(merged_issues, metrics)
-                ep["issues"] = merged_issues
-                ep["metrics"] = metrics
-                ep["score"] = score
-                ep["grade"] = grade
-                ep["deep_scanned"] = True
-                session.deep_scan_completed += 1
-                session._insights_cache = None
-                ep_payload = dict(ep)
-                completed = session.deep_scan_completed
-                total = session.deep_scan_total
+            ep_payload, latest_completed, latest_total = _merge_stage2_episode_result(session, ep_idx, result)
+            pending_batch.append(ep_payload)
+            if len(pending_batch) >= batch_stride:
+                _flush_pending()
 
-            session.broadcast("episode_update", {
-                "episode": ep_payload,
-                "completed": completed,
-                "total": total,
-            })
-
+        _flush_pending()
+        if session._cancelled:
+            return
         elapsed_ms = round((time.perf_counter() - t_start) * 1000.0, 1)
         with session._lock:
-            session.deep_scan_status = "completed"
             session.deep_scan_ms = elapsed_ms
+            session.deep_scan_status = "completed"
             session._insights_cache = None
             ep_list = _sort_episodes_bad_first(list(session.episodes.values()))
             summary = compute_before_after_summary(ep_list, session.recipe, repo_or_path=session.repo_or_path)
-        session.broadcast("scan_complete", {
-            "elapsed_ms": elapsed_ms,
-            "completed": session.deep_scan_completed,
-            "total": session.deep_scan_total,
-            "episodes": ep_list,
-            "summary": summary,
-        })
+            done_count = session.deep_scan_completed
+            tot_count = session.deep_scan_total
+            session.broadcast("scan_complete", {
+                "elapsed_ms": elapsed_ms,
+                "completed": done_count,
+                "total": tot_count,
+                "episodes": ep_list,
+                "summary": summary,
+            })
 
     threading.Thread(target=coordinator, name=f"studio-sse-{session.session_id[:6]}", daemon=True).start()

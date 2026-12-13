@@ -354,13 +354,13 @@ export function VlmAssistantModal({
                       {segRes.fallback_reason && (
                         <div className="text-[10px] text-[var(--warn)]">{translateBackendText(segRes.fallback_reason, lang)}</div>
                       )}
-                      {segRes.segments.map((seg, i) => (
+                      {(segRes.segments ?? []).map((seg, i) => (
                         <div key={i} className="rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 py-1 text-[11px] flex justify-between gap-2">
                           <span className="font-mono text-indigo-600 dark:text-indigo-400 shrink-0">[{seg.start}..{seg.end}]</span>
                           <span className="truncate text-[var(--fg-primary)]">{seg.task}</span>
                         </div>
                       ))}
-                      <Button type="button" variant="default" size="xs" disabled={applying || segRes.segments.length === 0} onClick={() => void handleApply()} className="w-full">
+                      <Button type="button" variant="default" size="xs" disabled={applying || (segRes.segments ?? []).length === 0} onClick={() => void handleApply()} className="w-full">
                         {applying ? <Loader2 className="h-3 w-3 animate-spin" /> : <CheckCircle2 className="h-3 w-3" />}
                         <span>{t('非破坏应用到当前轨迹（可撤销）', 'Apply Segments (Undoable)')}</span>
                       </Button>

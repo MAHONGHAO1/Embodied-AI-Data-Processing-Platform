@@ -14,11 +14,11 @@ Stage 2 (background thread pool, streamed via SSE):
 from __future__ import annotations
 
 import math
-from typing import Any
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from ..quality import RULE_LABELS, json_safe
 from .metrics_rules import (
     _detect_action_jerk,
     _detect_gripper_chatter,
@@ -39,12 +39,47 @@ from .spike_repair import (
     episode_min_stream_frames,
     is_episode_tail_mismatch_resolved,
 )
-from .video_probe import (
-    _cached_packet_pts,
-    _cached_video_header,
-    inspect_video_deep_fast,
-    inspect_video_header_fast,
-)
+
+if TYPE_CHECKING:
+    from .video_probe import (
+        _cached_packet_pts,
+        _cached_video_header,
+        inspect_video_deep_fast,
+        inspect_video_header_fast,
+    )
+
+_VIDEO_PROBE_EXPORTS = frozenset({
+    "_cached_packet_pts",
+    "_cached_video_header",
+    "inspect_video_deep_fast",
+    "inspect_video_header_fast",
+})
+
+
+def __getattr__(name: str) -> Any:
+    if name in _VIDEO_PROBE_EXPORTS:
+        from . import video_probe
+
+        return getattr(video_probe, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def _json_safe(value: Any) -> Any:
+    if isinstance(value, np.ndarray):
+        return _json_safe(value.tolist())
+    if isinstance(value, np.generic):
+        return _json_safe(value.item())
+    if isinstance(value, Path):
+        return value.name
+    if isinstance(value, float) and not math.isfinite(value):
+        return str(value)
+    if isinstance(value, dict):
+        return {str(k): _json_safe(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(v) for v in value]
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    return str(value)
 
 __all__ = [
     "REQUIRED_TABLE_COLUMNS",
@@ -70,7 +105,19 @@ __all__ = [
 ]
 
 STUDIO_RULE_LABELS: dict[str, str] = {
-    **RULE_LABELS,
+    "required_fields": "必需字段",
+    "row_count": "任务长度",
+    "episode_identity": "任务编号",
+    "vector_shape": "状态与动作维度",
+    "numeric_finite": "数值有效性",
+    "frame_index": "帧索引连续性",
+    "timestamp_monotonic": "时间单调性",
+    "timestamp_interval": "采样时间间隔",
+    "signal_non_static": "状态与动作非死锁",
+    "signal_step_spike": "单帧信号毛刺与突变",
+    "video_decode": "视频完整解码",
+    "video_frame_count": "视频帧数",
+    "video_timestamp_mapping": "视频与样本时间对应",
     "head_tail_idle": "首尾静止死区",
     "high_action_jerk": "动作高频抖动 (Jerk)",
     "gripper_chatter": "夹爪反复犹豫抽搐",
@@ -243,7 +290,7 @@ def analyze_episode_table(
             "message": message,
             "frame_index": frame_index,
             "timestamp": round(float(timestamp), 4) if timestamp is not None and math.isfinite(timestamp) else None,
-            "evidence": json_safe(evidence or {}),
+            "evidence": _json_safe(evidence or {}),
         })
 
     missing = [col for col in REQUIRED_TABLE_COLUMNS if col not in columns]
@@ -308,12 +355,16 @@ def analyze_episode_table(
     has_motion, spike_frames = _validate_motion_and_spikes(
         state_mat, action_mat, max_step_delta, add_issue, ts_at, feature_names=feature_names
     )
-    spike_targets = detect_all_spike_targets(
-        state_mat, action_mat, max_step_delta=max_step_delta, feature_names=feature_names
-    )
-    repairable_spikes = detect_repairable_spikes(
-        state_mat, action_mat, max_step_delta=max_step_delta, feature_names=feature_names
-    )
+    if spike_frames:
+        spike_targets = detect_all_spike_targets(
+            state_mat, action_mat, max_step_delta=max_step_delta, feature_names=feature_names
+        )
+        repairable_spikes = detect_repairable_spikes(
+            state_mat, action_mat, max_step_delta=max_step_delta, feature_names=feature_names
+        )
+    else:
+        spike_targets = []
+        repairable_spikes = []
 
     inspect_prof, idle_sens, rob_prof = _resolve_inspect_profiles(
         inspect_profile, idle_trim_sensitivity, robot_profile

@@ -50,6 +50,8 @@ def _detect_signal_spikes(
         out_jump = diffs[1:]   # (n-2, D): step out of frame t
         min_edge = np.minimum(in_jump, out_jump)
         bilateral = (min_edge >= 2.5) & (min_edge > np.maximum(bridge * 5.0, 1e-4))
+        if not bool(bilateral.any()):
+            return findings
         edge_is_candidate = np.zeros_like(diffs, dtype=bool)
         edge_is_candidate[:-1] |= bilateral
         edge_is_candidate[1:] |= bilateral
@@ -111,21 +113,22 @@ def detect_all_spike_targets(
             out_jump = diffs[1:]
             min_edge = np.minimum(in_jump, out_jump)
             bilateral = (min_edge >= 2.5) & (min_edge > np.maximum(bridge * 5.0, 1e-4))
-            edge_is_candidate = np.zeros_like(diffs, dtype=bool)
-            edge_is_candidate[:-1] |= bilateral
-            edge_is_candidate[1:] |= bilateral
-            baseline = np.empty(mat.shape[1], dtype=np.float64)
-            for d in range(mat.shape[1]):
-                clean_edges = diffs[~edge_is_candidate[:, d], d]
-                baseline[d] = float(np.median(clean_edges)) if clean_edges.size > 0 else float(np.median(diffs[:, d]))
-            scale = np.maximum(baseline, 1e-3)
-            chan_span = np.ptp(mat, axis=0)
-            spike_mask = bilateral & (
-                min_edge > np.maximum.reduce([scale * 15.0, np.full_like(scale, 2.5), chan_span * 0.08])
-            )
-            hit_r, hit_d = np.nonzero(spike_mask)
-            for r, d in zip(hit_r.tolist(), hit_d.tolist()):
-                row_dims.setdefault(int(r + 1), set()).add(int(d))
+            if bool(bilateral.any()):
+                edge_is_candidate = np.zeros_like(diffs, dtype=bool)
+                edge_is_candidate[:-1] |= bilateral
+                edge_is_candidate[1:] |= bilateral
+                baseline = np.empty(mat.shape[1], dtype=np.float64)
+                for d in range(mat.shape[1]):
+                    clean_edges = diffs[~edge_is_candidate[:, d], d]
+                    baseline[d] = float(np.median(clean_edges)) if clean_edges.size > 0 else float(np.median(diffs[:, d]))
+                scale = np.maximum(baseline, 1e-3)
+                chan_span = np.ptp(mat, axis=0)
+                spike_mask = bilateral & (
+                    min_edge > np.maximum.reduce([scale * 15.0, np.full_like(scale, 2.5), chan_span * 0.08])
+                )
+                hit_r, hit_d = np.nonzero(spike_mask)
+                for r, d in zip(hit_r.tolist(), hit_d.tolist()):
+                    row_dims.setdefault(int(r + 1), set()).add(int(d))
 
         for frame_idx, dims in sorted(row_dims.items()):
             targets.append({"column": col_name, "frame": frame_idx, "dims": sorted(dims)})
@@ -406,6 +409,8 @@ def detect_repairable_spikes(
         out_jump = diffs[1:]
         min_edge = np.minimum(in_jump, out_jump)
         bilateral = (min_edge >= 2.5) & (min_edge > np.maximum(bridge * 5.0, 1e-4))
+        if not bool(bilateral.any()):
+            continue
         edge_is_candidate = np.zeros_like(diffs, dtype=bool)
         edge_is_candidate[:-1] |= bilateral
         edge_is_candidate[1:] |= bilateral

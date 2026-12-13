@@ -51,12 +51,12 @@ jobs:
       - name: Install frontend dependencies
         working-directory: frontend
         run: npm ci
-      - name: Run frontend typecheck, Knip dead-code check, unit tests, and build
+      - name: Run frontend typecheck, Knip dead-code check, unit tests with coverage gate (>=70%), and build
         working-directory: frontend
         run: |
           npx tsc --noEmit
           npm run check:dead
-          npm test
+          npm run test:coverage
           npm run build
       - name: Sync frontend bundle into robodata/_frontend_dist
         run: uv run --locked python scripts/sync_frontend_dist.py

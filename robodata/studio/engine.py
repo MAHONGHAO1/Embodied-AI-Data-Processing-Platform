@@ -275,6 +275,7 @@ class StudioManager:
                 feature_names=feature_names,
                 inspect_profile=str(cfg.get("inspect_profile") or "balanced"),
                 idle_trim_sensitivity=str(cfg.get("idle_trim_sensitivity") or "normal"),
+                robot_profile=str(cfg.get("robot_profile") or "auto"),
                 total_eps_to_scan=len(all_indices),
                 progress_cb=lambda done, total, detail: self._set_open_progress(
                     active=True, stage="scanning_table", completed=done, total=total, detail=detail,
@@ -380,6 +381,7 @@ class StudioManager:
             feature_names=feature_names,
             inspect_profile=str(cfg.get("inspect_profile") or "balanced"),
             idle_trim_sensitivity=str(cfg.get("idle_trim_sensitivity") or "normal"),
+            robot_profile=str(cfg.get("robot_profile") or "auto"),
             progress_cb=lambda done, total, detail: self._set_open_progress(
                 active=True, stage="scanning_table", completed=done, total=total, detail=detail,
             ),

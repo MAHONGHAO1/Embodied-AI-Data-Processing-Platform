@@ -34,5 +34,20 @@ export default defineConfig({
     setupFiles: './src/testSetup.ts',
     css: true,
     testTimeout: 15000,
+    coverage: {
+      provider: 'v8',
+      reporter: ['text', 'json-summary'],
+      include: ['src/studio/**/*.{ts,tsx}'],
+      exclude: [
+        'src/**/*.test.{ts,tsx}',
+        'src/__tests__/**',
+        'src/studio/types.ts',
+        'src/studio/types_advanced.ts',
+      ],
+      thresholds: {
+        statements: 70,
+        lines: 70,
+      },
+    },
   },
 });

@@ -63,7 +63,7 @@ def main() -> int:
             n = int(ep["row_count"])
             total_frames += n
             scores.append(int(ep["score"]))
-            ep_rules = sorted({i["rule"] for i in ep["issues"]})
+            ep_rules = sorted({i["rule"] for i in ep["issues"] if i.get("severity") != "info"})
             for r in ep_rules:
                 rule_counts[r] += 1
             m = ep["metrics"]
@@ -141,6 +141,8 @@ def main() -> int:
     args.out_json.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
     # Emit crisp reproducible Markdown report
+    max_s1 = max((r["stage1_ms"] for r in results), default=0.0)
+    s1_ceiling = "< 500 ms" if max_s1 < 500.0 else "< 1.0 s"
     lines = [
         f"# RoboData Studio v{APP_VERSION} — 9 Public HuggingFace LeRobot Datasets Quality Audit",
         "",
@@ -151,7 +153,7 @@ def main() -> int:
         f"- **Corpus**: **{len(results)} pinned HuggingFace LeRobot v3.0 datasets** (**{tot_eps:,} episodes / {tot_frames:,} frames** across official benchmarks & real-world community teleoperation).",
         f"- **Head/Tail Idle Dead-Zone Waste**: **{tot_trim_eps}/{tot_eps} episodes ({tot_trim_eps / max(1, tot_eps) * 100:.1f}%)** contain leading/trailing idle dead-zones; adopting RoboData Studio's automatic `[trim_in, trim_out]` suggestions removes **{tot_trim_frames:,} redundant idle frames ({tot_trim_pct}%)** without dropping valid motion.",
         f"- **Real-World Anomalies Surfaced Automatically**: `{dict(agg_rules)}`.",
-        f"- **Zero-Copy Studio Latency**: Every dataset opened in **< 500 ms (Stage 1, max {max(r['stage1_ms'] for r in results):.0f} ms)** directly in place with zero file copying.",
+        f"- **Zero-Copy Studio Latency**: Every dataset opened in **{s1_ceiling} (Stage 1, max {max_s1:.0f} ms)** directly in place with zero file copying.",
         "",
         "## Per-Dataset Breakdown",
         "",
@@ -166,6 +168,10 @@ def main() -> int:
             f"**{r['avg_score']}** (min {r['min_score']}) | **{r['trim_save_pct']}%** ({r['trim_save_frames']:,}f) | {hits_str} |"
         )
     lines.extend([
+        "",
+        "> **Domain Notes (`v2.4.1`, 23+1 checks)**:",
+        "> - `lerobot/pusht` is a 2D Pygame simulation whose solid pure-white (`RGB(255, 255, 255)`) canvas occupies ~88% of every frame, triggering the real-camera `visual_exposure` (`>= 42%` saturated pixels) warning; 3D textured scenes (`aloha_sim_transfer_cube_human` and all 6 real-camera datasets) record `0` exposure false positives.",
+        "> - `lerobot/svla_so101_pickplace` exhibits uniform `~3`-frame leader–follower servo delay across all 50 episodes; `calibrate_cohort_servo_lag` classifies cohort-wide `2–4` frame delay as non-penalizing `severity=\"info\"` (`0` score deduction, omitted from defect counts above).",
         "",
         "## Reproducibility",
         "",

@@ -1,4 +1,4 @@
-# RoboData v2.4.0 Embodied QC Accuracy & Real-Data Audit Benchmark
+# RoboData v2.4.1 Embodied QC Accuracy, Real-Data Audit & 5,000-Episode Scale Benchmark
 
 Reproduce locally in ~12 seconds (zero GPU, no ROS or TensorFlow required):
 
@@ -42,4 +42,22 @@ Audited across 8 real robot datasets (bundled real SO-101 + 7 real OSS field cap
 | `20261024_140902_L_mixture_R_mixture` | LeRobot v3.0 | 2 | 43.5 | 46 | 0 | 3.1% | `visual_blur: 2`, `action_tracking_stall: 1` | 0.25 s |
 | `bundled_so101_demo` (`svla_so101_pickplace`) | LeRobot v3.0 | 8 | **89.0+** → **100.0** (after 1-click clean) | 100 | 0 | 28.1% | Cohort `~3f` hardware servo lag auto-calibrated as `info` (`0` false penalty) | 2.71 s |
 
-> **Engineering note on `bundled_so101_demo` (`v2.3+` cohort servo-lag calibration)**: Real Feetech/Dynamixel leader-follower SO-101 teleoperation exhibits a consistent `~3` frame (`~100 ms` at `30 Hz`) mechanical follower servo delay across the entire batch. Prior to cohort calibration (`v2.2.0`), per-episode warnings scored the raw demo at `67.6`; starting in `v2.3+` (`v2.4.0`), `calibrate_cohort_servo_lag` recognizes uniform `2–4` frame batch-wide delay as an inherent hardware characteristic (`severity="info"`, zero false score penalty, lifting the raw demo baseline to **`89+` → `100.0`** after 1-click spike/trim cleaning) while preserving 1-click non-destructive `lag_shifts` alignment before training.
+> **Engineering note on `bundled_so101_demo` (`v2.3+` cohort servo-lag calibration)**: Real Feetech/Dynamixel leader-follower SO-101 teleoperation exhibits a consistent `~3` frame (`~100 ms` at `30 Hz`) mechanical follower servo delay across the entire batch. Prior to cohort calibration (`v2.2.0`), per-episode warnings scored the raw demo at `67.6`; starting in `v2.3+` (`v2.4.1`), `calibrate_cohort_servo_lag` recognizes uniform `2–4` frame batch-wide delay as an inherent hardware characteristic (`severity="info"`, zero false score penalty, lifting the raw demo baseline to **`89+` → `100.0`** after 1-click spike/trim cleaning) while preserving 1-click non-destructive `lag_shifts` alignment before training.
+
+---
+
+## 3. 5,000-Episode Multi-Camera Scale Benchmark (`v2.4.1`)
+
+Reproduce locally on a synthetic 5,000-episode, 200,000-frame, 2-camera, 14-DoF LeRobot v3.0 dataset (10 Parquet shards + 20 H.264 MP4 shards):
+
+```bash
+uv run --locked --extra all python scripts/bench_5000ep_scale.py
+```
+
+| Scale Dimension | Pre-`v2.4.1` Baseline | `v2.4.1` Measured Result | Hard Gate |
+| :--- | ---: | ---: | :--- |
+| **Stage-1 Open Latency (Warm / Cold)** | 50,260.8 ms (50.3 s) | **1,944.1 ms** warm / **2,536.3 ms** cold (**25.8×** faster) | `< 3,000 ms` |
+| **Zero-Copy Session Array Footprint** | 22.89 MB | **22.89 MB** (`float32` views, < 600 MB RSS delta) | `< 600 MB` |
+| **Dataset-Wide 4D Insights + Toxicity (`5,000` eps)** | 15,587.9 ms (+ 44.8 GB 3D tensor spike) | **2,000.2 ms** (**7.8×** faster, sparse 2D anchor pairs `< 12 MB`) | `< 4,000 ms` |
+| **Stage-2 SSE Broadcast Storms (`5,000` eps)** | 5,000 per-episode events | **40** adaptive batched `episode_update` flushes (`5,000/5,000` delivered) | `<= 50` events |
+| **Overview Health Matrix Mounted DOM Nodes** | 5,000 `<button>` nodes | **<= 168** virtualized `<button>` nodes (`@tanstack/react-virtual`) | `<= 300` nodes |
