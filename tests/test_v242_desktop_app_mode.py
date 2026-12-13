@@ -195,6 +195,7 @@ def test_single_instance_reuse_dying_server_guard_and_dead_port_suppression(
     opened_windows: list[str] = []
     monkeypatch.setattr(desktop_window, "open_app_window", lambda url: (opened_windows.append(url), {"mode": "app_window"})[1])
     monkeypatch.setattr(desktop_window, "is_loopback_host", lambda _h: True)
+    monkeypatch.setattr("robodata.studio.fs.is_headless_or_ssh", lambda: False)
 
     try:
         assert probe_existing_studio_instance("127.0.0.1", robo_port) is True

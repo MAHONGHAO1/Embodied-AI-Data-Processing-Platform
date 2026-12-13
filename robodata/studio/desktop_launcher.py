@@ -34,7 +34,7 @@ def _windows_shell_desktop() -> Path | None:
         pass
     user_profile = os.getenv("USERPROFILE", "")
     base = Path(user_profile) if user_profile else Path.home()
-    for rel in ("OneDrive\\Desktop", "OneDrive\\桌面", "Desktop"):
+    for rel in ("OneDrive/Desktop", "OneDrive/桌面", "Desktop"):
         cand = base / rel
         if cand.is_dir():
             return cand.resolve()

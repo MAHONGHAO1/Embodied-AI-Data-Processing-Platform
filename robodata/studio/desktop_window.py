@@ -218,9 +218,9 @@ def _windows_chromium_candidates() -> list[tuple[str, str]]:
         os.getenv("LocalAppData", ""),
     ]
     rel_specs = [
-        ("edge", r"Microsoft\Edge\Application\msedge.exe"),
-        ("chrome", r"Google\Chrome\Application\chrome.exe"),
-        ("chromium", r"Chromium\Application\chrome.exe"),
+        ("edge", "Microsoft/Edge/Application/msedge.exe"),
+        ("chrome", "Google/Chrome/Application/chrome.exe"),
+        ("chromium", "Chromium/Application/chrome.exe"),
     ]
     for base in roots:
         if not base:

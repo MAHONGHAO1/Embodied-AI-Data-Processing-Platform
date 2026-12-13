@@ -110,7 +110,9 @@ jobs:
           if p.is_file():
             found = 0
             for tc in ET.parse(p).findall('.//testcase'):
-              f = tc.find('failure') or tc.find('error')
+              f = tc.find('failure')
+              if f is None:
+                f = tc.find('error')
               if f is not None:
                 found += 1
                 msg = (f.get('message') or f.text or '').replace('\n', ' ')[:300]
