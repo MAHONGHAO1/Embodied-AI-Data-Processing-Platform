@@ -512,3 +512,50 @@ def test_cross_platform_branches_dialogs_shortcuts_and_cli_detach(
                 return
 
     assert run_desktop_app_server(OkUvicorn, host="127.0.0.1", port=19889, url="http://127.0.0.1:19889", open_window=True) == 0
+
+
+def test_cli_open_modes_and_handler_commands_coverage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Covers non-app `cmd_open`, `doctor`, `status`, `gc`, `runs`, `merge` validation, and launcher guards on all OSes."""
+    monkeypatch.setenv("ROBODATA_HOME", str(tmp_path / "home"))
+    b_root = tmp_path / "biz"
+    r_root = tmp_path / "runs"
+
+    assert cli_main(["doctor"]) == 0
+    assert cli_main(["doctor", "--quiet"]) == 0
+    assert cli_main(["status", "--business-root", str(b_root), "--runs-root", str(r_root)]) == 0
+    assert cli_main(["status", "--business-root", str(b_root), "--runs-root", str(r_root), "--json"]) == 0
+    assert cli_main(["gc", "--business-root", str(b_root), "--runs-root", str(r_root)]) == 0
+    assert cli_main(["gc", "--business-root", str(b_root), "--runs-root", str(r_root), "--apply"]) == 0
+    assert cli_main(["gc", "--business-root", str(b_root), "--runs-root", str(r_root), "--json"]) == 0
+    assert cli_main(["runs", "--runs-root", str(r_root)]) == 0
+    assert cli_main(["desktop-shortcut", "--dir", str(tmp_path / "d1"), "--json"]) == 0
+    assert cli_main(["desktop-shortcut", "--dir", str(tmp_path / "d2"), "--quiet"]) == 0
+
+    # Non-app `cmd_open` (standard engineer CLI mode: remote warning, hf_repo/local env config, uvicorn.run)
+    uv_calls: list[tuple[str, int]] = []
+    monkeypatch.setattr("uvicorn.run", lambda _app, host, port, **_kw: uv_calls.append((host, port)))
+    monkeypatch.setattr("robodata.studio.fs.is_headless_or_ssh", lambda: False)
+    assert cli_main(["open", "demo", "--host", "0.0.0.0", "--port", "19891", "--no-browser"]) == 0
+    assert cli_main(["open", "--hf-repo", "lerobot/pusht", "--port", "19892", "--no-browser", "--allow-remote-browse"]) == 0
+    assert cli_main(["open", str(tmp_path), "--port", "19893", "--no-browser"]) == 0
+    assert len(uv_calls) == 3
+
+    # Headless SSH hint path in `cmd_open`
+    monkeypatch.setattr("robodata.studio.fs.is_headless_or_ssh", lambda: True)
+    assert cli_main(["open", "--port", "19894"]) == 0
+    assert len(uv_calls) == 4
+
+    # `cmd_merge` CLI validation error branches (caught by cli_main -> return 1)
+    assert cli_main(["merge", str(tmp_path), str(tmp_path)]) == 1
+    assert cli_main(["merge", str(tmp_path), str(tmp_path), "-o", str(tmp_path / "out"), "--camera-remap", "bad"]) == 1
+    assert cli_main(["merge", str(tmp_path), str(tmp_path), "-o", str(tmp_path / "out"), "--task-override", "bad"]) == 1
+
+    # Launcher remote-desktop guard & freedesktop escaping
+    escaped = desktop_launcher._escape_desktop_exec_arg('/opt/app/"bin"/$HOME/`x`/%f')
+    assert "%%" in escaped and '\\"' in escaped and "\\$" in escaped
+    monkeypatch.delenv("ROBODATA_DESKTOP_DIR", raising=False)
+    monkeypatch.setenv("ROBODATA_WEB_HOST", "0.0.0.0")
+    with pytest.raises(PermissionError):
+        desktop_launcher.create_desktop_shortcut(require_local_desktop=True)
