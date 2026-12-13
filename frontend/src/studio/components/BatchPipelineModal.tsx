@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  Check,
   CheckCircle2,
   Download,
   FolderOpen,
@@ -20,6 +21,7 @@ import { studioApi } from '../api';
 import { useI18n } from '../i18n';
 import type { AccelModeOption, BatchQueueJob, BatchTemplate } from '../types';
 import { DirectoryBrowserModal } from './DirectoryBrowserModal';
+import { triggerJsonDownload } from './RecipeHandoffPopover';
 import { TransformToolboxPanel, validateTransformSpec } from './TransformToolboxPanel';
 
 interface BatchPipelineModalProps {
@@ -40,19 +42,31 @@ export function BatchPipelineModal({
   const [newPath, setNewPath] = useState('');
   const [outputRoot, setOutputRoot] = useState('');
   const [template, setTemplate] = useState<BatchTemplate | null>(null);
+  const [minFramesInput, setMinFramesInput] = useState('16');
   const [browseKind, setBrowseKind] = useState<'source' | 'batch_scan' | 'output' | null>(null);
   const [activeJob, setActiveJob] = useState<BatchQueueJob | null>(null);
   const [starting, setStarting] = useState(false);
+  const [canceling, setCanceling] = useState(false);
+  const [openingFolder, setOpeningFolder] = useState(false);
+  const [openedFolderOk, setOpenedFolderOk] = useState(false);
+  const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
 
   useEffect(() => {
     if (!open) return;
     let alive = true;
     setError('');
+    setNotice('');
+    setOpenedFolderOk(false);
     studioApi
       .getDefaultBatchTemplate()
       .then((res) => {
-        if (alive) setTemplate((prev) => prev ?? res.template);
+        if (!alive) return;
+        setTemplate((prev) => {
+          if (prev) return prev;
+          setMinFramesInput(String(res.template.export.min_frames ?? 16));
+          return res.template;
+        });
       })
       .catch((err) => {
         if (alive) setError(err instanceof Error ? err.message : String(err));
@@ -61,7 +75,7 @@ export function BatchPipelineModal({
       .listBatchQueue()
       .then((res) => {
         if (alive && res.jobs.length > 0) {
-          setActiveJob((prev) => prev ?? res.jobs[0]);
+          setActiveJob((prev) => (prev ? res.jobs.find((j) => j.job_id === prev.job_id) ?? res.jobs[0] : res.jobs[0]));
         }
       })
       .catch((err) => {
@@ -113,27 +127,30 @@ export function BatchPipelineModal({
 
   const handleExportTemplate = () => {
     if (!template) return;
-    const blob = new Blob([JSON.stringify(template, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `robodata-template-${template.name.replace(/\s+/g, '_')}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    const parsedMinFrames = Number(minFramesInput);
+    const exportTpl =
+      minFramesInput.trim() && Number.isInteger(parsedMinFrames) && parsedMinFrames >= 1 && parsedMinFrames <= 10000
+        ? { ...template, export: { ...template.export, min_frames: parsedMinFrames } }
+        : template;
+    triggerJsonDownload(`robodata-template-${template.name.replace(/\s+/g, '_')}.json`, exportTpl);
+    setError('');
+    setNotice(t('已开始下载批处理模板 JSON', 'Started downloading batch template JSON'));
   };
 
-  const handleImportTemplateFile = (file: File | undefined) => {
+  const handleImportTemplateFile = async (file: File | undefined) => {
     if (!file) return;
-    file.text().then(async (txt) => {
-      try {
-        const parsed = JSON.parse(txt);
-        const res = await studioApi.validateBatchTemplate(parsed);
-        setTemplate(res.template);
-        setError('');
-      } catch (err) {
-        setError(err instanceof Error ? err.message : t('模板 JSON 格式非法', 'Invalid template JSON'));
-      }
-    });
+    setError('');
+    setNotice('');
+    try {
+      const txt = await file.text();
+      const parsed = JSON.parse(txt);
+      const res = await studioApi.validateBatchTemplate(parsed);
+      setTemplate(res.template);
+      setMinFramesInput(String(res.template.export.min_frames ?? 16));
+      setNotice(t('已成功导入批处理模板 JSON', 'Imported batch template JSON'));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('模板 JSON 格式非法', 'Invalid template JSON'));
+    }
   };
 
   const handleStart = async () => {
@@ -143,17 +160,24 @@ export function BatchPipelineModal({
       setError(trErr);
       return;
     }
-    if (!Number.isInteger(template.export.min_frames) || template.export.min_frames < 1 || template.export.min_frames > 10000) {
+    const parsedMinFrames = Number(minFramesInput);
+    if (!minFramesInput.trim() || !Number.isInteger(parsedMinFrames) || parsedMinFrames < 1 || parsedMinFrames > 10000) {
       setError(t('最短帧数 (min_frames) 必须是 1 到 10000 之间的整数', 'Min frames must be an integer between 1 and 10000'));
       return;
     }
+    const effectiveTemplate: BatchTemplate = {
+      ...template,
+      export: { ...template.export, min_frames: parsedMinFrames },
+    };
+    setTemplate(effectiveTemplate);
     setStarting(true);
     setError('');
+    setNotice('');
     try {
       const job = await studioApi.startBatchQueue({
         sources,
         output_root: outputRoot.trim() || undefined,
-        template,
+        template: effectiveTemplate,
       });
       setActiveJob(job);
     } catch (err) {
@@ -164,12 +188,31 @@ export function BatchPipelineModal({
   };
 
   const handleCancel = async () => {
-    if (!activeJob) return;
+    if (!activeJob || canceling) return;
+    setCanceling(true);
+    setError('');
     try {
       const job = await studioApi.cancelBatchQueueJob(activeJob.job_id);
       setActiveJob(job);
-    } catch {
-      // ignore
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('停止队列失败', 'Failed to cancel batch queue'));
+    } finally {
+      setCanceling(false);
+    }
+  };
+
+  const handleOpenOutputFolder = async (outPath: string) => {
+    if (openingFolder) return;
+    setOpeningFolder(true);
+    setError('');
+    try {
+      await studioApi.openFolder(outPath);
+      setOpenedFolderOk(true);
+      window.setTimeout(() => setOpenedFolderOk(false), 1800);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('无法打开输出目录', 'Failed to open output folder'));
+    } finally {
+      setOpeningFolder(false);
     }
   };
 
@@ -256,7 +299,7 @@ export function BatchPipelineModal({
                         onChange={(e) => {
                           const file = e.target.files?.[0];
                           e.target.value = '';
-                          handleImportTemplateFile(file);
+                          void handleImportTemplateFile(file);
                         }}
                       />
                     </label>
@@ -330,13 +373,18 @@ export function BatchPipelineModal({
                       type="number"
                       min={1}
                       max={10000}
-                      value={template.export.min_frames}
-                      onChange={(e) =>
-                        setTemplate({
-                          ...template,
-                          export: { ...template.export, min_frames: Number(e.target.value) || 0 },
-                        })
-                      }
+                      value={minFramesInput}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        setMinFramesInput(v);
+                        const n = Number(v);
+                        if (v.trim() && Number.isInteger(n) && n >= 1 && n <= 10000) {
+                          setTemplate({
+                            ...template,
+                            export: { ...template.export, min_frames: n },
+                          });
+                        }
+                      }}
                       className="h-8 text-xs"
                     />
                   </div>
@@ -379,12 +427,17 @@ export function BatchPipelineModal({
                 {error}
               </div>
             )}
+            {notice && (
+              <div className="rounded-md border border-emerald-500/35 bg-[var(--ok-soft)] px-3 py-2 text-[var(--ok)]">
+                {notice}
+              </div>
+            )}
 
             <div className="flex items-center justify-end gap-2">
               {isJobActive && (
-                <Button type="button" variant="outline" size="sm" onClick={() => void handleCancel()}>
-                  <Square className="h-3.5 w-3.5 text-[var(--danger)]" />
-                  <span>{t('停止剩余队列', 'Cancel Remaining')}</span>
+                <Button type="button" variant="outline" size="sm" disabled={canceling} onClick={() => void handleCancel()}>
+                  {canceling ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Square className="h-3.5 w-3.5 text-[var(--danger)]" />}
+                  <span>{canceling ? t('正在停止…', 'Canceling…') : t('停止剩余队列', 'Cancel Remaining')}</span>
                 </Button>
               )}
               <Button
@@ -417,10 +470,17 @@ export function BatchPipelineModal({
                     type="button"
                     variant="outline"
                     size="xs"
-                    onClick={() => void studioApi.openFolder(activeJob.output_root).catch((e) => setError(String(e)))}
+                    disabled={openingFolder}
+                    onClick={() => void handleOpenOutputFolder(activeJob.output_root)}
                   >
-                    <FolderOpen className="h-3 w-3" />
-                    <span>{t('打开输出目录', 'Open Output')}</span>
+                    {openingFolder ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : openedFolderOk ? (
+                      <Check className="h-3 w-3 text-[var(--ok)]" />
+                    ) : (
+                      <FolderOpen className="h-3 w-3" />
+                    )}
+                    <span>{openedFolderOk ? t('已打开 ✓', 'Opened ✓') : t('打开输出目录', 'Open Output')}</span>
                   </Button>
                 </div>
                 <div className="space-y-1.5">

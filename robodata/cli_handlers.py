@@ -7,9 +7,8 @@ import json
 import os
 from pathlib import Path
 import sys
-import threading
 import time
-import webbrowser
+from urllib.parse import quote
 
 from . import config
 from .config import APP_VERSION, EPISODES, parse_episode_range
@@ -291,7 +290,7 @@ def _warn_stale_frontend_dist() -> None:
 
 
 def _configure_open_env(args: argparse.Namespace, chosen_port: int) -> None:
-    from .studio.fs import normalize_user_path
+    from .studio.fs import normalize_user_path, reject_unc_path
 
     os.environ["ROBODATA_WEB_HOST"] = args.host
     os.environ["ROBODATA_WEB_PORT"] = str(chosen_port)
@@ -312,6 +311,7 @@ def _configure_open_env(args: argparse.Namespace, chosen_port: int) -> None:
             os.environ["ROBODATA_STUDIO_OPEN_KIND"] = "demo"
             os.environ["ROBODATA_STUDIO_OPEN_TARGET"] = "demo"
         else:
+            reject_unc_path(args.target)
             os.environ["ROBODATA_STUDIO_OPEN_KIND"] = "local"
             os.environ["ROBODATA_STUDIO_OPEN_TARGET"] = str(normalize_user_path(args.target))
     else:
@@ -336,6 +336,26 @@ def _build_open_cli_args(args: argparse.Namespace) -> list[str]:
     return out
 
 
+def _build_reuse_url(args: argparse.Namespace, port: int) -> str:
+    from .studio.desktop_lifecycle import issue_desktop_open_token
+    from .studio.desktop_window import format_http_url
+    from .studio.fs import normalize_user_path, reject_unc_path
+
+    base = format_http_url(args.host, port)
+    if args.hf_repo:
+        tok = issue_desktop_open_token("hf_repo", args.hf_repo.strip())
+        return f"{base}?open_token={quote(tok, safe='')}"
+    if args.target:
+        raw = str(args.target).strip()
+        if raw.lower() == "demo":
+            tok = issue_desktop_open_token("demo", "demo")
+            return f"{base}?open_token={quote(tok, safe='')}"
+        reject_unc_path(raw)
+        tok = issue_desktop_open_token("local", str(normalize_user_path(raw)))
+        return f"{base}?open_token={quote(tok, safe='')}"
+    return base
+
+
 def cmd_open(args: argparse.Namespace) -> int:
     from .config import ensure_clean_runtime_caches
     from .studio.desktop_window import (
@@ -345,6 +365,7 @@ def cmd_open(args: argparse.Namespace) -> int:
         open_app_window,
         run_desktop_app_server,
         spawn_detached_open_process,
+        wait_and_open_window,
     )
     from .studio.fs import (
         format_ssh_tunnel_hint,
@@ -358,10 +379,10 @@ def cmd_open(args: argparse.Namespace) -> int:
     notify_err = bool(getattr(args, "notify_error", False))
     headless_ssh = is_headless_or_ssh()
 
-    if app_mode and not args.hf_repo and not args.target and is_loopback_host(args.host):
+    if app_mode and is_loopback_host(args.host):
         running_port = find_running_studio_port(args.host, args.port)
         if running_port is not None:
-            reuse_url = format_http_url(args.host, running_port)
+            reuse_url = _build_reuse_url(args, running_port)
             print(f"检测到本机已在运行 RoboData Studio（{reuse_url}），已直接复用并打开窗口。", flush=True)
             if not args.no_browser and not headless_ssh:
                 open_app_window(reuse_url)
@@ -416,7 +437,8 @@ def cmd_open(args: argparse.Namespace) -> int:
         )
 
     if not args.no_browser and not headless_ssh:
-        threading.Timer(0.9, lambda: webbrowser.open(url)).start()
+        browser_host = "127.0.0.1" if args.host in {"0.0.0.0", "::", ""} else args.host
+        wait_and_open_window(browser_host, chosen_port, url, app_mode=False)
     uvicorn.run("robodata.web:app", host=args.host, port=chosen_port, reload=False)
     return 0
 

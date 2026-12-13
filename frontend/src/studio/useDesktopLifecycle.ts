@@ -12,6 +12,8 @@ export function useDesktopLifecycle(onErrorToast?: (msg: string) => void, tr?: (
   const [desktopApp, setDesktopApp] = useState<boolean>(false);
   const [quitting, setQuitting] = useState<boolean>(false);
   const [hasQuit, setHasQuit] = useState<boolean>(false);
+  const [confirmQuitOpen, setConfirmQuitOpen] = useState<boolean>(false);
+  const [confirmQuitBusyWarning, setConfirmQuitBusyWarning] = useState<string>('');
   const clientIdRef = useRef<string>(makeClientId());
 
   useEffect(() => {
@@ -64,31 +66,77 @@ export function useDesktopLifecycle(onErrorToast?: (msg: string) => void, tr?: (
     };
   }, [desktopApp, hasQuit]);
 
-  const quitDesktopApp = useCallback(async () => {
-    if (quitting || hasQuit) return;
-    setQuitting(true);
-    try {
-      await studioApi.desktopShutdown();
-      setHasQuit(true);
-      window.setTimeout(() => {
-        try {
-          window.close();
-        } catch {
-          // Non-app fallback tabs ignore window.close(); DesktopStoppedOverlay stays visible.
+  const requestQuitDesktopApp = useCallback(
+    (hasLocalBusyJob: boolean) => {
+      if (quitting || hasQuit) return;
+      const busyMsg = hasLocalBusyJob
+        ? tr
+          ? tr(
+              '当前有导出、合并或数据加载任务正在执行，立即退出可能中断磁盘写入。',
+              'An export, merge, or dataset load job is currently running. Quitting now may interrupt disk writes.',
+            )
+          : '当前有导出、合并或数据加载任务正在执行，立即退出可能中断磁盘写入。'
+        : '';
+      setConfirmQuitBusyWarning(busyMsg);
+      setConfirmQuitOpen(true);
+    },
+    [quitting, hasQuit, tr],
+  );
+
+  const cancelQuitDesktopApp = useCallback(() => {
+    if (quitting) return;
+    setConfirmQuitOpen(false);
+    setConfirmQuitBusyWarning('');
+  }, [quitting]);
+
+  const confirmQuitDesktopApp = useCallback(
+    async (force = false) => {
+      if (quitting || hasQuit) return;
+      setQuitting(true);
+      try {
+        await studioApi.desktopShutdown(force);
+        setConfirmQuitOpen(false);
+        setConfirmQuitBusyWarning('');
+        setHasQuit(true);
+        window.setTimeout(() => {
+          try {
+            window.close();
+          } catch {
+            // Non-app fallback tabs ignore window.close(); DesktopStoppedOverlay stays visible.
+          }
+        }, 120);
+      } catch (err) {
+        setQuitting(false);
+        const status = (err as { status?: number } | null)?.status;
+        if (status === 409) {
+          const busyFallback = tr
+            ? tr(
+                '后台检测到正在运行的导出 / 合并 / 批处理任务，强行退出可能中断写入。',
+                'A background export, merge, or batch job is still active. Force-quitting may interrupt writes.',
+              )
+            : '后台检测到正在运行的任务，强行退出可能中断写入。';
+          setConfirmQuitBusyWarning(err instanceof Error && err.message ? err.message : busyFallback);
+          setConfirmQuitOpen(true);
+          return;
         }
-      }, 120);
-    } catch (err) {
-      setQuitting(false);
-      const fallback = tr ? tr('退出后台服务失败', 'Failed to stop local desktop server') : '退出后台服务失败';
-      onErrorToast?.(err instanceof Error ? err.message : fallback);
-    }
-  }, [quitting, hasQuit, onErrorToast, tr]);
+        setConfirmQuitOpen(false);
+        setConfirmQuitBusyWarning('');
+        const fallback = tr ? tr('退出后台服务失败', 'Failed to stop local desktop server') : '退出后台服务失败';
+        onErrorToast?.(err instanceof Error ? err.message : fallback);
+      }
+    },
+    [quitting, hasQuit, onErrorToast, tr],
+  );
 
   return {
     desktopApp,
     setDesktopApp,
     quitting,
     hasQuit,
-    quitDesktopApp,
+    confirmQuitOpen,
+    confirmQuitBusyWarning,
+    requestQuitDesktopApp,
+    cancelQuitDesktopApp,
+    confirmQuitDesktopApp,
   };
 }

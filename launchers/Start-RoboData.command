@@ -33,6 +33,7 @@ fi
 echo "[2/2] Installing / updating RoboData Studio in an isolated environment..."
 if ! uv tool install --python 3.12 --upgrade "robodata-workbench[all]"; then
   echo "Direct PyPI connection slow or failed; retrying via Tsinghua mirror..."
+  export UV_PYTHON_INSTALL_MIRROR="https://ghfast.top/https://github.com/astral-sh/python-build-standalone/releases/download"
   uv tool install --python 3.12 --upgrade --default-index https://pypi.tuna.tsinghua.edu.cn/simple "robodata-workbench[all]"
 fi
 

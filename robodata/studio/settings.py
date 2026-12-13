@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -402,7 +403,16 @@ def _apply_settings_patch(merged: dict[str, Any], patch: dict[str, Any]) -> tupl
             merged[key] = bool(patch[key])
     if patch.get("default_export_dir") is not None:
         raw_dir = str(patch["default_export_dir"]).strip()
-        merged["default_export_dir"] = str(normalize_user_path(raw_dir)) if raw_dir else ""
+        if raw_dir:
+            reject_unc_path(raw_dir)
+            p = normalize_user_path(raw_dir)
+            if is_unc_or_device_path(str(p)):
+                raise ValueError("出于安全原因，禁止访问 UNC 网络共享或设备路径")
+            if p.exists() and not p.is_dir():
+                raise ValueError(f"默认导出目录不能是普通文件：{p}")
+            merged["default_export_dir"] = str(p)
+        else:
+            merged["default_export_dir"] = ""
     ep_patched = False
     if patch.get("hf_endpoint") is not None:
         merged["hf_endpoint"] = _validate_hf_endpoint(str(patch["hf_endpoint"]))
@@ -477,8 +487,11 @@ def resolve_default_export_root(settings: dict[str, Any] | None = None) -> str:
     custom = str(cfg.get("default_export_dir") or "").strip()
     if custom:
         try:
-            return str(normalize_user_path(custom))
-        except ValueError:
+            reject_unc_path(custom)
+            p = normalize_user_path(custom)
+            if not is_unc_or_device_path(str(p)) and not (p.exists() and not p.is_dir()):
+                return str(p)
+        except (ValueError, OSError):
             pass
     return str((runtime_home() / "exports").resolve())
 
@@ -525,7 +538,7 @@ def inspect_hardware_profile() -> dict[str, Any]:
 
 
 def open_local_folder(path: str) -> dict[str, Any]:
-    """Open an existing local directory in OS file explorer (strictly local desktop loopback only)."""
+    """Open an existing local directory (or parent of a file) in OS file explorer (loopback desktop only)."""
     host = os.getenv("ROBODATA_WEB_HOST", "127.0.0.1").strip()
     if not is_loopback_host(host) or is_headless_or_ssh():
         raise PermissionError("远程监听或无头 SSH 模式下禁止打开服务端本地文件管理器")
@@ -533,51 +546,34 @@ def open_local_folder(path: str) -> dict[str, Any]:
     target = normalize_user_path(raw_text)
     if is_unc_or_device_path(str(target)) or str(target.drive).startswith("\\\\"):
         raise ValueError("出于安全原因，禁止打开 UNC 网络共享路径")
-    if not target.is_dir():
-        raise FileNotFoundError(f"目录不存在：{target}")
+    if not target.exists():
+        raise FileNotFoundError(f"路径不存在：{target}")
+    open_target = target.parent if target.is_file() else target
+    if not open_target.is_dir():
+        raise FileNotFoundError(f"目录不存在：{open_target}")
     if os.getenv("ROBODATA_NO_OS_OPEN", "").strip().lower() in {"1", "true", "yes"}:
-        return {"ok": True, "path": str(target), "dry_run": True}
-    if sys.platform == "win32":
-        from .desktop_window import open_windows_folder_foreground
+        return {"ok": True, "path": str(open_target), "dry_run": True}
+    from .desktop_window import _sanitized_desktop_env, open_windows_folder_foreground
 
-        open_windows_folder_foreground(target)
+    if sys.platform == "win32":
+        open_windows_folder_foreground(open_target)
     else:
-        safe_env = {
-            k: v for k, v in os.environ.items()
-            if k not in {"HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "VLM_API_KEY", "OPENAI_API_KEY"}
-        }
-        cmd = ["open", str(target)] if sys.platform == "darwin" else ["xdg-open", str(target)]
+        cmd_bin = "open" if sys.platform == "darwin" else "xdg-open"
+        if shutil.which(cmd_bin) is None:
+            raise RuntimeError(f"系统未安装文件管理器打开工具：{cmd_bin}")
         subprocess.Popen(
-            cmd,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
-            env=safe_env,
+            [cmd_bin, str(open_target)],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            start_new_session=True, env=_sanitized_desktop_env(),
         )
-    return {"ok": True, "path": str(target), "dry_run": False}
+    return {"ok": True, "path": str(open_target), "dry_run": False}
 
 
 __all__ = [
-    "DEFAULT_SETTINGS",
-    "VALID_ACCEL_MODES",
-    "VALID_IDLE_SENSITIVITIES",
-    "VALID_INSPECT_PROFILES",
-    "VALID_UI_MODES",
-    "VALID_VIDEO_PRESETS",
-    "clear_ephemeral_caches",
-    "effective_video_preset",
-    "inspect_cache_usage",
-    "inspect_hardware_profile",
-    "is_public_global_ip",
-    "load_settings",
-    "normalize_accel_mode",
-    "open_local_folder",
-    "public_settings",
-    "resolve_default_export_root",
-    "settings_file_path",
-    "update_settings",
-    "validate_vlm_base_url",
-    "verify_resolved_vlm_host",
+    "DEFAULT_SETTINGS", "VALID_ACCEL_MODES", "VALID_IDLE_SENSITIVITIES", "VALID_INSPECT_PROFILES",
+    "VALID_UI_MODES", "VALID_VIDEO_PRESETS", "clear_ephemeral_caches", "effective_video_preset",
+    "inspect_cache_usage", "inspect_hardware_profile", "is_public_global_ip", "load_settings",
+    "normalize_accel_mode", "open_local_folder", "public_settings", "resolve_default_export_root",
+    "settings_file_path", "update_settings", "validate_vlm_base_url", "verify_resolved_vlm_host",
     "write_export_html_report",
 ]

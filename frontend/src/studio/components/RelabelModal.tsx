@@ -76,61 +76,68 @@ export function RelabelModal({ open, onOpenChange, keptCount, onApply }: Relabel
         </DialogHeader>
 
         <div className="mb-3 grid grid-cols-2 gap-2">
-          <Button variant={mode === 'set' ? 'default' : 'secondary'} size="sm" onClick={() => setMode('set')}>
+          <Button type="button" variant={mode === 'set' ? 'default' : 'secondary'} size="sm" onClick={() => { setMode('set'); setError(''); }}>
             {t('统一设为新指令', 'Set Unified Instruction')}
           </Button>
-          <Button variant={mode === 'replace' ? 'default' : 'secondary'} size="sm" onClick={() => setMode('replace')}>
+          <Button type="button" variant={mode === 'replace' ? 'default' : 'secondary'} size="sm" onClick={() => { setMode('replace'); setError(''); }}>
             {t('查找并替换错别字', 'Find & Replace Text')}
           </Button>
         </div>
 
-        {mode === 'set' ? (
-          <div className="mb-4 space-y-1.5">
-            <label className="text-xs text-[var(--fg-secondary)]">
-              {t('新的任务指令（应用到所有未剔除轨迹）', 'New Task Instruction (applied to all kept episodes)')}
-            </label>
-            <Input
-              value={taskText}
-              onChange={(e) => setTaskText(e.target.value)}
-              placeholder={t('例如：pick up the red mug and place it on the tray', 'e.g. pick up the red mug and place it on the tray')}
-            />
-          </div>
-        ) : (
-          <div className="mb-4 space-y-2.5">
-            <div className="space-y-1">
-              <label className="text-xs text-[var(--fg-secondary)]">{t('查找旧词', 'Find Text')}</label>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!busy && keptCount > 0) void handleSubmit();
+          }}
+        >
+          {mode === 'set' ? (
+            <div className="mb-4 space-y-1.5">
+              <label className="text-xs text-[var(--fg-secondary)]">
+                {t('新的任务指令（应用到所有未剔除轨迹）', 'New Task Instruction (applied to all kept episodes)')}
+              </label>
               <Input
-                value={findText}
-                onChange={(e) => setFindText(e.target.value)}
-                placeholder={t('例如：Robot Demonstration', 'e.g. Robot Demonstration')}
+                value={taskText}
+                onChange={(e) => setTaskText(e.target.value)}
+                placeholder={t('例如：pick up the red mug and place it on the tray', 'e.g. pick up the red mug and place it on the tray')}
               />
             </div>
-            <div className="space-y-1">
-              <label className="text-xs text-[var(--fg-secondary)]">{t('替换为', 'Replace With')}</label>
-              <Input
-                value={replaceText}
-                onChange={(e) => setReplaceText(e.target.value)}
-                placeholder={t('例如：pick cube into bin', 'e.g. pick cube into bin')}
-              />
+          ) : (
+            <div className="mb-4 space-y-2.5">
+              <div className="space-y-1">
+                <label className="text-xs text-[var(--fg-secondary)]">{t('查找旧词', 'Find Text')}</label>
+                <Input
+                  value={findText}
+                  onChange={(e) => setFindText(e.target.value)}
+                  placeholder={t('例如：Robot Demonstration', 'e.g. Robot Demonstration')}
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs text-[var(--fg-secondary)]">{t('替换为', 'Replace With')}</label>
+                <Input
+                  value={replaceText}
+                  onChange={(e) => setReplaceText(e.target.value)}
+                  placeholder={t('例如：pick cube into bin', 'e.g. pick cube into bin')}
+                />
+              </div>
             </div>
-          </div>
-        )}
+          )}
 
-        {error && (
-          <div className="mb-3 rounded-md border border-[var(--danger)]/35 bg-[var(--danger-soft)] px-3 py-2 text-xs text-[var(--danger)]">
-            {error}
-          </div>
-        )}
+          {error && (
+            <div className="mb-3 rounded-md border border-[var(--danger)]/35 bg-[var(--danger-soft)] px-3 py-2 text-xs text-[var(--danger)]">
+              {error}
+            </div>
+          )}
 
-        <div className="flex justify-end gap-2">
-          <Button variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
-            {t('取消', 'Cancel')}
-          </Button>
-          <Button variant="default" size="sm" disabled={busy} onClick={() => void handleSubmit()}>
-            {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-            <span>{t('应用批量改指令', 'Apply Batch Relabel')}</span>
-          </Button>
-        </div>
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
+              {t('取消', 'Cancel')}
+            </Button>
+            <Button type="submit" variant="default" size="sm" disabled={busy || keptCount === 0}>
+              {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              <span>{t('应用批量改指令', 'Apply Batch Relabel')}</span>
+            </Button>
+          </div>
+        </form>
       </DialogContent>
     </Dialog>
   );

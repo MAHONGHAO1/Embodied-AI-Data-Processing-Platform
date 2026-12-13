@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { studioApi } from './studio/api';
-import { I18nProvider, useI18n } from './studio/i18n';
+import { I18nProvider, safeGetStorage, safeRemoveStorage, safeSetStorage, useI18n } from './studio/i18n';
 import { DesktopStoppedOverlay } from './studio/components/DesktopStoppedOverlay';
 import { ProWorkbenchShell } from './studio/components/ProWorkbenchShell';
 import { StudioGlobalNoticeBar } from './studio/components/RecipeHandoffPopover';
@@ -21,7 +21,7 @@ import {
   type StudioUiMode,
   type WizardStep,
 } from './studio/quality';
-import type { FormatProbe, StudioSettings } from './studio/types';
+import type { ExportResponse, FormatProbe, StudioSettings } from './studio/types';
 import { useCurationSession } from './studio/useCurationSession';
 import { useDesktopLifecycle } from './studio/useDesktopLifecycle';
 import { useStudioBootstrap } from './studio/useRecipeHandoff';
@@ -48,15 +48,13 @@ function StudioWorkbench() {
   langRef.current = lang;
   const tr = useCallback((zh: string, en: string) => (langRef.current === 'en' ? en : zh), []);
 
-  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
-    const saved = window.localStorage.getItem('robodata-studio-theme');
-    return saved === 'dark' ? 'dark' : 'light';
-  });
-  const [uiMode, setUiMode] = useState<StudioUiMode>(() => {
-    const saved = window.localStorage.getItem('robodata-studio-ui-mode');
-    return saved === 'pro' ? 'pro' : 'simple';
-  });
-  const hadSavedUiModeRef = useRef(Boolean(window.localStorage.getItem('robodata-studio-ui-mode')));
+  const [theme, setTheme] = useState<'dark' | 'light'>(() =>
+    safeGetStorage('robodata-studio-theme') === 'dark' ? 'dark' : 'light',
+  );
+  const [uiMode, setUiMode] = useState<StudioUiMode>(() =>
+    safeGetStorage('robodata-studio-ui-mode') === 'pro' ? 'pro' : 'simple',
+  );
+  const hadSavedUiModeRef = useRef(Boolean(safeGetStorage('robodata-studio-ui-mode')));
   const [wizardStep, setWizardStep] = useState<WizardStep>(1);
   const [reviewSubView, setReviewSubView] = useState<'overview' | 'video'>('overview');
   const [reviewPreset, setReviewPreset] = useState<ReviewPresetFilter>('issues');
@@ -78,23 +76,27 @@ function StudioWorkbench() {
   const [conflictDismissedFor, setConflictDismissedFor] = useState<string | null>(null);
   const [globalSettings, setGlobalSettings] = useState<StudioSettings | null>(null);
   const [defaultExportRoot, setDefaultExportRoot] = useState<string>('~/.cache/robodata/exports');
-  const [appVersion, setAppVersion] = useState<string>('2.4.2');
+  const [appVersion, setAppVersion] = useState<string>('');
   const [browseEnabled, setBrowseEnabled] = useState<boolean>(true);
   const [osFamily, setOsFamily] = useState<'windows' | 'macos' | 'linux'>('linux');
   const [toast, setToast] = useState<string>('');
+  const [simpleExporting, setSimpleExporting] = useState<boolean>(false);
+  const [proExporting, setProExporting] = useState<boolean>(false);
+  const [merging, setMerging] = useState<boolean>(false);
+  const isExporting = simpleExporting || proExporting;
 
   const openMergeModal = useCallback(() => { setMergeMounted(true); setMergeModal(true); }, []);
   const openBatchModal = useCallback(() => { setBatchMounted(true); setBatchModal(true); }, []);
 
   const switchUiMode = useCallback((next: StudioUiMode) => {
     setUiMode(next);
-    window.localStorage.setItem('robodata-studio-ui-mode', next);
+    safeSetStorage('robodata-studio-ui-mode', next);
     hadSavedUiModeRef.current = true;
   }, []);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
-    window.localStorage.setItem('robodata-studio-theme', theme);
+    safeSetStorage('robodata-studio-theme', theme);
   }, [theme]);
 
   const showToast = useCallback((msg: string) => setToast(msg), []);
@@ -106,40 +108,26 @@ function StudioWorkbench() {
   }, [toast]);
 
   const onNeedsMapping = useCallback((path: string, probe: FormatProbe) => {
-    setPendingMappingPath(path);
-    setPendingProbe(probe);
-    setOpenModal(false);
-    setMappingModal(true);
+    setPendingMappingPath(path); setPendingProbe(probe); setOpenModal(false); setMappingModal(true);
   }, []);
 
   const onDatasetOpened = useCallback(() => { setOpenModal(false); setMappingModal(false); }, []);
   const desktop = useDesktopLifecycle(showToast, tr);
 
-  const cur = useCurationSession({
-    tr,
-    showToast,
-    setWizardStep,
-    setReviewSubView,
-    onNeedsMapping,
-    onDatasetOpened,
-  });
+  const cur = useCurationSession({ tr, showToast, setWizardStep, setReviewSubView, onNeedsMapping, onDatasetOpened });
 
   const { session, episodeDetail } = cur;
+  const sessionIdRef = useRef<string | null>(null);
+  sessionIdRef.current = session?.session_id ?? null;
+  const hasBusyJob = isExporting || merging || cur.opening;
 
   useStudioBootstrap({
-    handleOpenDataset: cur.handleOpenDataset,
-    hadSavedUiModeRef,
-    setDefaultExportRoot,
-    setAppVersion,
-    setBrowseEnabled,
-    setDesktopApp: desktop.setDesktopApp,
-    setOsFamily,
-    setGlobalSettings,
-    setUiMode,
+    handleOpenDataset: cur.handleOpenDataset, hadSavedUiModeRef, setDefaultExportRoot, setAppVersion,
+    setBrowseEnabled, setDesktopApp: desktop.setDesktopApp, setOsFamily, setGlobalSettings, setUiMode,
   });
 
   useStudioShortcuts({
-    enabled: Boolean(session && !desktop.hasQuit && !openModal && !exportModal && !mappingModal && !mergeModal && !batchModal && !catalogModal && !vlmModal && !relabelModal && !settingsModal),
+    enabled: Boolean(session && !desktop.hasQuit && !desktop.confirmQuitOpen && !openModal && !exportModal && !mappingModal && !mergeModal && !batchModal && !catalogModal && !vlmModal && !relabelModal && !settingsModal),
     uiMode,
     wizardStep,
     reviewSubView,
@@ -158,13 +146,7 @@ function StudioWorkbench() {
     onSetDecision: cur.handleSetDecision,
   });
 
-  const seekAndPause = useCallback(
-    (f: number) => {
-      cur.setPlaying(false);
-      cur.setCurrentFrame(f);
-    },
-    [cur.setPlaying, cur.setCurrentFrame],
-  );
+  const seekAndPause = useCallback((f: number) => { cur.setPlaying(false); cur.setCurrentFrame(f); }, [cur.setPlaying, cur.setCurrentFrame]);
 
   const editMappingHandler =
     session?.media_kind === 'frames'
@@ -189,6 +171,19 @@ function StudioWorkbench() {
       showToast(err instanceof Error ? err.message : tr('关闭自定义规矩失败', 'Failed to disable custom rules'));
     }
   }, [globalSettings, cur.refreshSessionSnapshot, showToast, tr]);
+
+  const handleExportComplete = useCallback(
+    (res: ExportResponse, sourceSid: string) => {
+      if (sessionIdRef.current === sourceSid) cur.setLastExportResult(res);
+      showToast(tr(`导出成功！已生成 ${res.episodes_exported} 条干净数据`, `Export complete: ${res.episodes_exported} clean episodes`));
+      if (globalSettings?.auto_open_export_folder && res?.output_dir) {
+        void studioApi.openFolder(res.output_dir).catch((err) => {
+          showToast(err instanceof Error ? err.message : tr('自动打开导出目录失败', 'Failed to auto-open export folder'));
+        });
+      }
+    },
+    [cur.setLastExportResult, globalSettings?.auto_open_export_folder, showToast, tr],
+  );
 
   const openSettingsModal = useCallback((tab: SettingsTab = 'general') => {
     setSettingsInitialTab(tab);
@@ -228,12 +223,14 @@ function StudioWorkbench() {
           hasExported={Boolean(cur.lastExportResult)}
           theme={theme}
           onStepChange={(next) => {
+            if (isExporting) return;
             cur.setPlaying(false);
             setWizardStep(next);
             if (next === 2) setReviewSubView('overview');
           }}
           onToggleTheme={() => setTheme((th) => (th === 'dark' ? 'light' : 'dark'))}
           onSwitchToPro={() => {
+            if (isExporting) return;
             cur.setPlaying(false);
             switchUiMode('pro');
           }}
@@ -247,7 +244,8 @@ function StudioWorkbench() {
           onDownloadRecipe={cur.handleDownloadRecipe}
           desktopApp={desktop.desktopApp}
           quittingDesktop={desktop.quitting}
-          onQuitDesktopApp={() => void desktop.quitDesktopApp()}
+          exporting={isExporting}
+          onQuitDesktopApp={() => desktop.requestQuitDesktopApp(hasBusyJob)}
         />
       ) : (
         <TopBar
@@ -278,9 +276,10 @@ function StudioWorkbench() {
           onSaveSidecar={cur.handleSaveRecipeSidecar}
           onImportRecipe={cur.handleImportRecipe}
           onDownloadRecipe={cur.handleDownloadRecipe}
+          onRetryDeepScan={cur.refreshSessionSnapshot}
           desktopApp={desktop.desktopApp}
           quittingDesktop={desktop.quitting}
-          onQuitDesktopApp={() => void desktop.quitDesktopApp()}
+          onQuitDesktopApp={() => desktop.requestQuitDesktopApp(hasBusyJob)}
         />
       )}
 
@@ -335,6 +334,7 @@ function StudioWorkbench() {
                 onAutoClean={cur.handleAutoClean}
                 onDropDuplicates={cur.handleDropDuplicates}
                 onAlignTailMismatches={async () => { await cur.handleAlignTailMismatches(); }}
+                onRetryDeepScan={cur.refreshSessionSnapshot}
                 onResetAll={() => void cur.handleBatchAction('reset_all')}
                 onUndo={cur.handleUndo}
                 onOpenVideoReview={handleOpenVideoReview}
@@ -385,10 +385,7 @@ function StudioWorkbench() {
               onSelectEpisode={cur.selectEpisode}
               onPrefetchEpisode={cur.prefetchEpisode}
               onFrameChange={cur.setCurrentFrame}
-              onSeekFrame={(f) => {
-                cur.setPlaying(false);
-                cur.setCurrentFrame(f);
-              }}
+              onSeekFrame={seekAndPause}
               onTogglePlay={() => cur.setPlaying((p) => !p)}
               onPlaybackRateChange={cur.setPlaybackRate}
               onTaskChange={cur.handleTaskOverrideChange}
@@ -410,13 +407,14 @@ function StudioWorkbench() {
               browseEnabled={browseEnabled}
               globalSettings={globalSettings}
               exportResult={cur.lastExportResult}
+              opening={cur.opening}
+              busyBatch={cur.busyBatch}
+              onExportingChange={setSimpleExporting}
+              onNotify={showToast}
               onExport={async (payload) => {
-                const res = await studioApi.exportDataset(session.session_id, payload);
-                cur.setLastExportResult(res);
-                showToast(tr(`导出成功！已生成 ${res.episodes_exported} 条干净数据`, `Export complete: ${res.episodes_exported} clean episodes`));
-                if (globalSettings?.auto_open_export_folder) {
-                  void studioApi.openFolder(res.output_dir).catch(() => {});
-                }
+                const targetSid = session.session_id;
+                const res = await studioApi.exportDataset(targetSid, payload);
+                handleExportComplete(res, targetSid);
                 return res;
               }}
               onAlignTailMismatches={cur.handleAlignTailMismatches}
@@ -455,10 +453,7 @@ function StudioWorkbench() {
             onTaskChange={cur.handleTaskOverrideChange}
             onSplitSubtask={cur.handleSplitSubtaskAtPlayhead}
             onFrameChange={cur.setCurrentFrame}
-            onSeekFrame={(f) => {
-              cur.setPlaying(false);
-              cur.setCurrentFrame(f);
-            }}
+            onSeekFrame={seekAndPause}
             onTogglePlay={() => cur.setPlaying((p) => !p)}
             onPlaybackRateChange={cur.setPlaybackRate}
             onSetDecision={(d) => cur.handleSetDecision(d, false)}
@@ -509,6 +504,7 @@ function StudioWorkbench() {
         settingsModal={settingsModal}
         settingsInitialTab={settingsInitialTab}
         setSettingsModal={setSettingsModal}
+        onOpenSettingsTab={openSettingsModal}
         relabelModal={relabelModal}
         setRelabelModal={setRelabelModal}
         vlmModal={vlmModal}
@@ -524,32 +520,21 @@ function StudioWorkbench() {
         onToggleTheme={() => setTheme((th) => (th === 'dark' ? 'light' : 'dark'))}
         onOpenDataset={cur.handleOpenDataset}
         onBatchRelabel={cur.handleBatchRelabel}
-        onExportComplete={(res) => {
-          cur.setLastExportResult(res);
-          showToast(tr(`导出成功！已生成 ${res.episodes_exported} 条干净数据`, `Export complete: ${res.episodes_exported} clean episodes`));
-          if (globalSettings?.auto_open_export_folder && res?.output_dir) {
-            void studioApi.openFolder(res.output_dir).catch((err) => {
-              console.warn('[Studio] Auto-open export folder failed:', err);
-            });
-          }
-        }}
-        onSettingsSaved={(res) => {
+        onExportComplete={handleExportComplete}
+        onExportingChange={setProExporting}
+        onMergingChange={setMerging}
+        onSettingsSaved={(res, opts) => {
           const prevDefaultMode = globalSettings?.default_ui_mode;
           setGlobalSettings(res.settings);
-          if (res.settings.effective_export_root) {
-            setDefaultExportRoot(res.settings.effective_export_root);
-          }
+          if (res.settings.effective_export_root) setDefaultExportRoot(res.settings.effective_export_root);
           if (res.settings.default_ui_mode && res.settings.default_ui_mode !== prevDefaultMode) {
-            window.localStorage.removeItem('robodata-studio-ui-mode');
+            safeRemoveStorage('robodata-studio-ui-mode');
             hadSavedUiModeRef.current = false;
             setUiMode(res.settings.default_ui_mode);
           }
           void cur.refreshSessionSnapshot().then((ok) => {
-            showToast(
-              ok
-                ? tr('全局设置已保存', 'Global settings saved')
-                : tr('全局设置已保存（刷新当前数据集失败）', 'Global settings saved (failed to refresh session)'),
-            );
+            if (opts?.silent) return;
+            showToast(ok ? tr('全局设置已保存', 'Global settings saved') : tr('全局设置已保存（刷新当前数据集失败）', 'Global settings saved (failed to refresh session)'));
           });
         }}
         onJumpToEpisodeFrame={(epIdx, frameIdx) => {
@@ -566,7 +551,14 @@ function StudioWorkbench() {
           showToast(tr(`已将 ${segs.length} 段子任务应用到轨迹 #${epIdx}（可 Ctrl+Z 撤销）`, `Applied ${segs.length} segments to ep #${epIdx} (Ctrl+Z to undo)`));
         }}
       />
-      <DesktopStoppedOverlay visible={desktop.hasQuit} />
+      <DesktopStoppedOverlay
+        visible={desktop.hasQuit}
+        confirmOpen={desktop.confirmQuitOpen}
+        busyWarning={desktop.confirmQuitBusyWarning}
+        quitting={desktop.quitting}
+        onCancelQuit={desktop.cancelQuitDesktopApp}
+        onConfirmQuit={(force) => void desktop.confirmQuitDesktopApp(force)}
+      />
     </div>
   );
 }

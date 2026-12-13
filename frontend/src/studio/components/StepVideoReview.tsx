@@ -89,11 +89,12 @@ export function StepVideoReview({
   filteredEpisodesRef,
 }: StepVideoReviewProps) {
   const { lang, t } = useI18n();
-  const [scanningVisual, setScanningVisual] = useState(false);
+  const [scanningEp, setScanningEp] = useState<number | null>(null);
   const [filterMode, setFilterMode] = useState<'issues' | 'all'>(
     initialFilter === 'all' || initialFilter === 'good' ? 'all' : 'issues',
   );
   const scrollParentRef = useRef<HTMLDivElement>(null);
+  const scanningVisual = episodeDetail ? scanningEp === episodeDetail.episode_index : false;
 
   const issueEpisodes = useMemo(
     () =>
@@ -224,10 +225,11 @@ export function StepVideoReview({
       <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)] px-3 py-2 lg:hidden">
         <button
           type="button"
+          disabled={issueEpisodes.length === 0}
           onClick={() => setFilterMode((m) => (m === 'issues' ? 'all' : 'issues'))}
-          className="shrink-0 rounded-md border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2 py-1 text-[11px] font-medium text-[var(--fg-primary)] cursor-pointer"
+          className="shrink-0 rounded-md border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2 py-1 text-[11px] font-medium text-[var(--fg-primary)] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
         >
-          {filterMode === 'issues'
+          {filterMode === 'issues' && issueEpisodes.length > 0
             ? t(`异常(${issueEpisodes.length})`, `Issues(${issueEpisodes.length})`)
             : t(`全部(${session.episodes.length})`, `All(${session.episodes.length})`)}
         </button>
@@ -274,10 +276,12 @@ export function StepVideoReview({
             <div className="grid grid-cols-2 gap-1 rounded-lg bg-[var(--bg-muted)] p-0.5 text-xs">
               <button
                 type="button"
+                disabled={issueEpisodes.length === 0}
                 onClick={() => setFilterMode('issues')}
                 className={cn(
-                  'rounded-md py-1 font-medium transition-colors cursor-pointer',
-                  filterMode === 'issues'
+                  'rounded-md py-1 font-medium transition-colors',
+                  issueEpisodes.length === 0 ? 'opacity-45 cursor-not-allowed' : 'cursor-pointer',
+                  filterMode === 'issues' && issueEpisodes.length > 0
                     ? 'bg-[var(--bg-panel)] text-[var(--fg-primary)] shadow-2xs'
                     : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]',
                 )}
@@ -289,7 +293,7 @@ export function StepVideoReview({
                 onClick={() => setFilterMode('all')}
                 className={cn(
                   'rounded-md py-1 font-medium transition-colors cursor-pointer',
-                  filterMode === 'all'
+                  filterMode === 'all' || issueEpisodes.length === 0
                     ? 'bg-[var(--bg-panel)] text-[var(--fg-primary)] shadow-2xs'
                     : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]',
                 )}
@@ -420,8 +424,11 @@ export function StepVideoReview({
                       size="xs"
                       disabled={scanningVisual}
                       onClick={() => {
-                        setScanningVisual(true);
-                        void onDeepVisualScan(episodeDetail.episode_index).finally(() => setScanningVisual(false));
+                        const epIdx = episodeDetail.episode_index;
+                        setScanningEp(epIdx);
+                        void onDeepVisualScan(epIdx).finally(() =>
+                          setScanningEp((cur) => (cur === epIdx ? null : cur)),
+                        );
                       }}
                     >
                       {scanningVisual ? <Loader2 className="h-3 w-3 animate-spin" /> : <Eye className="h-3 w-3" />}
@@ -509,7 +516,10 @@ export function StepVideoReview({
                 <Button
                   variant={curDecision === 'keep' ? 'success' : 'outline'}
                   size="lg"
-                  onClick={() => onSetDecision(curDecision === 'keep' ? 'unreviewed' : 'keep', true)}
+                  onClick={() => {
+                    const next = curDecision === 'keep' ? 'unreviewed' : 'keep';
+                    onSetDecision(next, next === 'keep');
+                  }}
                   className="h-11 font-semibold"
                 >
                   <Check className="h-4 w-4" />
@@ -536,7 +546,10 @@ export function StepVideoReview({
                 <Button
                   variant={curDecision === 'drop' ? 'danger' : 'outline'}
                   size="lg"
-                  onClick={() => onSetDecision(curDecision === 'drop' ? 'unreviewed' : 'drop', true)}
+                  onClick={() => {
+                    const next = curDecision === 'drop' ? 'unreviewed' : 'drop';
+                    onSetDecision(next, next === 'drop');
+                  }}
                   className="h-11 font-semibold"
                 >
                   <Trash2 className="h-4 w-4" />

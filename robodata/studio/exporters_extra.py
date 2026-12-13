@@ -569,7 +569,7 @@ def export_dataset_multiformat(
             write_export_html_report(
                 target, effective_mode=f"physical:{fmt}", accel_label=accel_summary["label_zh"],
                 elapsed_ms=elapsed_ms, exported_episodes=len(new_episode_rows),
-                global_frame=global_frame, summary=summary, ts_verify=ts_verify,
+                global_frame=global_frame, summary=summary, ts_verify=ts_verify, skipped_short=skipped_short,
             )
         _emit("done", eps_done=total_steps, frames_done=global_frame, detail="done", force=True)
     except BaseException:

@@ -142,12 +142,14 @@ describe('RoboData v2.4.2 Chromeless Desktop App Lifecycle & Bilingual Quit UI',
     expect(beaconSpy).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(heartbeats.some((h) => h.event === 'closing')).toBe(true));
 
-    // 5. First Quit attempt fails -> recovers button state; second click succeeds and locks hotkeys
+    // 5. First Quit attempt opens confirm dialog -> fails 503 -> recovers; second confirm succeeds and locks hotkeys
     fireEvent.click(quitBtnEn);
+    fireEvent.click(await screen.findByTestId('confirm-quit-btn'));
     await waitFor(() => expect(shutdownAttempts).toBe(1));
     await waitFor(() => expect(quitBtnEn.hasAttribute('disabled')).toBe(false));
 
     fireEvent.click(quitBtnEn);
+    fireEvent.click(await screen.findByTestId('confirm-quit-btn'));
     await waitFor(() => expect(shutdownAttempts).toBe(2));
     expect(await screen.findByText('RoboData Workbench Stopped Safely')).toBeTruthy();
 

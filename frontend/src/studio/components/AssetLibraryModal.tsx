@@ -43,6 +43,7 @@ export function AssetLibraryModal({
   const [browseOpen, setBrowseOpen] = useState(false);
   const [editingTagAssetId, setEditingTagAssetId] = useState<string | null>(null);
   const [newTagText, setNewTagText] = useState('');
+  const [mutatingAssetId, setMutatingAssetId] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const reqSeqRef = useRef(0);
@@ -117,6 +118,8 @@ export function AssetLibraryModal({
   };
 
   const handleUpdateTags = async (asset: CatalogAsset, nextTags: string[]) => {
+    if (mutatingAssetId) return;
+    setMutatingAssetId(asset.asset_id);
     setError('');
     try {
       const updated = await studioApi.updateCatalogTags(asset.asset_id, nextTags);
@@ -129,15 +132,22 @@ export function AssetLibraryModal({
       setNewTagText('');
     } catch (err) {
       setError(err instanceof Error ? err.message : t('更新标签失败', 'Failed to update tags'));
+    } finally {
+      setMutatingAssetId(null);
     }
   };
 
   const handleRemove = async (assetId: string) => {
+    if (mutatingAssetId) return;
+    setMutatingAssetId(assetId);
+    setError('');
     try {
       await studioApi.deleteCatalogAsset(assetId);
       await refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : t('移除索引失败', 'Remove failed'));
+    } finally {
+      setMutatingAssetId(null);
     }
   };
 
@@ -310,9 +320,10 @@ export function AssetLibraryModal({
                             <span>#{tg}</span>
                             <button
                               type="button"
+                              disabled={mutatingAssetId === asset.asset_id}
                               aria-label={t(`删除标签 ${tg}`, `Remove tag ${tg}`)}
                               onClick={() => void handleUpdateTags(asset, asset.tags.filter((x) => x !== tg))}
-                              className="text-[var(--fg-muted)] hover:text-[var(--danger)] cursor-pointer"
+                              className="text-[var(--fg-muted)] hover:text-[var(--danger)] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                             >
                               <X className="h-2.5 w-2.5" />
                             </button>
@@ -342,7 +353,7 @@ export function AssetLibraryModal({
                               autoFocus
                               className="h-5 w-24 px-1.5 text-[10px]"
                             />
-                            <Button type="submit" variant="outline" size="xs" className="h-5 px-1.5 text-[10px]">
+                            <Button type="submit" variant="outline" size="xs" disabled={mutatingAssetId === asset.asset_id} className="h-5 px-1.5 text-[10px]">
                               {t('保存', 'Add')}
                             </Button>
                           </form>
@@ -378,10 +389,15 @@ export function AssetLibraryModal({
                         type="button"
                         variant="ghost"
                         size="xs"
+                        disabled={mutatingAssetId === asset.asset_id}
                         onClick={() => void handleRemove(asset.asset_id)}
                         title={t('仅从资产索引移除（不删除磁盘文件）', 'Remove from catalog index only (files preserved)')}
                       >
-                        <Trash2 className="h-3 w-3 text-[var(--fg-muted)] hover:text-[var(--danger)]" />
+                        {mutatingAssetId === asset.asset_id ? (
+                          <Loader2 className="h-3 w-3 animate-spin text-[var(--fg-muted)]" />
+                        ) : (
+                          <Trash2 className="h-3 w-3 text-[var(--fg-muted)] hover:text-[var(--danger)]" />
+                        )}
                       </Button>
                     </div>
                   </div>

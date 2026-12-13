@@ -109,6 +109,7 @@ export function MappingModal({
           className="space-y-3.5"
           onSubmit={(e) => {
             e.preventDefault();
+            if (loading) return;
             const effStateKeys = isMultiTopicMcap ? stateKeys : stateKey ? [stateKey] : [];
             const effActionKeys = isMultiTopicMcap ? actionKeys : actionKey ? [actionKey] : effStateKeys;
             if (effStateKeys.length === 0) return;

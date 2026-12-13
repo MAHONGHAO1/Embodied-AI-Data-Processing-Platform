@@ -48,6 +48,7 @@ export function EpisodeListRail({
   const { lang, t } = useI18n();
   const [filter, setFilter] = useState<FilterMode>('all');
   const [sortMode, setSortMode] = useState<SortMode>('bad_first');
+  const [confirmResetAll, setConfirmResetAll] = useState(false);
   const scrollParentRef = useRef<HTMLDivElement>(null);
 
   const { visibleEpisodes, effByEp } = useMemo(() => {
@@ -102,9 +103,21 @@ export function EpisodeListRail({
   }, [selectedIndex, visibleEpisodes, virtualizer]);
 
   const issueCount = useMemo(
-    () => episodes.filter((e) => e.issues.some((i) => i.severity !== 'info')).length,
-    [episodes],
+    () => episodes.filter((e) => getEffectiveEpisodeStatus(e, recipe).grade !== 'good').length,
+    [episodes, recipe],
   );
+  const hasAnyEdits =
+    Object.keys(recipe.decisions || {}).length > 0 ||
+    Object.keys(recipe.trims || {}).length > 0 ||
+    Object.keys(recipe.task_overrides || {}).length > 0 ||
+    Object.keys(recipe.segments || {}).length > 0 ||
+    Object.keys(recipe.spike_repairs || {}).length > 0 ||
+    Object.keys(recipe.lag_shifts || {}).length > 0 ||
+    Object.keys(recipe.smooth_configs || {}).length > 0;
+
+  useEffect(() => {
+    if (!hasAnyEdits) setConfirmResetAll(false);
+  }, [hasAnyEdits]);
   const suggestTrimCount = useMemo(
     () => episodes.filter((e) => e.metrics.suggested_trim_in !== null && e.metrics.suggested_trim_out !== null).length,
     [episodes],
@@ -299,24 +312,44 @@ export function EpisodeListRail({
       </div>
 
       {/* Reset footer */}
-      {(Object.keys(recipe.decisions || {}).length > 0 ||
-        Object.keys(recipe.trims || {}).length > 0 ||
-        Object.keys(recipe.task_overrides || {}).length > 0 ||
-        Object.keys(recipe.segments || {}).length > 0 ||
-        Object.keys(recipe.spike_repairs || {}).length > 0 ||
-        Object.keys(recipe.lag_shifts || {}).length > 0 ||
-        Object.keys(recipe.smooth_configs || {}).length > 0) && (
-        <div className="border-t border-[var(--border-subtle)] p-2">
-          <Button
-            variant="ghost"
-            size="xs"
-            className="w-full justify-center text-[var(--fg-muted)]"
-            disabled={busyBatch}
-            onClick={() => onBatchAction('reset_all')}
-          >
-            <RotateCcw className="h-3 w-3" />
-            <span>{t('重置全部筛选与裁剪标记', 'Reset All Curation & Trim Marks')}</span>
-          </Button>
+      {hasAnyEdits && (
+        <div className="border-t border-[var(--border-subtle)] p-2 space-y-1.5">
+          {confirmResetAll ? (
+            <div role="alertdialog" aria-label={t('确认重置全部标记', 'Confirm reset all marks')} className="space-y-1.5 rounded-md border border-amber-500/40 bg-[var(--warn-soft)] p-2 text-[11px]">
+              <div className="text-[var(--fg-primary)]">
+                {t('确定清空全部筛片与裁剪标记？（不可撤销）', 'Reset all curation & trim marks? (Not undoable)')}
+              </div>
+              <div className="flex items-center justify-end gap-1.5">
+                <Button type="button" variant="outline" size="xs" onClick={() => setConfirmResetAll(false)}>
+                  {t('取消', 'Cancel')}
+                </Button>
+                <Button
+                  type="button"
+                  variant="danger"
+                  size="xs"
+                  data-testid="rail-confirm-reset-all-btn"
+                  disabled={busyBatch}
+                  onClick={() => {
+                    setConfirmResetAll(false);
+                    onBatchAction('reset_all');
+                  }}
+                >
+                  {t('确认重置', 'Confirm Reset')}
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <Button
+              variant="ghost"
+              size="xs"
+              className="w-full justify-center text-[var(--fg-muted)]"
+              disabled={busyBatch}
+              onClick={() => setConfirmResetAll(true)}
+            >
+              <RotateCcw className="h-3 w-3" />
+              <span>{t('重置全部筛选与裁剪标记', 'Reset All Curation & Trim Marks')}</span>
+            </Button>
+          )}
         </div>
       )}
     </aside>

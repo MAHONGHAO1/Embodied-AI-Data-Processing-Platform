@@ -40,8 +40,24 @@ export function useStudioBootstrap(opts: {
   useEffect(() => {
     if (bootedRef.current) return;
     bootedRef.current = true;
+
+    let openToken: string | undefined;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const rawToken = params.get('open_token')?.trim();
+      if (rawToken) {
+        openToken = rawToken;
+        params.delete('open_token');
+        const remaining = params.toString();
+        const nextUrl = `${window.location.pathname}${remaining ? `?${remaining}` : ''}${window.location.hash}`;
+        window.history.replaceState({}, '', nextUrl);
+      }
+    } catch {
+      // ignore malformed URL params
+    }
+
     studioApi
-      .health()
+      .health(openToken)
       .then((h) => {
         if (h.default_export_root && !settingsLoadedRef.current) setDefaultExportRoot(h.default_export_root);
         if (h.version) setAppVersion(h.version);

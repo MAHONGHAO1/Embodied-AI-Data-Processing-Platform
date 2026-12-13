@@ -83,12 +83,31 @@ def _merge_stage2_episode_result(
     """Merge one Stage-2 video/frame scan result into the in-memory session under lock."""
     with session._lock:
         ep = session.episodes[ep_idx]
-        base_issues = [
-            item
-            for item in ep["issues"]
-            if not item["rule"].startswith(("video_", "visual_")) and item["rule"] != "camera_blackout_or_freeze"
-        ]
-        merged_issues = base_issues + result["video_issues"]
+        keep_deep_visual = bool(ep["metrics"].get("deep_visual_scanned"))
+        if keep_deep_visual:
+            base_issues = [
+                item
+                for item in ep["issues"]
+                if not item["rule"].startswith("video_") and item["rule"] != "camera_blackout_or_freeze"
+            ]
+            incoming_issues = [
+                item for item in result["video_issues"] if not str(item.get("rule", "")).startswith("visual_")
+            ]
+            visual_metrics: dict[str, Any] = {}
+        else:
+            base_issues = [
+                item
+                for item in ep["issues"]
+                if not item["rule"].startswith(("video_", "visual_")) and item["rule"] != "camera_blackout_or_freeze"
+            ]
+            incoming_issues = list(result["video_issues"])
+            visual_metrics = {
+                "visual_blur_frames": result.get("blur_frames") or [],
+                "visual_exposure_frames": result.get("exposure_frames") or [],
+                "visual_occlusion_frames": result.get("occlusion_frames") or [],
+                "visual_sharpness_median": result.get("sharpness_median"),
+            }
+        merged_issues = base_issues + incoming_issues
         min_cam_f = result.get("min_cam_frames")
         n_rows = int(ep.get("row_count") or 0)
         has_vfc = any(it.get("rule") == "video_frame_count" for it in merged_issues)
@@ -103,10 +122,7 @@ def _merge_stage2_episode_result(
             **ep["metrics"],
             "camera_blackout_frames": result["blackout_frames"],
             "camera_freeze_runs": result["freeze_runs"],
-            "visual_blur_frames": result.get("blur_frames") or [],
-            "visual_exposure_frames": result.get("exposure_frames") or [],
-            "visual_occlusion_frames": result.get("occlusion_frames") or [],
-            "visual_sharpness_median": result.get("sharpness_median"),
+            **visual_metrics,
             **extra_min,
         }
         score, grade = compute_quality_score(merged_issues, metrics)

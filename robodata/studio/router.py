@@ -7,25 +7,27 @@ HTTP Range video streaming, and non-destructive LeRobot v3.0 export.
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime
 import json
 import os
 from pathlib import Path
 import uuid
 
 import av
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, Response, StreamingResponse
 import pyarrow as pa
 import requests
 
 from ..config import APP_VERSION, RULE_VERSION
 from ..errors import explain_error
-from .desktop_window import get_desktop_lifecycle, is_desktop_app_mode
+from .desktop_lifecycle import consume_desktop_open_token
+from .desktop_window import get_desktop_lifecycle, is_desktop_app_mode, require_loopback_desktop_control
 from .engine import NeedsMappingError, get_studio_manager
 from .formats import MissingFormatDependencyError
 from .fs import (
-    browse_directory, detect_os_family, is_loopback_host, is_remote_browse_allowed, list_recent_datasets,
+    browse_directory, detect_os_family, is_loopback_host, is_remote_browse_allowed,
+    list_recent_datasets, safe_export_stem,
 )
 from .fs_discover import discover_datasets
 from .merge import merge_lerobot_datasets, probe_merge_sources
@@ -51,7 +53,7 @@ __all__ = [
 
 
 @router.get("/health")
-def studio_health(wakeup: bool = False):
+def studio_health(wakeup: bool = False, open_token: str | None = None):
     initial_kind = os.getenv("ROBODATA_STUDIO_OPEN_KIND", "").strip() or None
     initial_target = os.getenv("ROBODATA_STUDIO_OPEN_TARGET", "").strip() or None
     bind_host = os.getenv("ROBODATA_WEB_HOST", "127.0.0.1").strip() or "127.0.0.1"
@@ -60,11 +62,11 @@ def studio_health(wakeup: bool = False):
     if wakeup and loopback:
         lifecycle.touch_wakeup()
     browse_ok = is_remote_browse_allowed()
-    safe_initial = (
-        {"kind": initial_kind, "target": (Path(initial_target).name if (initial_kind == "local" and initial_target and not browse_ok) else initial_target)}
-        if initial_kind
-        else None
-    )
+    token_open = consume_desktop_open_token(open_token) if (open_token and loopback) else None
+    if token_open is not None:
+        initial_kind, initial_target = token_open["kind"], token_open["target"]
+    target_val = Path(initial_target).name if (initial_kind == "local" and initial_target and not browse_ok) else initial_target
+    safe_initial = {"kind": initial_kind, "target": target_val} if initial_kind else None
     return {
         "ok": True,
         "version": APP_VERSION,
@@ -117,14 +119,20 @@ async def clear_studio_cache():
 
 
 @router.post("/fs/open-folder")
-async def open_studio_folder(request: OpenFolderRequest):
+async def open_studio_folder(payload: OpenFolderRequest, request: Request):
     try:
-        return await asyncio.to_thread(open_local_folder, request.path)
+        require_loopback_desktop_control(
+            origin=request.headers.get("origin"),
+            client_host=request.client.host if request.client else None,
+            sec_fetch_site=request.headers.get("sec-fetch-site"),
+            referer=request.headers.get("referer"),
+        )
+        return await asyncio.to_thread(open_local_folder, payload.path)
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=explain_error(exc)) from exc
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=explain_error(exc)) from exc
-    except (ValueError, OSError) as exc:
+    except (ValueError, OSError, RuntimeError) as exc:
         raise HTTPException(status_code=422, detail=explain_error(exc)) from exc
 
 
@@ -501,8 +509,8 @@ async def export_dataset(session_id: str, request: ExportRequest):
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
     else:
-        ts_tag = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-        stamp = f"{session.root_path.name}_curated_{ts_tag}_{uuid.uuid4().hex[:4]}"
+        ts_tag = datetime.now().strftime("%Y%m%d_%H%M%S")
+        stamp = f"{safe_export_stem(session.root_path)}_curated_{ts_tag}_{uuid.uuid4().hex[:4]}"
         out_path = (Path(resolve_default_export_root()) / stamp).resolve()
 
     try:
@@ -554,8 +562,6 @@ async def run_merge_endpoint(request: MergeRunRequest):
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    if not is_remote_browse_allowed():
-        raise HTTPException(status_code=403, detail="远程监听模式下默认禁止向服务端磁盘导出数据（可通过 --allow-remote-browse 开启）")
     if request.output_dir and request.output_dir.strip():
         try:
             out_path = _guard_local_path(request.output_dir)
@@ -564,7 +570,7 @@ async def run_merge_endpoint(request: MergeRunRequest):
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
     else:
-        ts_tag = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+        ts_tag = datetime.now().strftime("%Y%m%d_%H%M%S")
         out_path = (Path(resolve_default_export_root()) / f"merged_{ts_tag}_{uuid.uuid4().hex[:4]}").resolve()
     try:
         remaps = {int(k): v for k, v in (request.camera_remaps or {}).items()}

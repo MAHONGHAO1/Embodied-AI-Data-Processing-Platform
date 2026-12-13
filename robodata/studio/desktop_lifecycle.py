@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+import json
 import os
+from pathlib import Path
+import secrets
 import signal
 import threading
 import time
 from typing import Any, Iterator
 from urllib.parse import urlparse
 
+from ..config import runtime_home
 from .fs import is_loopback_host
 from .logging_utils import get_studio_logger
 
@@ -36,13 +40,23 @@ def cancel_active_studio_work() -> None:
     try:
         from . import engine_loaders
 
-        with engine_loaders._SHARD_POOL_LOCK:
+        with engine_loaders._POOL_LOCK:
             pool = engine_loaders._SHARD_PROC_POOL
             engine_loaders._SHARD_PROC_POOL = None
         if pool is not None:
             pool.shutdown(wait=False, cancel_futures=True)
     except (RuntimeError, AttributeError, OSError) as exc:
         logger.debug("Shutting down shard process pool skipped: %s", exc)
+
+    try:
+        from .batch_queue import get_batch_queue_manager
+
+        bq = get_batch_queue_manager()
+        for job in bq.list_jobs():
+            if job.get("status") in {"queued", "running"}:
+                bq.cancel_job(str(job["job_id"]))
+    except (RuntimeError, KeyError, AttributeError) as exc:
+        logger.debug("Cancelling active batch queue jobs skipped: %s", exc)
 
 
 class DesktopLifecycleController:
@@ -262,3 +276,83 @@ def require_loopback_desktop_control(
         ref_host = (urlparse(referer).hostname or "").strip().lower()
         if ref_host not in _ALLOWED_LOOPBACK_ORIGINS:
             raise PermissionError("禁止非本机来源引用调用本地桌面生命周期接口")
+
+
+_OPEN_TOKENS_LOCK = threading.Lock()
+_VALID_OPEN_KINDS = frozenset({"demo", "hf_repo", "local"})
+
+
+def _open_tokens_path() -> Path:
+    return runtime_home() / "desktop_open_tokens.json"
+
+
+def _load_open_tokens_unlocked(path: Path, now: float) -> dict[str, dict[str, Any]]:
+    if not path.is_file():
+        return {}
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    live: dict[str, dict[str, Any]] = {}
+    for k, v in raw.items():
+        if not isinstance(k, str) or not isinstance(v, dict):
+            continue
+        exp = float(v.get("expires_at") or 0.0)
+        kind = str(v.get("kind") or "")
+        target = str(v.get("target") or "")
+        if exp > now and kind in _VALID_OPEN_KINDS and target:
+            live[k] = {"kind": kind, "target": target, "expires_at": exp}
+    return live
+
+
+def _save_open_tokens_unlocked(path: Path, data: dict[str, dict[str, Any]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
+    tmp.replace(path)
+
+
+def issue_desktop_open_token(kind: str, target: str, *, ttl_seconds: float = 60.0) -> str:
+    """Issue a short-lived single-use local handoff token so remote web pages cannot forge `?open_*` URLs."""
+    if kind not in _VALID_OPEN_KINDS:
+        raise ValueError(f"Unsupported desktop open kind: {kind}")
+    clean_target = str(target).strip()
+    if not clean_target:
+        raise ValueError("Desktop open target cannot be empty")
+    now = time.time()
+    token = secrets.token_urlsafe(24)
+    path = _open_tokens_path()
+    with _OPEN_TOKENS_LOCK:
+        live = _load_open_tokens_unlocked(path, now)
+        if len(live) >= 16:
+            oldest = sorted(live.items(), key=lambda kv: float(kv[1].get("expires_at") or 0.0))
+            for k, _ in oldest[: len(live) - 15]:
+                live.pop(k, None)
+        live[token] = {"kind": kind, "target": clean_target, "expires_at": now + max(5.0, float(ttl_seconds))}
+        _save_open_tokens_unlocked(path, live)
+    return token
+
+
+def consume_desktop_open_token(token: str) -> dict[str, str] | None:
+    """Atomically consume a valid, unexpired local open token once and return `{kind, target}`."""
+    clean = (token or "").strip()
+    if not clean or len(clean) > 128:
+        return None
+    now = time.time()
+    path = _open_tokens_path()
+    with _OPEN_TOKENS_LOCK:
+        live = _load_open_tokens_unlocked(path, now)
+        entry = live.pop(clean, None)
+        if entry is None:
+            return None
+        try:
+            _save_open_tokens_unlocked(path, live)
+        except OSError as exc:
+            logger.debug("Persisting consumed desktop open token failed: %s", exc)
+        return {"kind": str(entry["kind"]), "target": str(entry["target"])}

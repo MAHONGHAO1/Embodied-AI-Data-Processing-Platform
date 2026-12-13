@@ -11,6 +11,33 @@ interface I18nContextValue {
 
 const STORAGE_KEY = 'robodata-studio-lang';
 
+export function safeGetStorage(key: string): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+export function safeSetStorage(key: string, value: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // ignore storage quota / restricted profile errors
+  }
+}
+
+export function safeRemoveStorage(key: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(key);
+  } catch {
+    // ignore storage errors
+  }
+}
+
 function readInitialLang(): StudioLang {
   if (typeof window === 'undefined') return 'zh';
   try {
@@ -20,7 +47,7 @@ function readInitialLang(): StudioLang {
   } catch {
     // ignore malformed search string
   }
-  const saved = window.localStorage.getItem(STORAGE_KEY);
+  const saved = safeGetStorage(STORAGE_KEY);
   if (saved === 'en' || saved === 'zh') return saved;
   const navLang = (window.navigator?.language || '').toLowerCase();
   if (navLang && !navLang.startsWith('zh')) return 'en';
@@ -38,7 +65,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   const [lang, setLangState] = useState<StudioLang>(readInitialLang);
 
   useEffect(() => {
-    window.localStorage.setItem(STORAGE_KEY, lang);
+    safeSetStorage(STORAGE_KEY, lang);
     document.documentElement.lang = lang === 'en' ? 'en' : 'zh-CN';
     document.title =
       lang === 'en'

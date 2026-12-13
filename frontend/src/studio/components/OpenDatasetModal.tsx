@@ -145,7 +145,7 @@ export function OpenDatasetModal({
               className="space-y-3"
               onSubmit={(e) => {
                 e.preventDefault();
-                if (!localPath.trim()) return;
+                if (loading || !localPath.trim()) return;
                 onOpenDataset({ kind: 'local', path: localPath.trim() });
               }}
             >
@@ -204,7 +204,7 @@ export function OpenDatasetModal({
               className="space-y-3"
               onSubmit={(e) => {
                 e.preventDefault();
-                if (!hfRepo.trim()) return;
+                if (loading || !hfRepo.trim()) return;
                 const maxN = Math.max(1, Math.min(5000, Number(maxEpisodes) || 10));
                 onOpenDataset({ kind: 'hf_repo', hf_repo: hfRepo.trim(), max_episodes: maxN });
               }}

@@ -115,6 +115,7 @@ interface SettingsCustomRulesTabProps {
   draft: StudioSettings;
   setDraft: React.Dispatch<React.SetStateAction<StudioSettings | null>>;
   featureNames?: string[];
+  onInputValidationChange?: (err: string | null) => void;
   onNotice: (msg: string) => void;
   onError: (msg: string) => void;
 }
@@ -123,6 +124,7 @@ export function SettingsCustomRulesTab({
   draft,
   setDraft,
   featureNames = [],
+  onInputValidationChange,
   onNotice,
   onError,
 }: SettingsCustomRulesTabProps) {
@@ -235,7 +237,30 @@ export function SettingsCustomRulesTab({
     }
   };
 
-  const validationError = validateCustomRulesDraft(rules, t);
+  const rawInputError = (() => {
+    if (minDurText.trim() && parseOptFloat(minDurText, 0) === null) {
+      return t('自定义规矩：最短秒数格式无效（须为 ≥0 的数字）', 'Custom Rules: min duration must be a valid number >= 0');
+    }
+    if (maxDurText.trim() && parseOptFloat(maxDurText, 0.05) === null) {
+      return t('自定义规矩：最长秒数格式无效（须为 ≥0.05 的数字）', 'Custom Rules: max duration must be a valid number >= 0.05');
+    }
+    for (const d of boundDrafts) {
+      if ((d.min.trim() && parseOptFloat(d.min) === null) || (d.max.trim() && parseOptFloat(d.max) === null)) {
+        return t('自定义规矩：关节上下限必须是有效数字', 'Custom Rules: joint min/max bounds must be valid numbers');
+      }
+    }
+    return null;
+  })();
+
+  useEffect(() => {
+    onInputValidationChange?.(rawInputError);
+  }, [rawInputError, onInputValidationChange]);
+
+  useEffect(() => () => {
+    onInputValidationChange?.(null);
+  }, [onInputValidationChange]);
+
+  const validationError = rawInputError || validateCustomRulesDraft(rules, t);
 
   return (
     <div className="space-y-4 text-xs">
@@ -286,12 +311,12 @@ export function SettingsCustomRulesTab({
               data-testid="custom-rule-min-duration"
               placeholder={t('例如 3', 'e.g. 3')}
               value={minDurText}
-              onFocus={() => {
-                editingDurRef.current = true;
-              }}
+              onFocus={() => { editingDurRef.current = true; }}
               onBlur={() => {
                 editingDurRef.current = false;
-                setMinDurText(rules.min_duration_s != null ? String(rules.min_duration_s) : '');
+                if (!minDurText.trim() || parseOptFloat(minDurText, 0) !== null) {
+                  setMinDurText(rules.min_duration_s != null ? String(rules.min_duration_s) : '');
+                }
               }}
               onChange={(e) => {
                 const raw = e.target.value;
@@ -314,12 +339,12 @@ export function SettingsCustomRulesTab({
               data-testid="custom-rule-max-duration"
               placeholder={t('例如 30', 'e.g. 30')}
               value={maxDurText}
-              onFocus={() => {
-                editingDurRef.current = true;
-              }}
+              onFocus={() => { editingDurRef.current = true; }}
               onBlur={() => {
                 editingDurRef.current = false;
-                setMaxDurText(rules.max_duration_s != null ? String(rules.max_duration_s) : '');
+                if (!maxDurText.trim() || parseOptFloat(maxDurText, 0.05) !== null) {
+                  setMaxDurText(rules.max_duration_s != null ? String(rules.max_duration_s) : '');
+                }
               }}
               onChange={(e) => {
                 const raw = e.target.value;
@@ -429,14 +454,13 @@ export function SettingsCustomRulesTab({
                     inputMode="decimal"
                     placeholder={t('下限', 'Min')}
                     value={boundDrafts[idx]?.min ?? (b.min != null ? String(b.min) : '')}
-                    onFocus={() => {
-                      editingBoundRef.current = true;
-                    }}
+                    onFocus={() => { editingBoundRef.current = true; }}
                     onBlur={() => {
                       editingBoundRef.current = false;
-                      setBoundDrafts((prev) =>
-                        prev.map((d, i) => (i === idx ? { ...d, min: b.min != null ? String(b.min) : '' } : d)),
-                      );
+                      const raw = boundDrafts[idx]?.min ?? '';
+                      if (!raw.trim() || parseOptFloat(raw) !== null) {
+                        setBoundDrafts((prev) => prev.map((d, i) => (i === idx ? { ...d, min: b.min != null ? String(b.min) : '' } : d)));
+                      }
                     }}
                     onChange={(e) => {
                       const raw = e.target.value;
@@ -459,14 +483,13 @@ export function SettingsCustomRulesTab({
                     inputMode="decimal"
                     placeholder={t('上限', 'Max')}
                     value={boundDrafts[idx]?.max ?? (b.max != null ? String(b.max) : '')}
-                    onFocus={() => {
-                      editingBoundRef.current = true;
-                    }}
+                    onFocus={() => { editingBoundRef.current = true; }}
                     onBlur={() => {
                       editingBoundRef.current = false;
-                      setBoundDrafts((prev) =>
-                        prev.map((d, i) => (i === idx ? { ...d, max: b.max != null ? String(b.max) : '' } : d)),
-                      );
+                      const raw = boundDrafts[idx]?.max ?? '';
+                      if (!raw.trim() || parseOptFloat(raw) !== null) {
+                        setBoundDrafts((prev) => prev.map((d, i) => (i === idx ? { ...d, max: b.max != null ? String(b.max) : '' } : d)));
+                      }
                     }}
                     onChange={(e) => {
                       const raw = e.target.value;
@@ -528,11 +551,12 @@ export function SettingsCustomRulesTab({
             variant="outline"
             size="xs"
             data-testid="export-custom-rules-btn"
-            onClick={() =>
+            onClick={() => {
               triggerJsonDownload('robodata_custom_rules.json', {
                 custom_rules: sanitizeCustomRulesForSave(rules) ?? rules,
-              })
-            }
+              });
+              onNotice(t('已开始下载自定义规矩文件 (.json)', 'Started downloading custom rules file (.json)'));
+            }}
             className="gap-1"
           >
             <Download className="h-3.5 w-3.5" />

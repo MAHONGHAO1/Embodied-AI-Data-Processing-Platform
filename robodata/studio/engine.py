@@ -24,37 +24,22 @@ from .engine_loaders import (
 )
 from .export_pipeline import format_export_progress, idle_export_progress
 from .formats import (
-    FRAME_NATIVE_FORMATS,
-    detect_local_format,
-    load_frame_format,
-    load_saved_mapping,
-    probe_frame_format,
-    save_mapping,
+    FRAME_NATIVE_FORMATS, detect_local_format, load_frame_format,
+    load_saved_mapping, probe_frame_format, save_mapping,
 )
 from .fs import normalize_user_path, record_recent_dataset
 from .metrics import compute_quality_score
 from .mutations import apply_batch_action, apply_curation_mutation
 from .recipe_handoff import import_recipe_into_session, resolve_recipe_on_open, save_session_sidecar_for
 from .session import (
-    NeedsMappingError,
-    StudioSession,
-    _extract_feature_names,
-    _finite_float,
-    _sort_episodes_bad_first,
-    validate_saved_mapping,
+    NeedsMappingError, StudioSession, _extract_feature_names,
+    _finite_float, _sort_episodes_bad_first, validate_saved_mapping,
 )
 from .settings import load_settings
 
 MAX_ACTIVE_SESSIONS = 4
 
-__all__ = [
-    "MAX_ACTIVE_SESSIONS",
-    "NeedsMappingError",
-    "StudioManager",
-    "StudioSession",
-    "_SCAN_POOL",
-    "get_studio_manager",
-]
+__all__ = ["MAX_ACTIVE_SESSIONS", "NeedsMappingError", "StudioManager", "StudioSession", "_SCAN_POOL", "get_studio_manager"]
 
 
 class StudioManager:
@@ -124,18 +109,23 @@ class StudioManager:
             session = self._sessions.get(session_id)
             if session is None:
                 raise KeyError(f"会话不存在或已过期：{session_id}")
+            session.last_accessed_at = time.time()
             return session
 
     def _register_session(self, session: StudioSession) -> None:
-        """Store session in RAM and evict oldest sessions beyond MAX_ACTIVE_SESSIONS (prevents RAM leak)."""
+        """Store session in RAM and evict LRU idle sessions beyond MAX_ACTIVE_SESSIONS (never evicts active exports)."""
         evicted: list[StudioSession] = []
+        session.last_accessed_at = time.time()
         with self._lock:
             self._sessions[session.session_id] = session
             while len(self._sessions) > MAX_ACTIVE_SESSIONS:
-                oldest_id = min(self._sessions, key=lambda sid: self._sessions[sid].created_at)
-                if oldest_id == session.session_id:
+                with self._progress_lock:
+                    busy = {k for k, p in self._export_progress.items() if isinstance(p, dict) and bool(p.get("active"))}
+                cands = [sid for sid in self._sessions if sid != session.session_id and sid not in busy]
+                if not cands:
                     break
-                evicted.append(self._sessions.pop(oldest_id))
+                lru_id = min(cands, key=lambda sid: self._sessions[sid].last_accessed_at)
+                evicted.append(self._sessions.pop(lru_id))
         for old in evicted:
             old._cancelled = True
             with self._progress_lock:
@@ -147,8 +137,9 @@ class StudioManager:
                 "elapsed_ms": old.deep_scan_ms or 0.0, "completed": old.deep_scan_completed,
                 "total": old.deep_scan_total, "episodes": [], "summary": {},
             })
-            old.episodes_cache.clear()
-            old._insights_cache = None
+            with old._lock:
+                old.episodes_cache.clear()
+                old._insights_cache = None
 
     def list_sessions(self) -> list[dict[str, Any]]:
         with self._lock:
@@ -222,6 +213,7 @@ class StudioManager:
         mapping: dict[str, Any] | None = None,
         force_probe: bool = False,
         start_deep_scan: bool = True,
+        ignore_sidecar: bool = False,
     ) -> StudioSession:
         """Open LeRobot v2/v3, HF Hub, HDF5, or ROS 2 MCAP with zero copying (Stage 1) + Stage 2 SSE."""
         self._set_open_progress(active=True, stage="preparing", completed=0, total=0, detail=str(path or hf_repo or "demo"))
@@ -232,14 +224,9 @@ class StudioManager:
 
             if local_fmt in FRAME_NATIVE_FORMATS:
                 session = self._open_frame_dataset(
-                    root=root,
-                    fmt=local_fmt,
-                    label=label,
-                    repo_or_path=repo_or_path,
-                    max_episodes=max_episodes,
-                    mapping=mapping,
-                    force_probe=force_probe,
-                    start_deep_scan=start_deep_scan,
+                    root=root, fmt=local_fmt, label=label, repo_or_path=repo_or_path,
+                    max_episodes=max_episodes, mapping=mapping, force_probe=force_probe,
+                    start_deep_scan=start_deep_scan, ignore_sidecar=ignore_sidecar,
                 )
                 self._record_recent_if_needed(kind, repo_or_path, session)
                 return session
@@ -286,34 +273,19 @@ class StudioManager:
             stage1_ms = round((time.perf_counter() - t0) * 1000.0, 1)
             ep_rows = None if is_partial else {ep_i: int(ep_d["row_count"]) for ep_i, ep_d in episodes_summary.items()}
             recipe, handoff = resolve_recipe_on_open(
-                recipe_id=recipe_id,
-                source_root=root,
-                source_kind=kind,
-                cache_root=self._recipe_cache_root,
-                episode_rows=ep_rows,
+                recipe_id=recipe_id, source_root=root, source_kind=kind,
+                cache_root=self._recipe_cache_root, episode_rows=ep_rows, ignore_sidecar=ignore_sidecar,
             )
             should_scan = bool(start_deep_scan and all_indices and cameras)
             session = StudioSession(
-                session_id=session_id,
-                recipe_id=recipe_id,
-                label=label,
-                source_kind=kind,
-                root_path=root,
-                repo_or_path=repo_or_path,
+                session_id=session_id, recipe_id=recipe_id, label=label, source_kind=kind,
+                root_path=root, repo_or_path=repo_or_path,
                 format_version=str(source.get("format_version") or info.get("codebase_version") or "v3.0"),
                 robot=str(source.get("robot") or info.get("robot_type") or "LeRobot"),
-                fps=fps,
-                cameras=cameras,
-                feature_names=feature_names,
-                info=info,
-                stage1_ms=stage1_ms,
-                episodes=episodes_summary,
-                episodes_cache=episodes_cache,
-                recipe=recipe,
-                recipe_handoff=handoff,
+                fps=fps, cameras=cameras, feature_names=feature_names, info=info, stage1_ms=stage1_ms,
+                episodes=episodes_summary, episodes_cache=episodes_cache, recipe=recipe, recipe_handoff=handoff,
                 deep_scan_status="running" if should_scan else "completed",
-                deep_scan_completed=0 if should_scan else len(all_indices),
-                deep_scan_total=len(all_indices),
+                deep_scan_completed=0 if should_scan else len(all_indices), deep_scan_total=len(all_indices),
             )
 
             self._register_session(session)
@@ -335,6 +307,7 @@ class StudioManager:
         mapping: dict[str, Any] | None,
         force_probe: bool,
         start_deep_scan: bool,
+        ignore_sidecar: bool = False,
     ) -> StudioSession:
         """Open universal HDF5 or ROS 2 MCAP datasets with smart sniffing & lazy frame streaming."""
         self._set_open_progress(active=True, stage="probing_schema", completed=0, total=0, detail=root.name)
@@ -395,38 +368,20 @@ class StudioManager:
         session_id = f"{recipe_id}-{uuid.uuid4().hex[:6]}"
         ep_rows = None if is_partial_frames else {ep_i: int(ep_d["row_count"]) for ep_i, ep_d in episodes_summary.items()}
         recipe, handoff = resolve_recipe_on_open(
-            recipe_id=recipe_id,
-            source_root=root,
-            source_kind="local",
-            cache_root=self._recipe_cache_root,
-            episode_rows=ep_rows,
+            recipe_id=recipe_id, source_root=root, source_kind="local",
+            cache_root=self._recipe_cache_root, episode_rows=ep_rows, ignore_sidecar=ignore_sidecar,
         )
         info = build_frame_dataset_info(loaded, ep_items, fps, feature_names)
 
         should_scan = bool(start_deep_scan and all_indices and cameras)
         session = StudioSession(
-            session_id=session_id,
-            recipe_id=recipe_id,
-            label=label,
-            source_kind="local",
-            root_path=root,
-            repo_or_path=repo_or_path,
-            format_version=loaded["format_version"],
-            robot=loaded["robot"],
-            fps=fps,
-            cameras=cameras,
-            feature_names=feature_names,
-            info=info,
-            stage1_ms=stage1_ms,
-            media_kind="frames",
-            mapping=active_mapping,
-            episodes=episodes_summary,
-            episodes_cache=episodes_cache,
-            recipe=recipe,
-            recipe_handoff=handoff,
+            session_id=session_id, recipe_id=recipe_id, label=label, source_kind="local",
+            root_path=root, repo_or_path=repo_or_path, format_version=loaded["format_version"],
+            robot=loaded["robot"], fps=fps, cameras=cameras, feature_names=feature_names,
+            info=info, stage1_ms=stage1_ms, media_kind="frames", mapping=active_mapping,
+            episodes=episodes_summary, episodes_cache=episodes_cache, recipe=recipe, recipe_handoff=handoff,
             deep_scan_status="running" if should_scan else "completed",
-            deep_scan_completed=0 if should_scan else len(all_indices),
-            deep_scan_total=len(all_indices),
+            deep_scan_completed=0 if should_scan else len(all_indices), deep_scan_total=len(all_indices),
         )
         self._register_session(session)
 

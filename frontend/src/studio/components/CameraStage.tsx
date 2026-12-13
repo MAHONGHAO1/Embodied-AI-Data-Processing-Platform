@@ -132,8 +132,10 @@ export function CameraStage({
               onSubmit={(e) => {
                 e.preventDefault();
                 const cleaned = draftTask.trim();
-                if (cleaned !== taskText) {
+                if (cleaned !== taskText && (cleaned || taskOverridden)) {
                   onTaskChange(cleaned);
+                } else if (!cleaned && !taskOverridden) {
+                  setDraftTask(taskText);
                 }
                 setEditingTask(false);
               }}
@@ -149,8 +151,10 @@ export function CameraStage({
                     return;
                   }
                   const cleaned = draftTask.trim();
-                  if (cleaned !== taskText) {
+                  if (cleaned !== taskText && (cleaned || taskOverridden)) {
                     onTaskChange(cleaned);
+                  } else if (!cleaned && !taskOverridden) {
+                    setDraftTask(taskText);
                   }
                   setEditingTask(false);
                 }}

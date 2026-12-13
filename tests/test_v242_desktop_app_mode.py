@@ -538,6 +538,8 @@ def test_cli_open_modes_and_handler_commands_coverage(
 ) -> None:
     """Covers non-app `cmd_open`, `doctor`, `status`, `gc`, `runs`, `merge` validation, and launcher guards on all OSes."""
     monkeypatch.setenv("ROBODATA_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("ROBODATA_WEB_HOST", "127.0.0.1")
+    monkeypatch.setenv("ROBODATA_WEB_PORT", "8765")
     b_root = tmp_path / "biz"
     r_root = tmp_path / "runs"
 

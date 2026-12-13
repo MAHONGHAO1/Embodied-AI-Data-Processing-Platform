@@ -54,7 +54,8 @@ export function InspectorRail({
 }: InspectorRailProps) {
   const { lang, t } = useI18n();
   const [show3D, setShow3D] = useState(false);
-  const [scanningVisual, setScanningVisual] = useState(false);
+  const [scanningEp, setScanningEp] = useState<number | null>(null);
+  const scanningVisual = scanningEp === episode.episode_index;
   const m = episode.metrics;
   const epKey = String(episode.episode_index);
   const activeLagShift = recipe?.lag_shifts?.[epKey] ?? episode.lag_shift ?? 0;
@@ -216,8 +217,11 @@ export function InspectorRail({
                 size="xs"
                 disabled={scanningVisual}
                 onClick={() => {
-                  setScanningVisual(true);
-                  void onDeepVisualScan(episode.episode_index).finally(() => setScanningVisual(false));
+                  const epIdx = episode.episode_index;
+                  setScanningEp(epIdx);
+                  void onDeepVisualScan(epIdx).finally(() =>
+                    setScanningEp((cur) => (cur === epIdx ? null : cur)),
+                  );
                 }}
                 className="col-span-2 justify-center"
               >

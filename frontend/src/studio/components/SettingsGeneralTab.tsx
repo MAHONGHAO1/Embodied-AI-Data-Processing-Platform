@@ -1,9 +1,7 @@
-import { useState } from 'react';
 import { CheckCircle2, FolderSearch, Laptop, Loader2 } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { cn } from '../../lib/utils';
-import { studioApi } from '../api';
 import { useI18n } from '../i18n';
 import type { AccelModeOption, HardwareProfile, RobotProfileItem, StudioSettings } from '../types';
 
@@ -18,6 +16,9 @@ interface SettingsGeneralTabProps {
   onOpenBrowse: () => void;
   theme: 'dark' | 'light';
   onToggleTheme: () => void;
+  creatingShortcut: boolean;
+  shortcutFeedback: { ok: boolean; text: string } | null;
+  onCreateDesktopShortcut: () => Promise<void>;
 }
 
 export function SettingsGeneralTab({
@@ -31,32 +32,11 @@ export function SettingsGeneralTab({
   onOpenBrowse,
   theme,
   onToggleTheme,
+  creatingShortcut,
+  shortcutFeedback,
+  onCreateDesktopShortcut,
 }: SettingsGeneralTabProps) {
   const { lang, toggleLang, t } = useI18n();
-  const [creatingShortcut, setCreatingShortcut] = useState(false);
-  const [shortcutFeedback, setShortcutFeedback] = useState<{ ok: boolean; text: string } | null>(null);
-
-  const handleCreateDesktopShortcut = async () => {
-    setCreatingShortcut(true);
-    setShortcutFeedback(null);
-    try {
-      const res = await studioApi.createDesktopShortcut();
-      setShortcutFeedback({
-        ok: true,
-        text: t(
-          `已在电脑桌面生成启动图标：${res.shortcut_path}`,
-          `Desktop launcher created at ${res.shortcut_path}`,
-        ),
-      });
-    } catch (err) {
-      setShortcutFeedback({
-        ok: false,
-        text: err instanceof Error ? err.message : t('生成桌面图标失败', 'Failed to create desktop shortcut'),
-      });
-    } finally {
-      setCreatingShortcut(false);
-    }
-  };
 
   const accelOptions: Array<{
     id: AccelModeOption;
@@ -300,7 +280,7 @@ export function SettingsGeneralTab({
             size="sm"
             data-testid="create-desktop-shortcut-btn"
             disabled={creatingShortcut || !browseEnabled}
-            onClick={() => void handleCreateDesktopShortcut()}
+            onClick={() => void onCreateDesktopShortcut()}
             className="gap-1.5 shrink-0"
           >
             {creatingShortcut ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Laptop className="h-3.5 w-3.5" />}

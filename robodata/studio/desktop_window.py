@@ -6,7 +6,7 @@ import atexit
 import ctypes
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePath
 import shutil
 import subprocess
 import sys
@@ -32,6 +32,17 @@ logger = get_studio_logger(__name__)
 
 _MAX_DESKTOP_LOG_BYTES = 2 * 1024 * 1024
 _GUI_LOG_HANDLE: TextIO | None = None
+_DESKTOP_SECRET_ENV_KEYS = frozenset({
+    "HF_TOKEN",
+    "HUGGING_FACE_HUB_TOKEN",
+    "VLM_API_KEY",
+    "OPENAI_API_KEY",
+})
+
+
+def _sanitized_desktop_env() -> dict[str, str]:
+    """Return a copy of os.environ without sensitive HF/VLM/OpenAI tokens for child OS processes."""
+    return {k: v for k, v in os.environ.items() if k not in _DESKTOP_SECRET_ENV_KEYS}
 
 __all__ = [
     "DesktopLifecycleController",
@@ -282,45 +293,92 @@ def find_chromium_app_binary(platform_override: str | None = None) -> tuple[str,
 
 
 def _win32_normal_startupinfo() -> Any:
-    si = subprocess.STARTUPINFO()  # type: ignore[attr-defined]
+    si_cls = getattr(subprocess, "STARTUPINFO", None)
+    if si_cls is None:
+        return None
+    si = si_cls()
     si.dwFlags |= getattr(subprocess, "STARTF_USESHOWWINDOW", 1)
     si.wShowWindow = 1  # SW_SHOWNORMAL — never inherit SW_HIDE (0) or SW_SHOWMINNOACTIVE (7)
     return si
 
 
-def _promote_windows_explorer_to_front(folder_name: str) -> None:
-    """Ensure the newly opened Windows 11 Tabbed File Explorer window is visible and raised above `--app`."""
+def _focus_windows_hwnd(user32: Any, hwnd: int) -> None:
+    user32.ShowWindow(hwnd, 9 if user32.IsIconic(hwnd) else 1)
+    swp_flags = 0x0001 | 0x0002 | 0x0040  # SWP_NOSIZE | SWP_NOMOVE | SWP_SHOWWINDOW
+    user32.SetWindowPos(hwnd, -1, 0, 0, 0, 0, swp_flags)  # HWND_TOPMOST
+    user32.SetWindowPos(hwnd, -2, 0, 0, 0, 0, swp_flags)  # HWND_NOTOPMOST
+    user32.SetForegroundWindow(hwnd)
+
+
+def _match_explorer_window_title(title: str, target: PurePath, *, exact_path_only: bool = False) -> bool:
+    clean_title = title.strip()
+    if not clean_title:
+        return False
+    title_l = clean_title.lower()
+    resolved_norm = os.path.normcase(os.path.normpath(str(target)))
+    if os.path.normcase(os.path.normpath(clean_title)) == resolved_norm:
+        return True
+    if exact_path_only:
+        return False
+    name_l = target.name.strip().lower()
+    if name_l:
+        return title_l == name_l or title_l.startswith(f"{name_l} - ")
+    drive_l = target.drive.strip().lower()
+    if drive_l:
+        return title_l in {drive_l, f"{drive_l}\\"} or f"({drive_l})" in title_l
+    return False
+
+
+def _find_visible_explorer_hwnd(target: Path, *, exact_path_only: bool = False) -> int | None:
     if sys.platform != "win32":
-        return
+        return None
     try:
         user32 = ctypes.windll.user32
         wnd_enum_proc = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
-        target_lower = folder_name.strip().lower()
+        matched: list[int] = []
+
+        def _cb(hwnd: int, _lparam: int) -> bool:
+            if not hwnd or not user32.IsWindowVisible(hwnd):
+                return True
+            cls_buf = ctypes.create_unicode_buffer(64)
+            user32.GetClassNameW(hwnd, cls_buf, 64)
+            if cls_buf.value not in {"CabinetWClass", "ExploreWClass"}:
+                return True
+            title_buf = ctypes.create_unicode_buffer(512)
+            user32.GetWindowTextW(hwnd, title_buf, 512)
+            if _match_explorer_window_title(title_buf.value, target, exact_path_only=exact_path_only):
+                matched.append(hwnd)
+            return True
+
+        user32.EnumWindows(wnd_enum_proc(_cb), 0)
+        return matched[0] if matched else None
+    except (AttributeError, OSError):
+        return None
+
+
+def _try_focus_existing_explorer_window(target: Path) -> bool:
+    hwnd = _find_visible_explorer_hwnd(target, exact_path_only=True)
+    if not hwnd:
+        return False
+    try:
+        _focus_windows_hwnd(ctypes.windll.user32, hwnd)
+        return True
+    except (AttributeError, OSError):
+        return False
+
+
+def _promote_windows_explorer_to_front(target: Path | str) -> None:
+    """Ensure the newly opened Windows 11 Tabbed File Explorer window is visible and raised above `--app`."""
+    if sys.platform != "win32":
+        return
+    target_path = Path(target)
+    try:
+        user32 = ctypes.windll.user32
         deadline = time.monotonic() + 1.5
         while time.monotonic() < deadline:
-            matched: list[int] = []
-
-            def _cb(hwnd: int, _lparam: int) -> bool:
-                if not hwnd:
-                    return True
-                cls_buf = ctypes.create_unicode_buffer(64)
-                user32.GetClassNameW(hwnd, cls_buf, 64)
-                if cls_buf.value not in {"CabinetWClass", "ExploreWClass"}:
-                    return True
-                title_buf = ctypes.create_unicode_buffer(512)
-                user32.GetWindowTextW(hwnd, title_buf, 512)
-                if target_lower and target_lower in title_buf.value.lower():
-                    matched.append(hwnd)
-                return True
-
-            user32.EnumWindows(wnd_enum_proc(_cb), 0)
-            if matched:
-                hwnd = matched[0]
-                user32.ShowWindow(hwnd, 9 if user32.IsIconic(hwnd) else 1)
-                swp_flags = 0x0001 | 0x0002 | 0x0040  # SWP_NOSIZE | SWP_NOMOVE | SWP_SHOWWINDOW
-                user32.SetWindowPos(hwnd, -1, 0, 0, 0, 0, swp_flags)  # HWND_TOPMOST
-                user32.SetWindowPos(hwnd, -2, 0, 0, 0, 0, swp_flags)  # HWND_NOTOPMOST
-                user32.SetForegroundWindow(hwnd)
+            hwnd = _find_visible_explorer_hwnd(target_path, exact_path_only=False)
+            if hwnd:
+                _focus_windows_hwnd(user32, hwnd)
                 return
             time.sleep(0.15)
     except (AttributeError, OSError) as exc:
@@ -330,20 +388,35 @@ def _promote_windows_explorer_to_front(folder_name: str) -> None:
 def open_windows_folder_foreground(target: Path) -> None:
     """Open `target` visibly in Windows Explorer without inheriting `os.startfile`'s hidden/minimized STARTUPINFO."""
     resolved = str(target)
+    if '"' in resolved:
+        raise ValueError("路径包含非法双引号字符")
+    is_file = target.is_file()
+    focus_target = target.parent if is_file else target
+    if not is_file and _try_focus_existing_explorer_window(target):
+        return
+    if is_file:
+        cmd: list[str] | str = f'explorer.exe /select,"{resolved}"'
+    elif "," in resolved:
+        cmd = f'explorer.exe "{resolved}"'
+    else:
+        cmd = ["explorer.exe", resolved]
+    popen_kwargs: dict[str, Any] = {
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+        "close_fds": True,
+        "env": _sanitized_desktop_env(),
+    }
+    si = _win32_normal_startupinfo()
+    if si is not None:
+        popen_kwargs["startupinfo"] = si
     try:
-        subprocess.Popen(
-            ["explorer.exe", resolved],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            close_fds=True,
-            startupinfo=_win32_normal_startupinfo(),
-        )
+        subprocess.Popen(cmd, **popen_kwargs)
     except OSError:
-        ctypes.windll.shell32.ShellExecuteW(None, "open", resolved, None, None, 1)
+        ctypes.windll.shell32.ShellExecuteW(None, "open", str(focus_target), None, None, 1)
     threading.Thread(
         target=_promote_windows_explorer_to_front,
-        args=(target.name,),
+        args=(focus_target,),
         name="robodata-explorer-focus",
         daemon=True,
     ).start()
@@ -359,12 +432,15 @@ def open_app_window(url: str) -> dict[str, str]:
             "stderr": subprocess.DEVNULL,
             "stdin": subprocess.DEVNULL,
             "close_fds": True,
+            "env": _sanitized_desktop_env(),
         }
         if sys.platform == "win32":
             popen_kwargs["creationflags"] = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(
                 subprocess, "CREATE_NEW_PROCESS_GROUP", 0
             )
-            popen_kwargs["startupinfo"] = _win32_normal_startupinfo()
+            si = _win32_normal_startupinfo()
+            if si is not None:
+                popen_kwargs["startupinfo"] = si
         else:
             popen_kwargs["start_new_session"] = True
         try:
@@ -425,6 +501,9 @@ def spawn_detached_open_process(cli_open_args: list[str]) -> int:
         if not pythonw.is_file():
             flags |= getattr(subprocess, "CREATE_NO_WINDOW", 0)
         popen_kwargs["creationflags"] = flags
+        si = _win32_normal_startupinfo()
+        if si is not None:
+            popen_kwargs["startupinfo"] = si
     else:
         runner = str(py_exe)
         popen_kwargs["start_new_session"] = True

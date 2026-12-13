@@ -11,6 +11,7 @@ import sys
 from typing import Any
 
 from ..config import runtime_home
+from .desktop_window import _sanitized_desktop_env
 from .fs import is_headless_or_ssh, is_loopback_host, normalize_user_path, reject_unc_path
 
 
@@ -185,7 +186,7 @@ def _create_windows_shortcut(desktop: Path, exe_path: str, args_str: str) -> dic
             "$s.Save()"
         )
         ps_env = {
-            **os.environ,
+            **_sanitized_desktop_env(),
             "ROBODATA_LNK_PATH": str(lnk_path),
             "ROBODATA_TARGET_EXE": str(exe_path),
             "ROBODATA_TARGET_ARGS": str(lnk_args),
@@ -193,13 +194,18 @@ def _create_windows_shortcut(desktop: Path, exe_path: str, args_str: str) -> dic
             "ROBODATA_WIN_STYLE": str(win_style),
             "ROBODATA_ICO_PATH": f"{ico_path},0" if ico_path is not None else "",
         }
+        run_kwargs: dict[str, Any] = {
+            "capture_output": True,
+            "timeout": 15,
+            "check": False,
+            "env": ps_env,
+        }
+        if sys.platform == "win32":
+            run_kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         try:
             res = subprocess.run(
                 ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps_script],
-                capture_output=True,
-                timeout=6,
-                check=False,
-                env=ps_env,
+                **run_kwargs,
             )
             if res.returncode == 0 and lnk_path.is_file():
                 created_path = lnk_path

@@ -185,7 +185,7 @@ export function StepExportAdvancedOptions({
               <Input
                 type="number"
                 min={0}
-                max={0.45}
+                max={0.49}
                 step={0.05}
                 value={valRatio}
                 onChange={(e) => onValRatioChange(e.target.value)}

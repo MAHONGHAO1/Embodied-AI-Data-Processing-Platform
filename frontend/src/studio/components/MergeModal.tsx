@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { AlertTriangle, FolderGit2, FolderOpen, FolderSearch, HardDrive, Loader2, Plus, SearchCheck, Sparkles, Trash2, Zap } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { AlertTriangle, Check, Copy, FolderGit2, FolderOpen, FolderSearch, HardDrive, Loader2, Plus, SearchCheck, Sparkles, Trash2, Zap } from 'lucide-react';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../../components/ui/dialog';
@@ -10,6 +10,7 @@ import { useI18n } from '../i18n';
 import { translateBackendText } from '../i18n_messages';
 import type { MergeProbeResponse, MergeRunResponse } from '../types';
 import { DirectoryBrowserModal } from './DirectoryBrowserModal';
+import { copyTextToClipboard } from './RecipeHandoffPopover';
 
 interface MergeModalProps {
   open: boolean;
@@ -17,6 +18,7 @@ interface MergeModalProps {
   browseEnabled?: boolean;
   initialSourcePath?: string;
   defaultExportRoot: string;
+  onMergingChange?: (active: boolean) => void;
   onOpenMergedDataset: (path: string) => void;
 }
 
@@ -26,6 +28,7 @@ export function MergeModal({
   browseEnabled = true,
   initialSourcePath,
   defaultExportRoot,
+  onMergingChange,
   onOpenMergedDataset,
 }: MergeModalProps) {
   const { lang, t } = useI18n();
@@ -47,31 +50,41 @@ export function MergeModal({
   const [merging, setMerging] = useState(false);
   const [mergeError, setMergeError] = useState('');
   const [result, setResult] = useState<MergeRunResponse | null>(null);
+  const [openingFolder, setOpeningFolder] = useState(false);
+  const [openedFolderOk, setOpenedFolderOk] = useState(false);
+  const [copiedPath, setCopiedPath] = useState(false);
   const [browseTarget, setBrowseTarget] = useState<
     null | { kind: 'source'; idx: number } | { kind: 'batch_scan' } | { kind: 'output' }
   >(null);
+  const prevInitialRef = useRef<string | undefined>(initialSourcePath);
+  const wasOpenRef = useRef(false);
 
   useEffect(() => {
-    if (!open) return;
-    setResult(null);
-    setMergeError('');
-    setProbeError('');
-    if (initialSourcePath) {
-      setSources((prev) => {
-        if (!prev[0]?.trim()) {
-          return [initialSourcePath, ...prev.slice(1)];
-        }
-        return prev;
-      });
+    onMergingChange?.(merging);
+  }, [merging, onMergingChange]);
+
+  useEffect(() => () => onMergingChange?.(false), [onMergingChange]);
+
+  useEffect(() => {
+    if (merging) return;
+    if (initialSourcePath && initialSourcePath !== prevInitialRef.current) {
+      prevInitialRef.current = initialSourcePath;
+      setSources((prev) => [initialSourcePath, ...prev.slice(1)]);
+      setProbe(null); setCameraRemaps({}); setTaskOverrides({});
+      setResult(null); setMergeError(''); setProbeError('');
     }
-  }, [open, initialSourcePath]);
+  }, [initialSourcePath, merging]);
+
+  useEffect(() => {
+    if (open && !wasOpenRef.current && !merging) {
+      setResult(null); setMergeError(''); setProbeError(''); setOpenedFolderOk(false); setCopiedPath(false);
+      if (initialSourcePath) setSources((prev) => (!prev[0]?.trim() ? [initialSourcePath, ...prev.slice(1)] : prev));
+    }
+    wasOpenRef.current = open;
+  }, [open, initialSourcePath, merging]);
 
   const invalidateProbe = () => {
-    setProbe(null);
-    setCameraRemaps({});
-    setTaskOverrides({});
-    setMergeError('');
-    setResult(null);
+    setProbe(null); setCameraRemaps({}); setTaskOverrides({}); setMergeError(''); setResult(null);
   };
 
   const updateSource = (idx: number, val: string) => {
@@ -158,9 +171,35 @@ export function MergeModal({
     }
   };
 
+  const handleOpenMergedFolder = async (outDir: string) => {
+    if (openingFolder) return;
+    setOpeningFolder(true);
+    setMergeError('');
+    try {
+      await studioApi.openFolder(outDir);
+      setOpenedFolderOk(true);
+      window.setTimeout(() => setOpenedFolderOk(false), 1800);
+    } catch (err) {
+      setMergeError(err instanceof Error ? err.message : t('无法打开本地文件夹', 'Failed to open local folder'));
+    } finally {
+      setOpeningFolder(false);
+    }
+  };
+
+  const handleCopyMergedPath = async (outDir: string) => {
+    const ok = await copyTextToClipboard(outDir);
+    if (ok) {
+      setMergeError('');
+      setCopiedPath(true);
+      window.setTimeout(() => setCopiedPath(false), 1800);
+    } else {
+      setMergeError(t('复制失败，请手动选中路径复制', 'Copy failed — please select and copy manually'));
+    }
+  };
+
   return (
     <>
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={(next) => { if (!next && merging) return; onOpenChange(next); }}>
       <DialogContent className="max-w-3xl max-h-[88vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
@@ -393,8 +432,8 @@ export function MergeModal({
                 <Input type="number" min={1} max={10000} aria-label={t('合并最短轨迹保护', 'Merge min episode guard')} value={minFrames} onChange={(e) => setMinFrames(e.target.value)} />
               </div>
               <div className="space-y-1">
-                <label className="text-[11px] text-[var(--fg-muted)]">{t('验证集切分比例 (0–0.45)', 'Validation Split Ratio (0–0.45)')}</label>
-                <Input type="number" step="0.05" min={0} max={0.45} aria-label={t('合并验证集切分比例', 'Merge validation split ratio')} value={valRatio} onChange={(e) => setValRatio(e.target.value)} />
+                <label className="text-[11px] text-[var(--fg-muted)]">{t('验证集切分比例 (0–0.49)', 'Validation Split Ratio (0–0.49)')}</label>
+                <Input type="number" step="0.05" min={0} max={0.49} aria-label={t('合并验证集切分比例', 'Merge validation split ratio')} value={valRatio} onChange={(e) => setValRatio(e.target.value)} />
               </div>
               <div className="flex items-end pb-2">
                 <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--fg-secondary)] cursor-pointer">
@@ -408,11 +447,11 @@ export function MergeModal({
               <div className="grid grid-cols-2 gap-2 text-xs">
                 <div className="space-y-1">
                   <label className="text-[11px] text-[var(--fg-muted)]">{t('目标宽度（可选，留空沿用源 #0）', 'Target Width (optional, blank uses Src #0)')}</label>
-                  <Input type="number" min={16} max={4096} aria-label={t('目标视频宽度', 'Target video width')} placeholder={t('例如：640', 'e.g. 640')} value={targetWidth} onChange={(e) => setTargetWidth(e.target.value)} />
+                  <Input type="number" min={32} max={4096} aria-label={t('目标视频宽度', 'Target video width')} placeholder={t('例如：640', 'e.g. 640')} value={targetWidth} onChange={(e) => setTargetWidth(e.target.value)} />
                 </div>
                 <div className="space-y-1">
                   <label className="text-[11px] text-[var(--fg-muted)]">{t('目标高度（可选，留空沿用源 #0）', 'Target Height (optional, blank uses Src #0)')}</label>
-                  <Input type="number" min={16} max={4096} aria-label={t('目标视频高度', 'Target video height')} placeholder={t('例如：480', 'e.g. 480')} value={targetHeight} onChange={(e) => setTargetHeight(e.target.value)} />
+                  <Input type="number" min={32} max={4096} aria-label={t('目标视频高度', 'Target video height')} placeholder={t('例如：480', 'e.g. 480')} value={targetHeight} onChange={(e) => setTargetHeight(e.target.value)} />
                 </div>
               </div>
             )}
@@ -438,19 +477,25 @@ export function MergeModal({
 
         {result && (
           <div className="mb-3 space-y-1.5 rounded-lg border border-[var(--ok)]/35 bg-[var(--ok-soft)] p-3 text-xs text-[var(--ok)]">
-            <div className="flex items-center justify-between font-semibold">
+            <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
               <span className="inline-flex items-center gap-1.5">
                 <Sparkles className="h-4 w-4" />
                 {t(`合并成功！（${result.episodes_merged} 条 / ${result.frames_merged} 帧 · ${result.elapsed_ms} ms）`, `Merge succeeded! (${result.episodes_merged} ep / ${result.frames_merged}f · ${result.elapsed_ms} ms)`)}
               </span>
-              <Button
-                variant="default"
-                size="xs"
-                onClick={() => { onOpenMergedDataset(result.output_dir); onOpenChange(false); }}
-              >
-                <FolderOpen className="h-3 w-3" />
-                <span>{t('立即在 Studio 打开', 'Open in Studio')}</span>
-              </Button>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button type="button" variant="outline" size="xs" disabled={openingFolder} onClick={() => void handleOpenMergedFolder(result.output_dir)}>
+                  {openingFolder ? <Loader2 className="h-3 w-3 animate-spin" /> : openedFolderOk ? <Check className="h-3 w-3 text-[var(--ok)]" /> : <FolderOpen className="h-3 w-3" />}
+                  <span>{openedFolderOk ? t('已打开 ✓', 'Opened ✓') : t('打开文件夹', 'Open Folder')}</span>
+                </Button>
+                <Button type="button" variant="outline" size="xs" onClick={() => void handleCopyMergedPath(result.output_dir)}>
+                  {copiedPath ? <Check className="h-3 w-3 text-[var(--ok)]" /> : <Copy className="h-3 w-3" />}
+                  <span>{copiedPath ? t('已复制 ✓', 'Copied ✓') : t('复制保存路径', 'Copy Path')}</span>
+                </Button>
+                <Button variant="default" size="xs" onClick={() => { onOpenMergedDataset(result.output_dir); onOpenChange(false); }}>
+                  <FolderOpen className="h-3 w-3" />
+                  <span>{t('立即在 Studio 打开', 'Open in Studio')}</span>
+                </Button>
+              </div>
             </div>
             <div className="font-mono text-[11px] text-[var(--fg-primary)] break-all">{result.output_dir}</div>
             <div className="text-[11px] text-[var(--fg-secondary)]">
@@ -472,7 +517,7 @@ export function MergeModal({
         )}
 
         <div className="flex items-center justify-end gap-2">
-          <Button variant="ghost" size="md" onClick={() => onOpenChange(false)}>
+          <Button variant="ghost" size="md" disabled={merging} onClick={() => onOpenChange(false)}>
             {t('关闭', 'Close')}
           </Button>
           <Button variant="default" size="md" disabled={!probe?.can_merge || merging} onClick={() => void handleRunMerge()}>

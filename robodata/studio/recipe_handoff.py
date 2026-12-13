@@ -77,6 +77,7 @@ def resolve_recipe_on_open(
     source_kind: str,
     cache_root: Path | None,
     episode_rows: dict[int, int] | None,
+    ignore_sidecar: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Load local recipe and check for optional sidecar `.robodata_recipe.json` without modifying `source_root`."""
     local_recipe = load_recipe(recipe_id, source_root, cache_root)
@@ -88,7 +89,7 @@ def resolve_recipe_on_open(
         "local_updated_at": local_recipe.get("updated_at"),
         "conflict": None,
     }
-    if source_kind != "local":
+    if source_kind != "local" or ignore_sidecar:
         return local_recipe, default_handoff
 
     sc_path = sidecar_recipe_path(source_root)
@@ -108,12 +109,14 @@ def resolve_recipe_on_open(
     sidecar_has = has_recipe_edits(sidecar_recipe)
 
     if not local_has and not local_touched and sidecar_has:
+        orig_sidecar_ts = sidecar_recipe.get("updated_at")
         save_recipe(sidecar_recipe, cache_root)
         return sidecar_recipe, {
             **default_handoff,
             "has_sidecar": True,
             "source": "sidecar_auto",
-            "sidecar_updated_at": sidecar_recipe.get("updated_at"),
+            "sidecar_updated_at": orig_sidecar_ts,
+            "local_updated_at": sidecar_recipe.get("updated_at"),
         }
 
     if (local_has or local_touched) and sidecar_has and recipes_differ(local_recipe, sidecar_recipe):
@@ -204,6 +207,7 @@ def save_session_sidecar_for(session: Any, *, cache_root: Path | None) -> dict[s
                 "sidecar_path": res["sidecar_path"],
                 "source": "synced",
                 "sidecar_updated_at": res["updated_at"],
+                "local_updated_at": session.recipe.get("updated_at"),
                 "conflict": None,
             }
         handoff_copy = dict(session.recipe_handoff)

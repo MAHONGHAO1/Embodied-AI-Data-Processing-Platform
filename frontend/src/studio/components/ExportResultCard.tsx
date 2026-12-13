@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -6,6 +6,7 @@ import {
   ExternalLink,
   FileText,
   FolderOpen,
+  Loader2,
   Sparkles,
   Zap,
 } from 'lucide-react';
@@ -18,6 +19,7 @@ import { copyTextToClipboard } from './RecipeHandoffPopover';
 
 interface ExportResultCardProps {
   exportResult: ExportResponse;
+  opening?: boolean;
   copiedPath: boolean;
   onCopyPath: (text: string) => void;
   onOpenExportedDataset: (outputDir: string) => void;
@@ -26,6 +28,7 @@ interface ExportResultCardProps {
 
 export function ExportResultCard({
   exportResult,
+  opening = false,
   copiedPath,
   onCopyPath,
   onOpenExportedDataset,
@@ -33,19 +36,32 @@ export function ExportResultCard({
 }: ExportResultCardProps) {
   const { lang, t } = useI18n();
   const [openErr, setOpenErr] = useState('');
+  const [openingFolder, setOpeningFolder] = useState(false);
   const [openedOk, setOpenedOk] = useState(false);
   const [copiedHf, setCopiedHf] = useState(false);
 
+  useEffect(() => {
+    setOpenErr('');
+    setOpeningFolder(false);
+    setOpenedOk(false);
+    setCopiedHf(false);
+  }, [exportResult.output_dir]);
+
   const handleCopyHf = async () => {
     if (!exportResult.hf_upload_command) return;
+    setOpenErr('');
     const ok = await copyTextToClipboard(exportResult.hf_upload_command);
     if (ok) {
       setCopiedHf(true);
       window.setTimeout(() => setCopiedHf(false), 1800);
+    } else {
+      setOpenErr(t('复制失败，请手动选中路径复制', 'Copy failed — please select and copy manually'));
     }
   };
 
   const handleOpenFolder = async () => {
+    if (openingFolder) return;
+    setOpeningFolder(true);
     setOpenErr('');
     try {
       await studioApi.openFolder(exportResult.output_dir);
@@ -53,6 +69,8 @@ export function ExportResultCard({
       window.setTimeout(() => setOpenedOk(false), 1800);
     } catch (err) {
       setOpenErr(err instanceof Error ? err.message : t('无法打开本地文件夹', 'Failed to open local folder'));
+    } finally {
+      setOpeningFolder(false);
     }
   };
 
@@ -119,19 +137,23 @@ export function ExportResultCard({
         <Button
           variant="default"
           size="md"
+          disabled={opening}
           onClick={() => onOpenExportedDataset(exportResult.output_dir)}
         >
-          <ExternalLink className="h-3.5 w-3.5" />
-          <span>{t('打开洗完的数据再看一眼', 'Reopen Exported')}</span>
+          {opening ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ExternalLink className="h-3.5 w-3.5" />}
+          <span>{opening ? t('正在打开…', 'Opening…') : t('打开洗完的数据再看一眼', 'Reopen Exported')}</span>
         </Button>
 
         <Button
           variant="outline"
           size="md"
+          disabled={openingFolder}
           onClick={() => void handleOpenFolder()}
           className="bg-[var(--bg-panel)]"
         >
-          {openedOk ? (
+          {openingFolder ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : openedOk ? (
             <Check className="h-3.5 w-3.5 text-[var(--ok)]" />
           ) : (
             <FolderOpen className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />

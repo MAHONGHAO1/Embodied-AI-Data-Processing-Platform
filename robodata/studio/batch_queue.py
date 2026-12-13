@@ -7,7 +7,6 @@ from datetime import datetime, timezone
 import math
 from pathlib import Path
 import queue
-import re
 import tempfile
 import threading
 import time
@@ -17,7 +16,7 @@ import uuid
 from ..errors import explain_error
 from .engine import StudioManager
 from .exporters_extra import export_dataset_multiformat
-from .fs import normalize_user_path, reject_unc_path
+from .fs import normalize_user_path, reject_unc_path, safe_export_stem
 from .metrics import effective_episode_score_and_grade
 from .settings import load_settings, normalize_accel_mode, resolve_default_export_root
 from .transforms import VALID_EXPORT_FORMATS, normalize_transform_spec
@@ -116,8 +115,7 @@ def normalize_batch_template(raw: dict[str, Any] | None) -> dict[str, Any]:
 
 
 def _safe_slug(name: str, idx: int) -> str:
-    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", name).strip("._")
-    return f"{cleaned or 'dataset'}_{idx:02d}"
+    return f"{safe_export_stem(name)}_{idx:02d}"
 
 
 class BatchQueueManager:
@@ -181,7 +179,7 @@ class BatchQueueManager:
             raise ValueError("未找到有效的数据集路径")
 
         tpl = normalize_batch_template(template)
-        ts_tag = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+        ts_tag = datetime.now().strftime("%Y%m%d_%H%M%S")
         if output_root and str(output_root).strip():
             reject_unc_path(output_root)
             out_base = normalize_user_path(output_root)
@@ -244,15 +242,14 @@ class BatchQueueManager:
                 self._queue.task_done()
 
     def _run_job(self, job: dict[str, Any], out_base: Path, tpl: dict[str, Any], cancel_ev: threading.Event) -> None:
-        if cancel_ev.is_set():
-            with self._lock:
+        with self._lock:
+            if cancel_ev.is_set() or job.get("cancelled"):
                 for it in job["items"]:
                     it["status"] = "cancelled"
                 job["cancelled"] = True
                 job["status"] = "cancelled"
                 job["finished_at"] = datetime.now(timezone.utc).isoformat()
-            return
-        with self._lock:
+                return
             job["status"] = "running"
         ac = tpl["auto_clean"]
         ex = tpl["export"]
@@ -290,7 +287,12 @@ class BatchQueueManager:
                 session = None
                 try:
                     needs_deep = bool(ac.get("align_tail") or ac.get("drop_bad"))
-                    session = mgr.open_dataset(kind="local", path=src_path, start_deep_scan=needs_deep)
+                    session = mgr.open_dataset(
+                        kind="local",
+                        path=src_path,
+                        start_deep_scan=needs_deep,
+                        ignore_sidecar=True,
+                    )
                     if needs_deep and session.deep_scan_status == "running":
                         deadline = time.perf_counter() + 60.0
                         while session.deep_scan_status == "running" and time.perf_counter() < deadline:
@@ -366,6 +368,10 @@ class BatchQueueManager:
                         job["failed"] += 1
                 finally:
                     if session is not None:
+                        session._cancelled = True
+                        with session._lock:
+                            session.episodes_cache.clear()
+                            session._insights_cache = None
                         with mgr._lock:
                             mgr._sessions.pop(session.session_id, None)
 
@@ -394,8 +400,17 @@ class BatchQueueManager:
             ev = self._cancel_events.get(job_id)
             if job is None or ev is None:
                 raise KeyError(f"找不到批处理任务：{job_id}")
-            if job["status"] in {"queued", "running"}:
+            if job["status"] == "queued":
                 ev.set()
+                job["cancelled"] = True
+                job["status"] = "cancelled"
+                job["finished_at"] = datetime.now(timezone.utc).isoformat()
+                for it in job["items"]:
+                    if it.get("status") == "queued":
+                        it["status"] = "cancelled"
+            elif job["status"] == "running":
+                ev.set()
+                job["cancelled"] = True
         return self.get_job(job_id)
 
 

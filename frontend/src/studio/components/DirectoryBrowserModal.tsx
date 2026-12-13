@@ -71,6 +71,8 @@ export function DirectoryBrowserModal({
       const clean = targetPath.trim();
       if (!clean) return;
       const seq = ++scanSeqRef.current;
+      setSelectedPaths([]);
+      setDiscoverData(null);
       setDiscoverLoading(true);
       setError('');
       try {
@@ -110,10 +112,17 @@ export function DirectoryBrowserModal({
   );
 
   useEffect(() => {
-    if (!open) return;
+    scanSeqRef.current += 1;
+    if (!open) {
+      reqSeqRef.current += 1;
+      setDiscoverLoading(false);
+      setLoading(false);
+      return;
+    }
     setNewFolderName('');
     setSelectedPaths([]);
     setDiscoverData(null);
+    setDiscoverLoading(false);
     const startDiscover = mode === 'open' && defaultScanMode;
     setViewMode(startDiscover ? 'discover' : 'browse');
     void loadDir(initialPath?.trim() || undefined).then((resolved) => {
@@ -129,8 +138,18 @@ export function DirectoryBrowserModal({
     return `${trimmedBase}${sep}${cleanChild}`;
   };
 
+  const isFormatAllowed = (badge?: string | null): boolean => {
+    if (!allowedFormats || allowedFormats.length === 0) return true;
+    return Boolean(badge && allowedFormats.includes(badge as DatasetFormatKey));
+  };
+
   const handleConfirmCurrent = () => {
     if (!data) return;
+    if (mode === 'open' && allowedFormats && allowedFormats.length > 0 && !isFormatAllowed(data.current_badge)) {
+      const allowedText = allowedFormats.map((f) => BADGE_LABEL[f]?.text || f).join(' / ');
+      setError(t(`当前位置仅支持选择 ${allowedText} 格式目录`, `Only ${allowedText} dataset folders can be selected here`));
+      return;
+    }
     if (mode === 'output_dir' && newFolderName.trim()) {
       const folder = newFolderName.trim();
       if (folder === '.' || folder === '..' || /[/\\:*?"<>|]/.test(folder) || folder.includes('..')) {
@@ -307,6 +326,7 @@ export function DirectoryBrowserModal({
             <div className="space-y-0.5">
               {data?.entries.map((entry) => {
                 const badgeInfo = entry.badge ? BADGE_LABEL[entry.badge] : null;
+                const fileBlocked = entry.kind !== 'dir' && !isFormatAllowed(entry.badge);
                 return (
                   <div
                     key={entry.path}
@@ -314,15 +334,16 @@ export function DirectoryBrowserModal({
                   >
                     <button
                       type="button"
+                      disabled={fileBlocked}
                       onClick={() => {
                         if (entry.kind === 'dir') {
                           void loadDir(entry.path);
-                        } else {
+                        } else if (!fileBlocked) {
                           onSelect(entry.path);
                           onOpenChange(false);
                         }
                       }}
-                      className="flex min-w-0 flex-1 items-center gap-2 text-left cursor-pointer"
+                      className="flex min-w-0 flex-1 items-center gap-2 text-left cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                     >
                       {entry.kind === 'dir' ? (
                         <Folder className="h-3.5 w-3.5 shrink-0 text-sky-400" />
@@ -337,7 +358,7 @@ export function DirectoryBrowserModal({
                         </span>
                       )}
                     </button>
-                    {entry.kind === 'dir' && mode === 'open' && entry.badge && (
+                    {entry.kind === 'dir' && mode === 'open' && entry.badge && isFormatAllowed(entry.badge) && (
                       <Button
                         type="button"
                         variant="secondary"

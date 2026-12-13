@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request
@@ -37,6 +38,7 @@ class DesktopHeartbeatRequest(BaseModel):
 
 class DesktopShutdownRequest(BaseModel):
     confirm: bool = True
+    force: bool = False
 
 
 @router_qc.post("/desktop/heartbeat")
@@ -66,7 +68,13 @@ def desktop_shutdown_endpoint(payload: DesktopShutdownRequest, request: Request)
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     if not payload.confirm:
         return {"ok": False, "shutting_down": False}
-    return get_desktop_lifecycle().trigger_shutdown()
+    lifecycle = get_desktop_lifecycle()
+    if lifecycle.has_active_background_work() and not payload.force:
+        raise HTTPException(
+            status_code=409,
+            detail="当前有导出、合并或批量任务正在运行，强制退出会中断写入并留下不完整文件",
+        )
+    return lifecycle.trigger_shutdown()
 
 
 @router_qc.post("/sessions/{session_id}/recipe/save-sidecar")
@@ -95,9 +103,20 @@ async def import_session_recipe_endpoint(session_id: str, request: RecipeImportR
 
 
 @router_qc.post("/desktop-shortcut")
-async def create_desktop_shortcut_endpoint() -> dict[str, Any]:
+async def create_desktop_shortcut_endpoint(request: Request) -> dict[str, Any]:
     try:
-        return await asyncio.to_thread(create_desktop_shortcut, require_local_desktop=True)
+        require_loopback_desktop_control(
+            origin=request.headers.get("origin"),
+            client_host=request.client.host if request.client else None,
+            sec_fetch_site=request.headers.get("sec-fetch-site"),
+            referer=request.headers.get("referer"),
+        )
+        raw_port = os.getenv("ROBODATA_WEB_PORT", "8765").strip() or "8765"
+        try:
+            port = int(raw_port)
+        except ValueError:
+            port = 8765
+        return await asyncio.to_thread(create_desktop_shortcut, port=port, require_local_desktop=True)
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except (ValueError, OSError) as exc:

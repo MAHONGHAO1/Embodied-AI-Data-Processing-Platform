@@ -24,6 +24,8 @@ if %errorlevel% equ 0 goto :install_or_upgrade
 
 where python >nul 2>nul
 if %errorlevel% neq 0 goto :try_ps_uv
+python --version >nul 2>nul
+if %errorlevel% neq 0 goto :try_ps_uv
 python -m pip install --user -q -i https://pypi.tuna.tsinghua.edu.cn/simple uv >nul 2>nul
 for /f "delims=" %%P in ('python -c "import sysconfig; print(sysconfig.get_path('scripts', 'nt_user'))" 2^>nul') do set "PATH=%%P;%PATH%"
 

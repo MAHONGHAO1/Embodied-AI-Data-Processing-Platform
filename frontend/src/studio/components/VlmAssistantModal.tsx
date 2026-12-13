@@ -56,11 +56,16 @@ export function VlmAssistantModal({
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const searchSeqRef = useRef(0);
-  const epSeqRef = useRef(0);
+  const triageSeqRef = useRef(0);
+  const segmentSeqRef = useRef(0);
 
   useEffect(() => {
     searchSeqRef.current += 1;
-    epSeqRef.current += 1;
+    triageSeqRef.current += 1;
+    segmentSeqRef.current += 1;
+    setSearching(false);
+    setTriaging(false);
+    setSegmenting(false);
     setSearchRes(null);
     setTriageRes(null);
     setSegRes(null);
@@ -69,7 +74,10 @@ export function VlmAssistantModal({
   }, [session?.session_id]);
 
   useEffect(() => {
-    epSeqRef.current += 1;
+    triageSeqRef.current += 1;
+    segmentSeqRef.current += 1;
+    setTriaging(false);
+    setSegmenting(false);
     setTriageRes(null);
     setSegRes(null);
     setNotice('');
@@ -77,7 +85,7 @@ export function VlmAssistantModal({
   }, [selectedEp]);
 
   const handleSearch = async (qOverride?: string) => {
-    if (!session) return;
+    if (!session || searching) return;
     const text = (qOverride ?? query).trim();
     if (!text) return;
     const seq = ++searchSeqRef.current;
@@ -95,33 +103,33 @@ export function VlmAssistantModal({
   };
 
   const handleTriage = async () => {
-    if (!session) return;
-    const seq = ++epSeqRef.current;
+    if (!session || triaging) return;
+    const seq = ++triageSeqRef.current;
     setTriaging(true);
     setError('');
     try {
       const res = await studioApi.vlmTriage(session.session_id, selectedEp);
-      if (seq === epSeqRef.current) setTriageRes(res);
+      if (seq === triageSeqRef.current) setTriageRes(res);
     } catch (err) {
-      if (seq === epSeqRef.current) setError(err instanceof Error ? err.message : t('视觉复核失败', 'Visual triage failed'));
+      if (seq === triageSeqRef.current) setError(err instanceof Error ? err.message : t('视觉复核失败', 'Visual triage failed'));
     } finally {
-      if (seq === epSeqRef.current) setTriaging(false);
+      if (seq === triageSeqRef.current) setTriaging(false);
     }
   };
 
   const handleAutoSegment = async () => {
-    if (!session) return;
-    const seq = ++epSeqRef.current;
+    if (!session || segmenting) return;
+    const seq = ++segmentSeqRef.current;
     setSegmenting(true);
     setError('');
     setNotice('');
     try {
       const res = await studioApi.vlmAutoSegment(session.session_id, selectedEp);
-      if (seq === epSeqRef.current) setSegRes(res);
+      if (seq === segmentSeqRef.current) setSegRes(res);
     } catch (err) {
-      if (seq === epSeqRef.current) setError(err instanceof Error ? err.message : t('自动切段失败', 'Auto-segment failed'));
+      if (seq === segmentSeqRef.current) setError(err instanceof Error ? err.message : t('自动切段失败', 'Auto-segment failed'));
     } finally {
-      if (seq === epSeqRef.current) setSegmenting(false);
+      if (seq === segmentSeqRef.current) setSegmenting(false);
     }
   };
 
@@ -189,7 +197,9 @@ export function VlmAssistantModal({
                   <Input
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
-                    onKeyDown={(e) => e.key === 'Enter' && void handleSearch()}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !searching) void handleSearch();
+                    }}
                     placeholder={t('例如：高频抖动、头尾发呆、夹爪抽搐、疑似失败、高分优质…', 'e.g., high jerk, idle dead-zone, gripper chatter, failure, high score…')}
                     className="h-8 text-xs"
                   />

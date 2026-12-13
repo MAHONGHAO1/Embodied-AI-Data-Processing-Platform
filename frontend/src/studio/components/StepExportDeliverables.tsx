@@ -10,7 +10,34 @@ interface StepExportPipelineBarProps {
 
 export function StepExportPipelineBar({ summary: s, exportResult }: StepExportPipelineBarProps) {
   const { t } = useI18n();
-  const annotatedCount = (s.relabeled_episodes ?? 0) + (s.segmented_episodes ?? 0);
+  const repaired = s.repaired_spike_count ?? 0;
+  const lagAligned = s.lag_aligned_episodes ?? 0;
+  const smoothed = s.smoothed_episodes ?? 0;
+  const hasInspectEdits =
+    s.dropped_count > 0 || s.trimmed_episodes > 0 || repaired > 0 || lagAligned > 0 || smoothed > 0;
+  const inspectZhParts = [
+    s.dropped_count > 0 || s.trimmed_episodes > 0 ? `删${s.dropped_count} · 剪${s.trimmed_episodes}` : '',
+    repaired > 0 ? `修${repaired}点` : '',
+    lagAligned > 0 ? `对齐${lagAligned}` : '',
+    smoothed > 0 ? `平滑${smoothed}` : '',
+  ].filter(Boolean);
+  const inspectEnParts = [
+    s.dropped_count > 0 || s.trimmed_episodes > 0 ? `-${s.dropped_count} drop · ${s.trimmed_episodes} trim` : '',
+    repaired > 0 ? `${repaired} fix` : '',
+    lagAligned > 0 ? `${lagAligned} lag` : '',
+    smoothed > 0 ? `${smoothed} smooth` : '',
+  ].filter(Boolean);
+
+  const relabeled = s.relabeled_episodes ?? 0;
+  const segmented = s.segmented_episodes ?? 0;
+  const hasAnnotated = relabeled > 0 || segmented > 0;
+  const annotateStat = !hasAnnotated
+    ? t('跳过', 'Skipped')
+    : relabeled > 0 && segmented > 0
+      ? t(`改${relabeled} · 切${segmented}条`, `${relabeled} relabel · ${segmented} split`)
+      : relabeled > 0
+        ? t(`改 ${relabeled} 条`, `${relabeled} relabeled`)
+        : t(`切 ${segmented} 条`, `${segmented} split`);
 
   const pipelineNodes = [
     {
@@ -25,20 +52,14 @@ export function StepExportPipelineBar({ summary: s, exportResult }: StepExportPi
       title: t('体检洗片', 'Inspect'),
       isHuman: false,
       done: true,
-      stat:
-        s.dropped_count === 0 && s.trimmed_episodes === 0 && (s.repaired_spike_count ?? 0) === 0
-          ? t('未修改（0 项）', 'Unmodified (0)')
-          : t(
-              `删${s.dropped_count} · 剪${s.trimmed_episodes}${(s.repaired_spike_count ?? 0) > 0 ? ` · 修${s.repaired_spike_count}点` : ''}`,
-              `-${s.dropped_count} drop · ${s.trimmed_episodes} trim${(s.repaired_spike_count ?? 0) > 0 ? ` · ${s.repaired_spike_count} fix` : ''}`,
-            ),
+      stat: !hasInspectEdits ? t('未修改（0 项）', 'Unmodified (0)') : t(inspectZhParts.join(' · '), inspectEnParts.join(' · ')),
     },
     {
       num: '03',
       title: t('标注切段', 'Relabel'),
       isHuman: true,
-      done: annotatedCount > 0,
-      stat: annotatedCount > 0 ? t(`改 ${annotatedCount} 条`, `${annotatedCount} edited`) : t('跳过', 'Skipped'),
+      done: hasAnnotated,
+      stat: annotateStat,
     },
     {
       num: '04',

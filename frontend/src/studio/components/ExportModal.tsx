@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Check, Copy, Download, FileJson, FolderSearch, HardDrive, Layers, Loader2, ShieldCheck, Sparkles, Zap } from 'lucide-react';
+import { AlertTriangle, Check, Copy, Download, FileJson, FolderSearch, HardDrive, Layers, Loader2, Sparkles, Zap } from 'lucide-react';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../../components/ui/dialog';
 import { Input } from '../../components/ui/input';
 import { cn } from '../../lib/utils';
+import { studioApi } from '../api';
 import { useI18n } from '../i18n';
 import { translateBackendText } from '../i18n_messages';
-import type { AccelModeOption, ExportFormatOption, ExportResponse, StudioSessionSnapshot, StudioSettings, TransformSpec } from '../types';
+import type { AccelModeOption, ExportFormatOption, ExportProgressResponse, ExportResponse, StudioSessionSnapshot, StudioSettings, TransformSpec } from '../types';
 import { DirectoryBrowserModal } from './DirectoryBrowserModal';
+import { ExportModalResultBox, ExportProgressBanner } from './ExportModalResultBox';
 import { copyTextToClipboard, triggerJsonDownload } from './RecipeHandoffPopover';
 import { TransformToolboxPanel, validateTransformSpec } from './TransformToolboxPanel';
 
@@ -19,6 +21,7 @@ interface ExportModalProps {
   defaultExportRoot: string;
   browseEnabled?: boolean;
   globalSettings?: StudioSettings | null;
+  onExportingChange?: (active: boolean) => void;
   onExport: (payload: {
     output_dir?: string;
     export_format?: ExportFormatOption;
@@ -39,6 +42,7 @@ export function ExportModal({
   defaultExportRoot,
   browseEnabled = true,
   globalSettings,
+  onExportingChange,
   onExport,
 }: ExportModalProps) {
   const { lang, t } = useI18n();
@@ -61,13 +65,46 @@ export function ExportModal({
   const [valRatio, setValRatio] = useState('0');
   const [outputDir, setOutputDir] = useState('');
   const [exporting, setExporting] = useState(false);
+  const [exportProg, setExportProg] = useState<ExportProgressResponse | null>(null);
   const [result, setResult] = useState<ExportResponse | null>(null);
   const [error, setError] = useState('');
   const [copiedCmd, setCopiedCmd] = useState(false);
-  const [copiedHfCmd, setCopiedHfCmd] = useState(false);
+  const [downloadedRecipe, setDownloadedRecipe] = useState(false);
   const [browseOpen, setBrowseOpen] = useState(false);
   const accelDirtyRef = useRef(false);
   const minFramesDirtyRef = useRef(false);
+
+  useEffect(() => {
+    onExportingChange?.(exporting);
+  }, [exporting, onExportingChange]);
+
+  useEffect(() => () => onExportingChange?.(false), [onExportingChange]);
+
+  useEffect(() => {
+    if (!exporting) {
+      setExportProg(null);
+      return;
+    }
+    let alive = true;
+    let sawActive = false;
+    const poll = () => {
+      studioApi
+        .exportProgress(session.session_id)
+        .then((p) => {
+          if (!alive || !p || typeof p.active !== 'boolean') return;
+          if (!p.active && !sawActive) return;
+          if (p.active) sawActive = true;
+          setExportProg(p);
+        })
+        .catch(() => {});
+    };
+    poll();
+    const timer = window.setInterval(poll, 400);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [exporting, session.session_id]);
 
   useEffect(() => {
     if (open) {
@@ -139,19 +176,24 @@ export function ExportModal({
   const handleCopyCli = async () => {
     const ok = await copyTextToClipboard(s.lerobot_edit_command);
     if (ok) {
+      setError('');
       setCopiedCmd(true);
       window.setTimeout(() => setCopiedCmd(false), 1800);
+    } else {
+      setError(t('复制失败，请手动选中路径复制', 'Copy failed — please select and copy manually'));
     }
   };
 
   const handleDownloadRecipe = () => {
     const safeName = (session.label || 'dataset').replace(/[^a-zA-Z0-9_\u4e00-\u9fa5.-]+/g, '_');
     triggerJsonDownload(`${safeName}.robodata_recipe.json`, session.recipe);
+    setDownloadedRecipe(true);
+    window.setTimeout(() => setDownloadedRecipe(false), 1800);
   };
 
   return (
     <>
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={(next) => { if (!next && exporting) return; onOpenChange(next); }}>
       <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>
@@ -403,7 +445,7 @@ export function ExportModal({
           </div>
           <div className="space-y-1">
             <label className="text-[11px] text-[var(--fg-muted)]">{t('验证集切分比例 (val_ratio)', 'Validation Split Ratio (val_ratio)')}</label>
-            <Input type="number" step="0.05" min={0} max={0.45} aria-label={t('验证集切分比例', 'Validation split ratio')} value={valRatio} onChange={(e) => setValRatio(e.target.value)} />
+            <Input type="number" step="0.05" min={0} max={0.49} aria-label={t('验证集切分比例', 'Validation split ratio')} value={valRatio} onChange={(e) => setValRatio(e.target.value)} />
           </div>
           <div className="flex items-end pb-2">
             <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--fg-secondary)] cursor-pointer">
@@ -433,8 +475,8 @@ export function ExportModal({
             <span className="text-[11px] font-medium text-[var(--fg-muted)]">{t('官方 lerobot-edit-dataset 等效命令', 'Equivalent official lerobot-edit-dataset CLI')}</span>
             <div className="flex items-center gap-1.5">
               <Button variant="ghost" size="xs" onClick={handleDownloadRecipe}>
-                <FileJson className="h-3 w-3" />
-                <span>{t('下载 JSON 配方', 'Download JSON Recipe')}</span>
+                {downloadedRecipe ? <Check className="h-3 w-3 text-[var(--ok)]" /> : <FileJson className="h-3 w-3" />}
+                <span>{downloadedRecipe ? t('已开始下载 ✓', 'Download Started ✓') : t('下载 JSON 配方', 'Download JSON Recipe')}</span>
               </Button>
               <Button variant="ghost" size="xs" onClick={handleCopyCli}>
                 {copiedCmd ? <Check className="h-3 w-3 text-[var(--ok)]" /> : <Copy className="h-3 w-3" />}
@@ -448,74 +490,25 @@ export function ExportModal({
         </div>
 
         {error && (
-          <div className="mb-3 rounded-md border border-[var(--danger)]/35 bg-[var(--danger-soft)] px-3 py-2 text-xs text-[var(--danger)]">
+          <div role="alert" className="mb-3 rounded-md border border-[var(--danger)]/35 bg-[var(--danger-soft)] px-3 py-2 text-xs text-[var(--danger)]">
             {error}
           </div>
         )}
 
-        {result && (
-          <div className="mb-3 space-y-1.5 rounded-lg border border-[var(--ok)]/35 bg-[var(--ok-soft)] p-3 text-xs text-[var(--ok)]">
-            <div className="flex items-center gap-1.5 font-semibold">
-              <Sparkles className="h-4 w-4" />
-              <span>{t(`导出成功！（${result.mode === 'logical' ? '极速逻辑' : '物理瘦身'} · 耗时 ${result.elapsed_ms} ms）`, `Export succeeded! (${result.mode === 'logical' ? 'Logical' : 'Physical'} · ${result.elapsed_ms} ms)`)}</span>
-            </div>
-            <div className="font-mono text-[11px] text-[var(--fg-primary)] break-all">{result.output_dir}</div>
-            {result.acceleration && (
-              <div className="inline-flex items-center gap-1.5 rounded border border-emerald-500/25 bg-[var(--bg-elevated)] px-2 py-0.5 font-mono text-[10px] text-[var(--fg-secondary)]">
-                <Zap className="h-3 w-3 text-sky-400" />
-                <span>{lang === 'en' ? (result.acceleration.label_en || result.acceleration.label_zh) : result.acceleration.label_zh}</span>
-              </div>
-            )}
-            <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--fg-secondary)]">
-              <span>{t(`已写出 ${result.episodes_exported} 条轨迹 / ${result.frames_exported} 帧 / ${result.tasks_exported ?? 1} 个任务`, `Wrote ${result.episodes_exported} episodes / ${result.frames_exported} frames / ${result.tasks_exported ?? 1} tasks`)}</span>
-              <span>·</span>
-              <span className="inline-flex items-center gap-1 text-[var(--ok)]">
-                <ShieldCheck className="h-3.5 w-3.5" />
-                {result.timestamp_verification?.skipped_format
-                  ? t(`格式 ${result.export_format || formatLabel} · 时间戳校验 SKIPPED`, `Format ${result.export_format || formatLabel} · Timestamp check SKIPPED`)
-                  : t(`meta/stats.json 已重算 · 时间戳自检 ${result.timestamp_verification?.ok ? 'PASS' : 'WARN'}`, `meta/stats.json recomputed · Timestamp check ${result.timestamp_verification?.ok ? 'PASS' : 'WARN'}`)}
-              </span>
-            </div>
-            {result.hf_upload_command && (
-              <div className="mt-1 flex items-center justify-between gap-2 rounded border border-emerald-500/25 bg-[var(--bg-elevated)] px-2 py-1">
-                <code className="truncate font-mono text-[10px] text-[var(--fg-secondary)]">{result.hf_upload_command}</code>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="xs"
-                  onClick={() => {
-                    void copyTextToClipboard(result.hf_upload_command || '').then((ok) => {
-                      if (!ok) return;
-                      setCopiedHfCmd(true);
-                      window.setTimeout(() => setCopiedHfCmd(false), 1800);
-                    });
-                  }}
-                >
-                  {copiedHfCmd ? <Check className="h-3 w-3 text-[var(--ok)]" /> : <Copy className="h-3 w-3" />}
-                  <span>{copiedHfCmd ? t('已复制', 'Copied') : t('复制上传命令', 'Copy Upload Cmd')}</span>
-                </Button>
-              </div>
-            )}
-            {result.cross_device_copy && (
-              <div className="text-[11px] text-amber-700 dark:text-amber-300">
-                {t('ℹ 检测到跨磁盘导出，无法使用硬链接，已自动切换为安全文件拷贝（原目录仍 100% 只读）。', 'ℹ Cross-device export detected; fell back from hard links to safe file copy (source stays 100% read-only).')}
-              </div>
-            )}
-            {result.stats_warnings && result.stats_warnings.length > 0 && (
-              <div className="mt-1 space-y-0.5 rounded bg-amber-500/15 px-2 py-1.5 text-[11px] text-amber-700 dark:text-amber-300">
-                {result.stats_warnings.map((w, i) => (
-                  <div key={i} className="flex items-start gap-1">
-                    <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
-                    <span>{translateBackendText(w.message, lang)}</span>
-                  </div>
-                ))}
-              </div>
-            )}
+        {exporting && (
+          <div className="mb-3">
+            <ExportProgressBanner
+              exportProg={exportProg}
+              isFrameSource={isFrameSource}
+              mode={requiresPhysical ? 'physical' : mode}
+            />
           </div>
         )}
 
+        {result && <ExportModalResultBox result={result} formatLabel={formatLabel} />}
+
         <div className="flex items-center justify-end gap-2">
-          <Button variant="ghost" size="md" onClick={() => onOpenChange(false)}>
+          <Button variant="ghost" size="md" disabled={exporting} onClick={() => onOpenChange(false)}>
             {t('关闭', 'Close')}
           </Button>
           <Button variant="default" size="md" disabled={exporting || s.episodes_after === 0} onClick={handleRunExport}>

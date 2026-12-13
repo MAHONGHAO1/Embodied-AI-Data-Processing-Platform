@@ -294,6 +294,7 @@ def test_criterion6_double_click_launchers_and_desktop_shortcut_api_and_cli(
     monkeypatch.setenv("ROBODATA_HOME", str(tmp_path / "home_shortcut"))
     monkeypatch.setenv("ROBODATA_DESKTOP_DIR", str(fake_desktop))
     monkeypatch.setenv("ROBODATA_NO_WSH_LNK", "1")
+    monkeypatch.delenv("ROBODATA_WEB_PORT", raising=False)
 
     with TestClient(create_app()) as client:
         res = client.post("/api/studio/desktop-shortcut")

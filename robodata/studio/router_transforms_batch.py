@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
 import uuid
@@ -19,7 +19,7 @@ from .desktop_window import get_desktop_lifecycle
 from .engine import get_studio_manager
 from .export_pipeline import format_export_progress
 from .exporters_extra import export_dataset_multiformat
-from .fs import is_remote_browse_allowed, normalize_user_path, reject_unc_path
+from .fs import is_remote_browse_allowed, normalize_user_path, reject_unc_path, safe_export_stem
 from .settings import resolve_default_export_root
 
 router_transforms_batch = APIRouter(prefix="/api/studio", tags=["studio-transforms-batch"])
@@ -86,9 +86,9 @@ async def export_advanced_endpoint(session_id: str, request: AdvancedExportReque
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
     else:
-        ts_tag = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+        ts_tag = datetime.now().strftime("%Y%m%d_%H%M%S")
         suffix = {"lerobot_v3": "v3", "lerobot_v21": "v21", "aloha_hdf5": "aloha"}[request.export_format]
-        stamp = f"{session.root_path.name}_{suffix}_{ts_tag}_{uuid.uuid4().hex[:4]}"
+        stamp = f"{safe_export_stem(session.root_path)}_{suffix}_{ts_tag}_{uuid.uuid4().hex[:4]}"
         out_path = (Path(resolve_default_export_root()) / stamp).resolve()
 
     def _run():

@@ -90,6 +90,9 @@ def write_export_quality_reports(
     tasks_count: int,
 ) -> None:
     """Write QUALITY_REPORT.json and QUALITY_REPORT.md for a completed LeRobot export."""
+    frames_before = int(summary.get("frames_before") or 0)
+    actual_removed_frames = max(0, frames_before - int(global_frame))
+    actual_savings_pct = round(actual_removed_frames * 100.0 / frames_before, 1) if frames_before > 0 else 0.0
     report_payload: dict[str, Any] = {
         "schema_version": "1.0",
         "contract_version": CONTRACT_VERSION,
@@ -109,6 +112,8 @@ def write_export_quality_reports(
         "stats_warnings": stats_warnings,
         "timestamp_verification": ts_verify,
         "before_after": summary,
+        "actual_removed_frames": actual_removed_frames,
+        "actual_frame_savings_pct": actual_savings_pct,
         "recipe": recipe,
     }
     report_payload["contract_digest"] = digest_of(report_payload)
@@ -118,7 +123,7 @@ def write_export_quality_reports(
         "",
         f"- **导出模式**：`{effective_mode}` / 子任务模式 `{subtask_mode}` / 加速引擎 `{accel_summary['label_zh']}`（耗时 `{elapsed_ms} ms`）",
         f"- **轨迹数量**：`{summary['episodes_before']}` → **`{exported_episodes}`**（剔除 `{summary['dropped_count']}` 条坏片，跳过过短 `{len(skipped_short)}` 条）",
-        f"- **总帧数**：`{summary['frames_before']}` → **`{global_frame}`**（裁剪 `{summary['trimmed_episodes']}` 条轨迹，净省 `{summary['removed_frames']}` 帧 / `{summary['frame_savings_pct']}%`；几何修复 `{summary['repaired_spike_count']}` 处飞点，控制滞后对齐 `{summary.get('lag_aligned_episodes', 0)}` 条，几何保真平滑 `{summary.get('smoothed_episodes', 0)}` 条）",
+        f"- **总帧数**：`{frames_before}` → **`{global_frame}`**（裁剪 `{summary['trimmed_episodes']}` 条轨迹，净省 `{actual_removed_frames}` 帧 / `{actual_savings_pct}%`；几何修复 `{summary['repaired_spike_count']}` 处飞点，控制滞后对齐 `{summary.get('lag_aligned_episodes', 0)}` 条，几何保真平滑 `{summary.get('smoothed_episodes', 0)}` 条）",
         f"- **任务指令**：重标 `{summary['relabeled_episodes']}` 条 · 切分子任务 `{summary['segmented_episodes']}` 条（输出 `{tasks_count}` 个任务指令）",
         f"- **数据集切分**：`{json.dumps(splits, ensure_ascii=False)}`",
         f"- **meta/stats.json 重算**：已生成（含 `q01/q99`；零方差预警 `{len(stats_warnings)}` 项）",

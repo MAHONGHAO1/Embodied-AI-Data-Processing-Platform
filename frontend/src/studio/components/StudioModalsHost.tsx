@@ -42,6 +42,7 @@ interface StudioModalsHostProps {
   settingsModal: boolean;
   settingsInitialTab?: SettingsTab;
   setSettingsModal: (v: boolean) => void;
+  onOpenSettingsTab: (tab: SettingsTab) => void;
   relabelModal: boolean;
   setRelabelModal: (v: boolean) => void;
   vlmModal: boolean;
@@ -57,8 +58,10 @@ interface StudioModalsHostProps {
   onToggleTheme: () => void;
   onOpenDataset: (payload: Parameters<typeof studioApi.open>[0]) => Promise<void>;
   onBatchRelabel: (payload: { task_text?: string; find_text?: string; replace_text?: string }) => Promise<void>;
-  onExportComplete: (res: ExportResponse) => void;
-  onSettingsSaved: (res: StudioSettingsResponse) => void;
+  onExportComplete: (res: ExportResponse, sourceSessionId: string) => void;
+  onExportingChange?: (active: boolean) => void;
+  onMergingChange?: (active: boolean) => void;
+  onSettingsSaved: (res: StudioSettingsResponse, opts?: { silent?: boolean }) => void;
   onJumpToEpisodeFrame: (epIdx: number, frameIdx: number) => void;
   onApplySegments: (epIdx: number, segs: SubtaskSegment[]) => Promise<void>;
 }
@@ -85,6 +88,7 @@ export function StudioModalsHost({
   settingsModal,
   settingsInitialTab = 'general',
   setSettingsModal,
+  onOpenSettingsTab,
   relabelModal,
   setRelabelModal,
   vlmModal,
@@ -101,6 +105,8 @@ export function StudioModalsHost({
   onOpenDataset,
   onBatchRelabel,
   onExportComplete,
+  onExportingChange,
+  onMergingChange,
   onSettingsSaved,
   onJumpToEpisodeFrame,
   onApplySegments,
@@ -109,7 +115,10 @@ export function StudioModalsHost({
     <>
       <MappingModal
         open={mappingModal}
-        onOpenChange={setMappingModal}
+        onOpenChange={(v) => {
+          if (!v) onClearOpenError();
+          setMappingModal(v);
+        }}
         path={pendingMappingPath}
         probe={pendingProbe}
         loading={opening}
@@ -140,9 +149,11 @@ export function StudioModalsHost({
             defaultExportRoot={defaultExportRoot}
             browseEnabled={browseEnabled}
             globalSettings={globalSettings}
+            onExportingChange={onExportingChange}
             onExport={async (payload) => {
-              const res = await studioApi.exportDataset(session.session_id, payload);
-              onExportComplete(res);
+              const targetSid = session.session_id;
+              const res = await studioApi.exportDataset(targetSid, payload);
+              onExportComplete(res, targetSid);
               return res;
             }}
           />
@@ -181,7 +192,7 @@ export function StudioModalsHost({
             vlmEnabled={Boolean(globalSettings?.vlm_enabled && globalSettings?.vlm_base_url && globalSettings?.vlm_model)}
             onJumpToEpisodeFrame={onJumpToEpisodeFrame}
             onApplySegments={onApplySegments}
-            onOpenSettingsClick={() => setSettingsModal(true)}
+            onOpenSettingsClick={() => onOpenSettingsTab('advanced')}
           />
         )}
 
@@ -208,6 +219,7 @@ export function StudioModalsHost({
             open={mergeModal}
             onOpenChange={setMergeModal}
             browseEnabled={browseEnabled}
+            onMergingChange={onMergingChange}
             initialSourcePath={
               session && (session.source_kind === 'local' || session.source_kind === 'demo')
                 ? session.root_path

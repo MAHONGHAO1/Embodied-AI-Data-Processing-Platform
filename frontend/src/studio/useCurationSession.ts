@@ -57,6 +57,7 @@ export function useCurationSession({
   const filteredEpisodesRef = useRef<number[]>([]);
   const patchQueueRef = useRef<Promise<void>>(Promise.resolve());
   const opSeqRef = useRef<number>(0);
+  const openSeqRef = useRef<number>(0);
   const latestRecipeRef = useRef<StudioRecipe | null>(null);
 
   useEffect(() => {
@@ -100,10 +101,12 @@ export function useCurationSession({
       mapping?: FieldMapping;
       force_probe?: boolean;
     }) => {
+      const openSeq = ++openSeqRef.current;
       setOpening(true);
       setOpenError('');
       try {
         const res = await studioApi.open(payload);
+        if (openSeq !== openSeqRef.current) return;
         if ('status' in res && res.status === 'needs_mapping') {
           onNeedsMapping(res.path || payload.path || '', res.probe);
           return;
@@ -129,9 +132,12 @@ export function useCurationSession({
           ),
         );
       } catch (err) {
-        setOpenError(err instanceof Error ? err.message : tr('打开数据集失败', 'Failed to open dataset'));
+        if (openSeq !== openSeqRef.current) return;
+        const msg = err instanceof Error ? err.message : tr('打开数据集失败', 'Failed to open dataset');
+        setOpenError(msg);
+        showToast(msg);
       } finally {
-        setOpening(false);
+        if (openSeq === openSeqRef.current) setOpening(false);
       }
     },
     [onNeedsMapping, onDatasetOpened, setReviewSubView, setWizardStep, showToast, tr],
@@ -266,12 +272,16 @@ export function useCurationSession({
     [session, showToast, qc, tr],
   );
 
-  const handleUndo = useCallback(() => {
+  const handleUndo = useCallback(async () => {
     if (undoStack.length === 0) return;
     const last = undoStack[undoStack.length - 1];
     setUndoStack((prev) => prev.slice(0, -1));
-    void applyCurationPatch(last, false);
-    showToast(tr('已撤销上一步标记', 'Undid last action'));
+    const ok = await applyCurationPatch(last, false);
+    if (ok) {
+      showToast(tr('已撤销上一步标记', 'Undid last action'));
+    } else {
+      setUndoStack((prev) => [...prev, last]);
+    }
   }, [undoStack, applyCurationPatch, showToast, tr]);
 
   const handleSetDecision = useCallback(
@@ -290,12 +300,19 @@ export function useCurationSession({
   const maxFrame = Math.max(0, (episodeDetail?.row_count ?? 1) - 1);
 
   const handleTaskOverrideChange = useCallback(
-    (nextTask: string) => {
+    async (nextTask: string): Promise<boolean> => {
       const cleaned = nextTask.trim();
-      void applyCurationPatch({
+      const ok = await applyCurationPatch({
         task_overrides: { [String(selectedEp)]: cleaned || null },
       });
-      if (cleaned) showToast(tr(`任务指令已更新：${cleaned}`, `Task updated: ${cleaned}`));
+      if (ok) {
+        showToast(
+          cleaned
+            ? tr(`任务指令已更新：${cleaned}`, `Task updated: ${cleaned}`)
+            : tr('已恢复原始任务指令', 'Restored original task instruction'),
+        );
+      }
+      return ok;
     },
     [applyCurationPatch, selectedEp, showToast, tr],
   );

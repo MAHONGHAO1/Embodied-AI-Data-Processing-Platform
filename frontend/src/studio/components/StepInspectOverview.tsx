@@ -1,13 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Activity,
-  AlertTriangle,
   ArrowRight,
   Film,
-  Info,
   Loader2,
   RotateCcw,
-  Scissors,
   Sparkles,
   Undo2,
 } from 'lucide-react';
@@ -18,14 +14,13 @@ import {
   computeDimensionScores,
   computeRuleBoard,
   computeScoreHistogram,
-  getPlainRuleLabel,
   isEpisodeBadCandidate,
 } from '../quality';
 import type { DatasetInsights, StudioSessionSnapshot } from '../types';
 import { DatasetInsightsPanel } from './DatasetInsightsPanel';
 import { StepInspectBottomPanels } from './StepInspectBottomPanels';
 import { StepInspectEpisodeMatrix } from './StepInspectEpisodeMatrix';
-import { StepInspectScoreCard } from './StepInspectScoreCard';
+import { StepInspectScoreCard, StepInspectStatusBanners } from './StepInspectScoreCard';
 
 export type ReviewPresetFilter = 'issues' | 'all' | 'bad' | 'trim' | 'good';
 
@@ -45,6 +40,7 @@ interface StepInspectOverviewProps {
   }) => Promise<void>;
   onDropDuplicates: (episodeIndices: number[]) => Promise<void>;
   onAlignTailMismatches?: () => Promise<void>;
+  onRetryDeepScan?: () => Promise<boolean | void>;
   onResetAll: () => void;
   onUndo: () => void;
   onOpenVideoReview: (preset: ReviewPresetFilter, jumpEpisode?: number) => void;
@@ -62,6 +58,7 @@ export function StepInspectOverview({
   onAutoClean,
   onDropDuplicates,
   onAlignTailMismatches,
+  onRetryDeepScan,
   onResetAll,
   onUndo,
   onOpenVideoReview,
@@ -76,6 +73,16 @@ export function StepInspectOverview({
   const [alignLag, setAlignLag] = useState(true);
   const [smoothJerk, setSmoothJerk] = useState(false);
   const [confirmMassDrop, setConfirmMassDrop] = useState(false);
+  const [pendingCleanOpts, setPendingCleanOpts] = useState<{
+    dropBad: boolean;
+    trimIdle: boolean;
+    repairSpikes?: boolean;
+    alignLag?: boolean;
+    smoothJerk?: boolean;
+    dropCount: number;
+    ratio: number;
+  } | null>(null);
+  const [confirmResetAll, setConfirmResetAll] = useState(false);
   const [didAutoDrop, setDidAutoDrop] = useState(false);
   const prevBadUndroppedRef = useRef<number>(0);
   const prevDeepCompletedRef = useRef<number>(session.deep_scan.completed);
@@ -146,27 +153,73 @@ export function StepInspectOverview({
   const pendingDropRatio =
     dropBad && stats.totalEpisodes > 0 ? projectedDropCount / stats.totalEpisodes : 0;
 
-  const executeAutoClean = async () => {
+  useEffect(() => {
+    if (!stats.hasAnyEdits) setConfirmResetAll(false);
+  }, [stats.hasAnyEdits]);
+
+  const executeAutoClean = async (optsOverride?: {
+    dropBad: boolean;
+    trimIdle: boolean;
+    repairSpikes: boolean;
+    alignLag: boolean;
+    smoothJerk: boolean;
+  }) => {
+    const opts = optsOverride ?? pendingCleanOpts ?? {
+      dropBad,
+      trimIdle,
+      repairSpikes,
+      alignLag: effectiveAlignLag,
+      smoothJerk,
+    };
     setConfirmMassDrop(false);
-    if (dropBad) setDidAutoDrop(true);
+    setPendingCleanOpts(null);
+    if (opts.dropBad) setDidAutoDrop(true);
     setNewlyFoundAlert(0);
-    await onAutoClean({ dropBad, trimIdle, repairSpikes, alignLag: effectiveAlignLag, smoothJerk });
+    await onAutoClean({
+      dropBad: opts.dropBad,
+      trimIdle: opts.trimIdle,
+      repairSpikes: opts.repairSpikes,
+      alignLag: opts.alignLag,
+      smoothJerk: opts.smoothJerk,
+    });
   };
 
   const handleRunAutoClean = async () => {
     if (dropBad && projectedDropCount > 0 && pendingDropRatio >= 0.2) {
+      setPendingCleanOpts({
+        dropBad,
+        trimIdle,
+        repairSpikes,
+        alignLag: effectiveAlignLag,
+        smoothJerk,
+        dropCount: projectedDropCount,
+        ratio: pendingDropRatio,
+      });
       setConfirmMassDrop(true);
       return;
     }
-    await executeAutoClean();
+    setPendingCleanOpts(null);
+    await executeAutoClean({
+      dropBad,
+      trimIdle,
+      repairSpikes,
+      alignLag: effectiveAlignLag,
+      smoothJerk,
+    });
   };
 
   const handleDropNewlyFound = async () => {
     const ratio = stats.totalEpisodes > 0 ? stats.badUndroppedCount / stats.totalEpisodes : 0;
     if (stats.badUndroppedCount > 0 && ratio >= 0.2) {
-      setDropBad(true);
-      setTrimIdle(false);
-      setRepairSpikes(false);
+      setPendingCleanOpts({
+        dropBad: true,
+        trimIdle: false,
+        repairSpikes: false,
+        alignLag: false,
+        smoothJerk: false,
+        dropCount: stats.badUndroppedCount,
+        ratio,
+      });
       setConfirmMassDrop(true);
       return;
     }
@@ -179,122 +232,19 @@ export function StepInspectOverview({
   return (
     <main className="flex-1 overflow-y-auto px-3 py-4 sm:px-6 sm:py-6">
       <div className="mx-auto max-w-6xl space-y-4">
-        {/* Stage-2 Background Video Scan Bar */}
-        {deepScan.status === 'running' && (
-          <div className="flex items-center justify-between gap-3 rounded-lg border border-indigo-200 bg-indigo-50/70 px-3.5 py-2 text-xs text-indigo-800 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-200">
-            <div className="flex items-center gap-2 font-medium">
-              <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
-              <span>{t(`视频深度扫描 ${deepScan.completed}/${deepScan.total}`, `Deep Video Scan ${deepScan.completed}/${deepScan.total}`)}</span>
-            </div>
-            <div className="h-1.5 w-28 sm:w-40 overflow-hidden rounded-full bg-indigo-200/70 dark:bg-indigo-950">
-              <div
-                className="h-full rounded-full bg-indigo-700 dark:bg-indigo-400 transition-all"
-                style={{ width: `${Math.round((deepScan.completed / Math.max(1, deepScan.total)) * 100)}%` }}
-              />
-            </div>
-          </div>
-        )}
-
-        {/* Systemic Hard-Error Mapping/Format Warning (>50% episodes hit same hard error) */}
-        {stats.systemicHardError && (
-          <div
-            role="alert"
-            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-300/80 bg-rose-50/80 px-3.5 py-2.5 text-xs text-rose-800 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-200"
-          >
-            <div className="flex items-center gap-2 font-medium">
-              <AlertTriangle className="h-4 w-4 shrink-0" />
-              <span>
-                {t(
-                  `全集 ${stats.systemicHardError.count}/${stats.systemicHardError.total} 条（${Math.round(stats.systemicHardError.ratio * 100)}%）均命中同一硬错误「${stats.systemicHardError.label}」——疑似字段映射或目录结构不匹配，建议先检查映射而非直接删除。`,
-                  `${stats.systemicHardError.count}/${stats.systemicHardError.total} episodes (${Math.round(stats.systemicHardError.ratio * 100)}%) hit the same hard error "${getPlainRuleLabel(stats.systemicHardError.rule, stats.systemicHardError.label, lang)}" — likely a schema mapping or folder layout mismatch. Check mapping before dropping.`,
-                )}
-              </span>
-            </div>
-            {onEditMappingClick && (
-              <Button variant="outline" size="xs" onClick={onEditMappingClick}>
-                {t('检查字段映射', 'Inspect Field Mapping')}
-              </Button>
-            )}
-          </div>
-        )}
-
-        {/* 1-Click Self-Rescue Banner for Camera/Table Tail Frame Mismatch */}
-        {stats.tailMismatchUnalignedCount > 0 && onAlignTailMismatches && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300/80 bg-amber-50/80 px-3.5 py-2.5 text-xs text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200">
-            <div className="flex items-center gap-2 font-medium">
-              <Scissors className="h-3.5 w-3.5 shrink-0 text-amber-700 dark:text-amber-300" />
-              <span>
-                {t(
-                  `检测到 ${stats.tailMismatchUnalignedCount} 条轨迹相机画面帧数少于关节表（常见于停录截断），原样导出会触发帧数越界报错。`,
-                  `${stats.tailMismatchUnalignedCount} episode(s) have fewer camera frames than tabular rows (typical Ctrl+C stop cutoff). Unaligned export will fail.`,
-                )}
-              </span>
-            </div>
-            <Button
-              variant="warning"
-              size="xs"
-              disabled={busy}
-              onClick={() => void onAlignTailMismatches()}
-            >
-              {t('一键按最短流安全截齐', '1-Click Align Tail Frames')}
-            </Button>
-          </div>
-        )}
-
-        {/* Post-scan newly discovered alert */}
-        {newlyFoundAlert > 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300/70 bg-[var(--warn-soft)] px-3.5 py-2 text-xs text-[var(--warn)]">
-            <div className="flex items-center gap-2 font-medium">
-              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-              <span>{t(`视频深检新发现 ${newlyFoundAlert} 条故障轨迹`, `Deep scan found ${newlyFoundAlert} more faulty episodes`)}</span>
-            </div>
-            <Button
-              variant="warning"
-              size="xs"
-              disabled={busy}
-              onClick={() => void handleDropNewlyFound()}
-            >
-              {t('一并剔除', 'Drop All')}
-            </Button>
-          </div>
-        )}
-
-        {/* Gentle Blue Hardware Characteristic Notice (Uniform 2-4f Servo Delay — No Score Penalty) */}
-        {stats.hardwareLagCount > 0 && (
-          <div
-            data-testid="hardware-lag-info-banner"
-            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-300/80 bg-sky-50/80 px-3.5 py-2.5 text-xs text-sky-900 dark:border-sky-500/40 dark:bg-sky-500/10 dark:text-sky-200"
-          >
-            <div className="flex items-center gap-2 font-medium">
-              <Info className="h-4 w-4 shrink-0 text-sky-600 dark:text-sky-400" />
-              <span>
-                {t(
-                  `机型特性提示：检测到全批稳定存在约 ${stats.hardwareLagFrames} 帧（约 ${stats.hardwareLagSeconds} 秒）马达轻微跟随延迟，属于该硬件正常体质，未扣健康分。`,
-                  `Hardware Characteristic: Uniform ~${stats.hardwareLagFrames}-frame (~${stats.hardwareLagSeconds}s) follower servo delay detected across batch (normal hardware behavior, no score penalty).`,
-                )}
-              </span>
-            </div>
-            <Button
-              variant="outline"
-              size="xs"
-              data-testid="align-hardware-lag-btn"
-              disabled={busy}
-              onClick={() =>
-                void onAutoClean({
-                  dropBad: false,
-                  trimIdle: false,
-                  repairSpikes: false,
-                  alignLag: true,
-                  smoothJerk: false,
-                })
-              }
-              className="gap-1 border-sky-400/50"
-            >
-              <Activity className="h-3 w-3 text-sky-600 dark:text-sky-400" />
-              <span>{t(`可选：一键对齐延迟 (${stats.hardwareLagCount})`, `Optional: Align Lag (${stats.hardwareLagCount})`)}</span>
-            </Button>
-          </div>
-        )}
+        <StepInspectStatusBanners
+          deepScan={deepScan}
+          stats={stats}
+          newlyFoundAlert={newlyFoundAlert}
+          busy={busy}
+          onRetryDeepScan={onRetryDeepScan}
+          onEditMappingClick={onEditMappingClick}
+          onAlignTailMismatches={onAlignTailMismatches}
+          onDropNewlyFound={handleDropNewlyFound}
+          onAlignHardwareLag={() =>
+            onAutoClean({ dropBad: false, trimIdle: false, repairSpikes: false, alignLag: true, smoothJerk: false })
+          }
+        />
 
         {/* 16:9 Widescreen 2-Column Architecture (Stacks cleanly to 1 column on 9:16 mobile) */}
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-stretch">
@@ -410,13 +360,47 @@ export function StepInspectOverview({
                   )}
 
                   {stats.hasAnyEdits && (
-                    <Button variant="ghost" size="md" disabled={busy} onClick={onResetAll}>
+                    <Button variant="ghost" size="md" disabled={busy} onClick={() => setConfirmResetAll((v) => !v)}>
                       <RotateCcw className="h-3.5 w-3.5" />
                       <span>{t('一键还原', 'Reset All')}</span>
                     </Button>
                   )}
                 </div>
               </div>
+
+              {confirmResetAll && stats.hasAnyEdits && (
+                <div
+                  role="alertdialog"
+                  data-testid="confirm-reset-all-bar"
+                  aria-label={t('确认还原全部标记', 'Confirm reset all edits')}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-400/70 bg-[var(--warn-soft)] px-3.5 py-2.5 text-xs text-[var(--fg-primary)]"
+                >
+                  <div className="font-medium">
+                    {t(
+                      '确定清空当前数据集的全部筛片、裁剪、修复与改指令记录？此操作不可通过 Ctrl+Z 撤销。',
+                      'Clear all keep/drop decisions, trims, repairs, and task edits? This cannot be undone with Ctrl+Z.',
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <Button type="button" variant="outline" size="xs" onClick={() => setConfirmResetAll(false)}>
+                      {t('取消', 'Cancel')}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="danger"
+                      size="xs"
+                      data-testid="confirm-reset-all-btn"
+                      disabled={busy}
+                      onClick={() => {
+                        setConfirmResetAll(false);
+                        onResetAll();
+                      }}
+                    >
+                      {t('确认全部还原', 'Confirm Reset All')}
+                    </Button>
+                  </div>
+                </div>
+              )}
 
               {/* High-ratio mass-drop safety confirmation bar (>=20% episodes) */}
               {confirmMassDrop && (
@@ -428,8 +412,8 @@ export function StepInspectOverview({
                   <div className="space-y-0.5">
                     <div className="font-semibold">
                       {t(
-                        `确认整条剔除 ${projectedDropCount}/${stats.totalEpisodes} 条轨迹（占比 ${Math.round(pendingDropRatio * 100)}%）？`,
-                        `Drop ${projectedDropCount}/${stats.totalEpisodes} episodes (${Math.round(pendingDropRatio * 100)}%)?`,
+                        `确认整条剔除 ${pendingCleanOpts?.dropCount ?? projectedDropCount}/${stats.totalEpisodes} 条轨迹（占比 ${Math.round((pendingCleanOpts?.ratio ?? pendingDropRatio) * 100)}%）？`,
+                        `Drop ${pendingCleanOpts?.dropCount ?? projectedDropCount}/${stats.totalEpisodes} episodes (${Math.round((pendingCleanOpts?.ratio ?? pendingDropRatio) * 100)}%)?`,
                       )}
                     </div>
                     <div className="text-[11px] opacity-85">
@@ -440,11 +424,18 @@ export function StepInspectOverview({
                     </div>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
-                    <Button variant="outline" size="xs" onClick={() => setConfirmMassDrop(false)}>
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      onClick={() => {
+                        setConfirmMassDrop(false);
+                        setPendingCleanOpts(null);
+                      }}
+                    >
                       {t('取消', 'Cancel')}
                     </Button>
                     <Button variant="danger" size="xs" disabled={busy} onClick={() => void executeAutoClean()}>
-                      {t(`确认剔除 ${projectedDropCount} 条`, `Confirm Drop ${projectedDropCount}`)}
+                      {t(`确认剔除 ${pendingCleanOpts?.dropCount ?? projectedDropCount} 条`, `Confirm Drop ${pendingCleanOpts?.dropCount ?? projectedDropCount}`)}
                     </Button>
                   </div>
                 </div>

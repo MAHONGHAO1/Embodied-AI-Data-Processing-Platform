@@ -8,6 +8,7 @@ Designed for real embodied-AI engineers running RoboData Studio across:
 
 from __future__ import annotations
 
+import ctypes
 import getpass
 from datetime import datetime, timezone
 import json
@@ -18,6 +19,7 @@ import re
 import socket
 import string
 import sys
+import threading
 from typing import Any
 import uuid
 
@@ -27,6 +29,19 @@ DATASET_FILE_SUFFIXES = {".hdf5", ".h5", ".mcap", ".bag"}
 _TFRECORD_BROWSE_RE = re.compile(r"\.tfrecord(?:-\d+-of-\d+)?(?:\.gz)?$", re.IGNORECASE)
 MAX_BROWSE_ENTRIES = 400
 MAX_RECENT_ENTRIES = 10
+_RECENT_LOCK = threading.Lock()
+
+
+def safe_export_stem(path: Path | str) -> str:
+    """Return a filesystem-safe export directory prefix from a dataset dir or file path."""
+    p = Path(path)
+    try:
+        use_stem = p.is_file() or p.suffix.lower() in DATASET_FILE_SUFFIXES
+    except OSError:
+        use_stem = p.suffix.lower() in DATASET_FILE_SUFFIXES
+    raw = p.stem if use_stem else p.name
+    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", raw).strip("._ ")
+    return cleaned or "dataset"
 
 
 def detect_os_family() -> str:
@@ -153,6 +168,30 @@ def pick_available_port(host: str, preferred_port: int, *, max_tries: int = 20) 
     )
 
 
+def _list_windows_local_drives() -> list[dict[str, str]]:
+    """Enumerate local/removable/RAM drives via Win32 bitmask so offline mapped NAS drives never hang."""
+    roots: list[dict[str, str]] = []
+    try:
+        k32 = ctypes.windll.kernel32
+        mask = int(k32.GetLogicalDrives())
+        for idx, drive in enumerate(string.ascii_uppercase):
+            if not (mask & (1 << idx)):
+                continue
+            root_str = f"{drive}:\\"
+            if int(k32.GetDriveTypeW(root_str)) in {2, 3, 6}:  # REMOVABLE, FIXED, RAMDISK
+                roots.append({"label": root_str, "path": root_str})
+        return roots
+    except (AttributeError, OSError):
+        for drive in string.ascii_uppercase:
+            dp = Path(f"{drive}:\\")
+            try:
+                if dp.exists():
+                    roots.append({"label": f"{drive}:\\", "path": str(dp)})
+            except OSError:
+                continue
+        return roots
+
+
 def _list_quick_roots() -> list[dict[str, str]]:
     roots: list[dict[str, str]] = []
     home = Path.home().resolve()
@@ -161,13 +200,7 @@ def _list_quick_roots() -> list[dict[str, str]]:
     if cwd != home:
         roots.append({"label": "当前工作目录", "path": str(cwd)})
     if detect_os_family() == "windows":
-        for drive in string.ascii_uppercase:
-            dp = Path(f"{drive}:\\")
-            try:
-                if dp.exists():
-                    roots.append({"label": f"{drive}:\\", "path": str(dp)})
-            except OSError:
-                continue
+        roots.extend(_list_windows_local_drives())
     else:
         roots.append({"label": "根目录 (/)", "path": "/"})
         for common in ("/mnt", "/data", "/Volumes"):
@@ -232,6 +265,13 @@ def _sniff_dir_badge(entry: Path) -> str | None:
     return None
 
 
+def _safe_is_dir(entry: os.DirEntry[str]) -> bool:
+    try:
+        return entry.is_dir(follow_symlinks=True)
+    except OSError:
+        return False
+
+
 def browse_directory(
     path: str | None = None,
     *,
@@ -263,7 +303,7 @@ def browse_directory(
     except PermissionError as exc:
         raise PermissionError(f"没有权限访问目录：{target}") from exc
 
-    entries.sort(key=lambda e: (not e.is_dir(follow_symlinks=True), e.name.lower()))
+    entries.sort(key=lambda e: (not _safe_is_dir(e), e.name.lower()))
     for entry in entries:
         name = entry.name
         if not show_hidden and name.startswith("."):
@@ -328,29 +368,56 @@ def _recent_file(cache_root: Path | None = None) -> Path:
     return Path(root) / "studio_recent.json"
 
 
-def list_recent_datasets(cache_root: Path | None = None) -> list[dict[str, Any]]:
-    fp = _recent_file(cache_root)
+def _recent_dedupe_key(kind: str, target: str) -> tuple[str, str]:
+    clean = str(target or "").strip()
+    if kind == "local":
+        clean = os.path.normcase(clean)
+    return kind, clean
+
+
+def _load_recent_raw_unlocked(fp: Path) -> list[dict[str, Any]]:
     if not fp.is_file():
         return []
     try:
         data = json.loads(fp.read_text(encoding="utf-8"))
-        if not isinstance(data, list):
-            return []
-        cleaned: list[dict[str, Any]] = []
-        for item in data:
-            if not isinstance(item, dict):
-                continue
-            kind = str(item.get("kind") or "")
-            target = str(item.get("target") or "")
-            if not kind or not target:
-                continue
-            exists = True
-            if kind == "local":
-                exists = Path(target).exists()
-            cleaned.append({**item, "exists": exists})
-        return cleaned[:MAX_RECENT_ENTRIES]
-    except Exception:
+    except (OSError, ValueError, TypeError):
         return []
+    if not isinstance(data, list):
+        return []
+    out: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        kind = str(item.get("kind") or "")
+        target = str(item.get("target") or "").strip()
+        if not kind or not target:
+            continue
+        key = _recent_dedupe_key(kind, target)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({k: v for k, v in item.items() if k != "exists"})
+    return out
+
+
+def list_recent_datasets(cache_root: Path | None = None) -> list[dict[str, Any]]:
+    fp = _recent_file(cache_root)
+    with _RECENT_LOCK:
+        raw_items = _load_recent_raw_unlocked(fp)
+    cleaned: list[dict[str, Any]] = []
+    for item in raw_items:
+        kind = str(item.get("kind") or "")
+        target = str(item.get("target") or "")
+        exists = True
+        if kind == "local":
+            try:
+                exists = Path(target).exists()
+            except OSError:
+                exists = False
+        cleaned.append({**item, "exists": exists})
+    cleaned.sort(key=lambda it: not bool(it.get("exists")))
+    return cleaned[:MAX_RECENT_ENTRIES]
 
 
 def record_recent_dataset(
@@ -362,34 +429,38 @@ def record_recent_dataset(
     episode_count: int = 0,
     cache_root: Path | None = None,
 ) -> None:
-    """Persist last opened local / HF dataset atomically (skips built-in demo)."""
+    """Persist last opened local / HF dataset atomically (best-effort; skips built-in demo)."""
     if kind not in {"local", "hf_repo"} or not target.strip():
         return
     fp = _recent_file(cache_root)
-    fp.parent.mkdir(parents=True, exist_ok=True)
-    existing = list_recent_datasets(cache_root)
     norm_target = str(target).strip()
-    deduped = [
-        {k: v for k, v in item.items() if k != "exists"}
-        for item in existing
-        if not (item.get("kind") == kind and str(item.get("target") or "") == norm_target)
-    ]
-    entry = {
-        "kind": kind,
-        "target": norm_target,
-        "label": label,
-        "format_version": format_version,
-        "episode_count": int(episode_count),
-        "opened_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-    }
-    payload = [entry, *deduped][:MAX_RECENT_ENTRIES]
-    tmp = fp.with_name(f"{fp.stem}.{uuid.uuid4().hex[:8]}.tmp")
-    try:
-        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
-        os.replace(tmp, fp)
-    finally:
-        if tmp.exists():
+    new_key = _recent_dedupe_key(kind, norm_target)
+    with _RECENT_LOCK:
+        try:
+            fp.parent.mkdir(parents=True, exist_ok=True)
+            existing = _load_recent_raw_unlocked(fp)
+            deduped = [
+                item for item in existing
+                if _recent_dedupe_key(str(item.get("kind") or ""), str(item.get("target") or "")) != new_key
+            ]
+            entry = {
+                "kind": kind,
+                "target": norm_target,
+                "label": label,
+                "format_version": format_version,
+                "episode_count": int(episode_count),
+                "opened_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            }
+            payload = [entry, *deduped][:MAX_RECENT_ENTRIES]
+            tmp = fp.with_name(f"{fp.stem}.{uuid.uuid4().hex[:8]}.tmp")
             try:
-                tmp.unlink()
-            except OSError:
-                pass
+                tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
+                os.replace(tmp, fp)
+            finally:
+                if tmp.exists():
+                    try:
+                        tmp.unlink()
+                    except OSError:
+                        pass
+        except OSError:
+            return

@@ -15,8 +15,9 @@ import { useI18n } from '../i18n';
 import { generateHtmlQualityReport } from '../quality';
 import type { AccelModeOption, DatasetInsights, ExportFormatOption, ExportProgressResponse, ExportResponse, StudioSessionSnapshot, StudioSettings, TransformSpec } from '../types';
 import { DirectoryBrowserModal } from './DirectoryBrowserModal';
+import { ExportProgressBanner } from './ExportModalResultBox';
 import { ExportResultCard } from './ExportResultCard';
-import { copyTextToClipboard } from './RecipeHandoffPopover';
+import { copyTextToClipboard, triggerBlobDownload } from './RecipeHandoffPopover';
 import { StepExportAdvancedOptions } from './StepExportAdvancedOptions';
 import { StepExportDeliverables, StepExportPipelineBar } from './StepExportDeliverables';
 import { validateTransformSpec } from './TransformToolboxPanel';
@@ -28,6 +29,10 @@ interface StepExportPageProps {
   browseEnabled?: boolean;
   globalSettings?: StudioSettings | null;
   exportResult: ExportResponse | null;
+  opening?: boolean;
+  busyBatch?: boolean;
+  onExportingChange?: (active: boolean) => void;
+  onNotify?: (msg: string) => void;
   onExport: (payload: {
     output_dir?: string;
     export_format?: ExportFormatOption;
@@ -53,6 +58,10 @@ export function StepExportPage({
   browseEnabled = true,
   globalSettings,
   exportResult,
+  opening = false,
+  busyBatch = false,
+  onExportingChange,
+  onNotify,
   onExport,
   onAlignTailMismatches,
   onResetAll,
@@ -90,6 +99,12 @@ export function StepExportPage({
   const [error, setError] = useState('');
   const [copiedPath, setCopiedPath] = useState(false);
   const [copiedCli, setCopiedCli] = useState(false);
+
+  useEffect(() => {
+    onExportingChange?.(exporting);
+  }, [exporting, onExportingChange]);
+
+  useEffect(() => () => onExportingChange?.(false), [onExportingChange]);
 
   useEffect(() => {
     if (!exporting) {
@@ -198,29 +213,35 @@ export function StepExportPage({
   const handleCopyPath = async (text: string) => {
     const ok = await copyTextToClipboard(text);
     if (ok) {
+      setError('');
       setCopiedPath(true);
       window.setTimeout(() => setCopiedPath(false), 1800);
+    } else {
+      const msg = t('复制失败，请手动选中路径复制', 'Copy failed — please select and copy manually');
+      setError(msg);
+      onNotify?.(msg);
     }
   };
 
   const handleCopyCli = async () => {
     const ok = await copyTextToClipboard(s.lerobot_edit_command);
     if (ok) {
+      setError('');
       setCopiedCli(true);
       window.setTimeout(() => setCopiedCli(false), 1800);
+    } else {
+      const msg = t('复制失败，请手动选中路径复制', 'Copy failed — please select and copy manually');
+      setError(msg);
+      onNotify?.(msg);
     }
   };
 
   const handleDownloadHtmlReport = () => {
     const html = generateHtmlQualityReport(session, exportResult, insights, lang);
-    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
     const safeName = session.label.replace(/[^\w\u4e00-\u9fa5-]+/g, '_').slice(0, 40) || 'dataset';
-    a.download = t(`robodata-体检报告-${safeName}.html`, `robodata-report-${safeName}.html`);
-    a.click();
-    URL.revokeObjectURL(url);
+    const filename = t(`robodata-体检报告-${safeName}.html`, `robodata-report-${safeName}.html`);
+    triggerBlobDownload(filename, html, 'text/html;charset=utf-8');
+    onNotify?.(t('已开始下载 HTML 体检报告', 'Started downloading HTML quality report'));
   };
 
   return (
@@ -239,7 +260,7 @@ export function StepExportPage({
                 <span>{t('原文件只读', 'Read-Only Source')}</span>
               </span>
             </div>
-            <Button variant="ghost" size="sm" onClick={onBack}>
+            <Button variant="ghost" size="sm" disabled={exporting} onClick={onBack}>
               <ArrowLeft className="h-3.5 w-3.5" />
               <span>{t('返回', 'Back')}</span>
             </Button>
@@ -266,7 +287,7 @@ export function StepExportPage({
               {s.episodes_after === 0 ? (
                 <section className="rounded-xl border border-amber-300/70 bg-[var(--warn-soft)] p-6 text-center space-y-3">
                   <div className="text-sm font-bold text-[var(--fg-primary)]">{t('所有数据均已剔除，无法导出空集', 'All episodes dropped — cannot export an empty dataset')}</div>
-                  <Button variant="default" size="md" onClick={onResetAll}>
+                  <Button variant="default" size="md" disabled={exporting || busyBatch} onClick={onResetAll}>
                     <RotateCcw className="h-4 w-4" />
                     <span>{t('一键还原全部数据', 'Restore All Episodes')}</span>
                   </Button>
@@ -357,7 +378,7 @@ export function StepExportPage({
                         type="button"
                         variant="warning"
                         size="xs"
-                        disabled={exporting}
+                        disabled={exporting || busyBatch}
                         onClick={() => {
                           setError('');
                           void onAlignTailMismatches();
@@ -379,7 +400,7 @@ export function StepExportPage({
                           type="button"
                           variant="outline"
                           size="xs"
-                          disabled={exporting}
+                          disabled={exporting || busyBatch}
                           onClick={async () => {
                             const fixed = await onAlignTailMismatches();
                             if (fixed > 0) await handleRunExport();
@@ -421,47 +442,11 @@ export function StepExportPage({
                   </Button>
 
                   {exporting && (
-                    <div className="rounded-lg border border-indigo-200/80 bg-indigo-50/40 dark:border-indigo-500/30 dark:bg-indigo-500/10 px-3.5 py-2.5 space-y-1.5">
-                      <div className="flex items-center justify-between gap-2 text-xs">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="font-medium text-[var(--fg-primary)] truncate">
-                            {formatExportStage(exportProg?.stage || 'preparing')}
-                          </span>
-                          {(exportProg?.accel_label || exportProg?.accel_label_en) && (
-                            <span className="shrink-0 rounded bg-indigo-100/80 dark:bg-indigo-500/20 px-1.5 py-0.5 font-mono text-[10px] text-indigo-700 dark:text-indigo-200">
-                              {lang === 'en' ? exportProg.accel_label_en || exportProg.accel_label : exportProg.accel_label}
-                            </span>
-                          )}
-                        </div>
-                        <span className="font-mono text-[11px] text-indigo-700 dark:text-indigo-300">
-                          {exportPct}%
-                        </span>
-                      </div>
-                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-indigo-200/60 dark:bg-indigo-950/60">
-                        <div
-                          className="h-full rounded-full bg-indigo-600 dark:bg-indigo-400 transition-all duration-300"
-                          style={{ width: `${Math.max(4, exportPct)}%` }}
-                        />
-                      </div>
-                      {exportProg && (exportProg.total_frames > 0 || exportProg.total > 0) && (
-                        <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-[var(--fg-muted)]">
-                          <span>
-                            {t(
-                              `轨迹 ${exportProg.completed}/${exportProg.total} · 帧 ${exportProg.completed_frames}/${exportProg.total_frames}`,
-                              `Eps ${exportProg.completed}/${exportProg.total} · Frames ${exportProg.completed_frames}/${exportProg.total_frames}`,
-                            )}
-                          </span>
-                          <span>
-                            {exportProg.fps > 0
-                              ? t(
-                                  `${exportProg.fps} 帧/秒${exportProg.eta_seconds > 0.5 ? ` · 预计剩 ${Math.ceil(exportProg.eta_seconds)} 秒` : ''}`,
-                                  `${exportProg.fps} fps${exportProg.eta_seconds > 0.5 ? ` · ETA ${Math.ceil(exportProg.eta_seconds)}s` : ''}`,
-                                )
-                              : ''}
-                          </span>
-                        </div>
-                      )}
-                    </div>
+                    <ExportProgressBanner
+                      exportProg={exportProg}
+                      isFrameSource={isFrameSource}
+                      mode={requiresPhysical ? 'physical' : mode}
+                    />
                   )}
                 </section>
               )}
@@ -470,6 +455,7 @@ export function StepExportPage({
               {exportResult && (
                 <ExportResultCard
                   exportResult={exportResult}
+                  opening={opening}
                   copiedPath={copiedPath}
                   onCopyPath={(text) => void handleCopyPath(text)}
                   onOpenExportedDataset={onOpenExportedDataset}

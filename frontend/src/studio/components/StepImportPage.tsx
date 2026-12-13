@@ -195,7 +195,7 @@ export function StepImportPage({
                 className="mt-5 space-y-3"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (!localPath.trim()) return;
+                  if (loading || !localPath.trim()) return;
                   onClearError();
                   onOpenDataset({ kind: 'local', path: localPath.trim() });
                 }}
@@ -353,7 +353,7 @@ export function StepImportPage({
                   className="flex flex-wrap items-center gap-2"
                   onSubmit={(e) => {
                     e.preventDefault();
-                    if (!hfRepo.trim()) return;
+                    if (loading || !hfRepo.trim()) return;
                     onClearError();
                     const maxN = Math.max(1, Math.min(5000, Number(maxEpisodes) || 12));
                     onOpenDataset({ kind: 'hf_repo', hf_repo: hfRepo.trim(), max_episodes: maxN });

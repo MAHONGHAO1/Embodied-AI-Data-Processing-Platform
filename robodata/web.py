@@ -32,7 +32,7 @@ ALLOWED_ORIGINS = {
     "http://localhost:8765",
     "http://127.0.0.1:8765",
 }
-_LOOPBACK_ORIGIN_RE = re.compile(r"^https?://(?:127\.0\.0\.1|localhost)(?::\d{1,5})?/?$")
+_LOOPBACK_ORIGIN_RE = re.compile(r"^https?://(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?/?$")
 PRIVATE_KEYS = {
     "input_path", "data_root", "hdf5_path", "output_path",
     "manifest_path", "artifact_path", "report_path", "quality_report_path",
@@ -78,6 +78,33 @@ def _public_value(value, parent_key: str = ""):
     return json_safe(value)
 
 
+class _IPv6SafeTrustedHostMiddleware(TrustedHostMiddleware):
+    """TrustedHostMiddleware with RFC 3986 IPv6 bracket parsing so `Host: [::1]:8765` is accepted."""
+
+    async def __call__(self, scope, receive, send) -> None:
+        if self.allow_any or scope["type"] not in ("http", "websocket"):
+            await self.app(scope, receive, send)
+            return
+        raw_host = ""
+        for k, v in scope.get("headers") or ():
+            if k == b"host":
+                raw_host = v.decode("latin-1").strip()
+                break
+        if raw_host.startswith("["):
+            end = raw_host.find("]")
+            rest = raw_host[end + 1 :] if end != -1 else "invalid"
+            valid_port = rest == "" or (rest.startswith(":") and rest[1:].isdigit() and 1 <= int(rest[1:]) <= 65535)
+            host = raw_host[: end + 1].lower() if (end != -1 and valid_port) else ""
+        else:
+            parts = raw_host.split(":")
+            valid_port = len(parts) == 1 or (len(parts) == 2 and parts[1].isdigit() and 1 <= int(parts[1]) <= 65535)
+            host = parts[0].lower() if valid_port else ""
+        if host in self.allowed_hosts:
+            await self.app(scope, receive, send)
+            return
+        await super().__call__(scope, receive, send)
+
+
 def create_app() -> FastAPI:
     bind_host = os.getenv("ROBODATA_WEB_HOST", "127.0.0.1").strip() or "127.0.0.1"
     scope = "loopback" if bind_host in {"127.0.0.1", "localhost", "::1"} else "container"
@@ -88,8 +115,8 @@ def create_app() -> FastAPI:
         redoc_url=None,
         redirect_slashes=False,
     )
-    allowed_hosts = ["127.0.0.1", "localhost", "testserver"] if scope == "loopback" else ["*"]
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts)
+    allowed_hosts = ["127.0.0.1", "localhost", "::1", "[::1]", "testserver"] if scope == "loopback" else ["*"]
+    app.add_middleware(_IPv6SafeTrustedHostMiddleware, allowed_hosts=allowed_hosts)
 
     @app.middleware("http")
     async def reject_nonlocal_origins(request, call_next):
@@ -111,7 +138,7 @@ def create_app() -> FastAPI:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=sorted(ALLOWED_ORIGINS),
-        allow_origin_regex=r"^https?://(?:127\.0\.0\.1|localhost)(?::\d{1,5})?/?$",
+        allow_origin_regex=_LOOPBACK_ORIGIN_RE.pattern,
         allow_methods=["GET", "POST", "PATCH", "DELETE"],
         allow_headers=["Content-Type"],
     )

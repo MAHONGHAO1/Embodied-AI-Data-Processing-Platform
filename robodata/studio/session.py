@@ -231,6 +231,7 @@ class StudioSession:
     media_kind: str = "video"  # "video" (LeRobot MP4) | "frames" (HDF5 / ROS 2 MCAP)
     mapping: dict[str, Any] | None = None
     created_at: float = field(default_factory=time.time)
+    last_accessed_at: float = field(default_factory=time.time)
     episodes: dict[int, dict[str, Any]] = field(default_factory=dict)
     episodes_cache: dict[int, dict[str, Any]] = field(default_factory=dict)
     recipe: dict[str, Any] = field(default_factory=dict)

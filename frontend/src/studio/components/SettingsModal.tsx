@@ -25,7 +25,7 @@ interface SettingsModalProps {
   initialTab?: SettingsTab;
   featureNames?: string[];
   onToggleTheme: () => void;
-  onSettingsSaved: (resp: StudioSettingsResponse) => void;
+  onSettingsSaved: (resp: StudioSettingsResponse, opts?: { silent?: boolean }) => void;
 }
 
 export function SettingsModal({
@@ -49,6 +49,9 @@ export function SettingsModal({
   const [hfTokenInput, setHfTokenInput] = useState('');
   const [vlmKeyInput, setVlmKeyInput] = useState('');
   const [testingVlm, setTestingVlm] = useState(false);
+  const [creatingShortcut, setCreatingShortcut] = useState(false);
+  const [shortcutFeedback, setShortcutFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [customRulesInputError, setCustomRulesInputError] = useState<string | null>(null);
   const [minFramesInput, setMinFramesInput] = useState('16');
   const [browseOpen, setBrowseOpen] = useState(false);
   const [notice, setNotice] = useState('');
@@ -61,6 +64,8 @@ export function SettingsModal({
     setLoading(true);
     setError('');
     setNotice('');
+    setShortcutFeedback(null);
+    setCustomRulesInputError(null);
     setHfTokenInput('');
     setVlmKeyInput('');
     Promise.all([studioApi.getSettings(), studioApi.robotProfiles().catch(() => ({ profiles: [] }))])
@@ -177,6 +182,10 @@ export function SettingsModal({
       setError(vlmErr);
       return false;
     }
+    if (customRulesInputError) {
+      setError(customRulesInputError);
+      return false;
+    }
     const cleanedCustomRules = sanitizeCustomRulesForSave(draft.custom_rules);
     const rulesErr = validateCustomRulesDraft(cleanedCustomRules, t);
     if (rulesErr) {
@@ -255,6 +264,26 @@ export function SettingsModal({
     }
   };
 
+  const handleCreateDesktopShortcut = async () => {
+    if (creatingShortcut) return;
+    setCreatingShortcut(true);
+    setShortcutFeedback(null);
+    try {
+      const res = await studioApi.createDesktopShortcut();
+      setShortcutFeedback({
+        ok: true,
+        text: t(`已在电脑桌面生成启动图标：${res.shortcut_path}`, `Desktop launcher created at ${res.shortcut_path}`),
+      });
+    } catch (err) {
+      setShortcutFeedback({
+        ok: false,
+        text: err instanceof Error ? err.message : t('生成桌面图标失败', 'Failed to create desktop shortcut'),
+      });
+    } finally {
+      setCreatingShortcut(false);
+    }
+  };
+
   const handleTestVlm = async () => {
     if (!draft) return;
     const baseUrl = (draft.vlm_base_url || '').trim();
@@ -293,7 +322,7 @@ export function SettingsModal({
           : updated.settings,
       );
       setVlmKeyInput('');
-      onSettingsSaved(updated);
+      onSettingsSaved(updated, { silent: true });
       const res = await studioApi.testVlm();
       setNotice(t(`VLM 连通成功！模型 ${res.model} · 延迟 ${res.latency_ms} ms`, `VLM connected (${res.model} · ${res.latency_ms} ms)`));
     } catch (err) {
@@ -390,12 +419,16 @@ export function SettingsModal({
                     onOpenBrowse={() => setBrowseOpen(true)}
                     theme={theme}
                     onToggleTheme={onToggleTheme}
+                    creatingShortcut={creatingShortcut}
+                    shortcutFeedback={shortcutFeedback}
+                    onCreateDesktopShortcut={handleCreateDesktopShortcut}
                   />
                 ) : tab === 'custom_rules' ? (
                   <SettingsCustomRulesTab
                     draft={draft}
                     setDraft={setDraft}
                     featureNames={featureNames}
+                    onInputValidationChange={setCustomRulesInputError}
                     onNotice={(m) => {
                       setError('');
                       setNotice(m);
@@ -441,7 +474,7 @@ export function SettingsModal({
             <Button type="button" variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
               {t('关闭', 'Close')}
             </Button>
-            <Button type="button" variant="default" size="sm" disabled={saving || !draft} onClick={() => void handleSave()}>
+            <Button type="button" variant="default" size="sm" disabled={saving || testingVlm || clearing || !draft} onClick={() => void handleSave()}>
               {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
               <span>{t('保存设置', 'Save Settings')}</span>
             </Button>

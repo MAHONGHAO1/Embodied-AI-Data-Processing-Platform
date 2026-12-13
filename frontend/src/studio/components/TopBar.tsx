@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import {
   Download,
   FolderOpen,
@@ -6,6 +7,7 @@ import {
   PanelRightClose,
   PanelRightOpen,
   Power,
+  RefreshCw,
   Settings,
   SlidersHorizontal,
   Sparkles,
@@ -42,6 +44,7 @@ interface TopBarProps {
   onSaveSidecar?: () => Promise<void>;
   onImportRecipe?: (raw: unknown) => Promise<boolean | void>;
   onDownloadRecipe?: () => void;
+  onRetryDeepScan?: () => Promise<boolean | void>;
   desktopApp?: boolean;
   quittingDesktop?: boolean;
   onQuitDesktopApp?: () => void;
@@ -68,11 +71,13 @@ export function TopBar({
   onSaveSidecar,
   onImportRecipe,
   onDownloadRecipe,
+  onRetryDeepScan,
   desktopApp,
   quittingDesktop,
   onQuitDesktopApp,
 }: TopBarProps) {
   const { lang, toggleLang, t } = useI18n();
+  const [retryingScan, setRetryingScan] = useState(false);
   const deepScan = session?.deep_scan;
   const summary = session?.summary;
 
@@ -125,9 +130,27 @@ export function TopBar({
               </span>
             </Badge>
           ) : deepScan.status === 'error' ? (
-            <Badge variant="warn" className="hidden md:inline-flex gap-1 py-1 px-2" title={t('Stage 2 视频深检连接中断，可刷新页面重试', 'Stage 2 deep scan interrupted; refresh to retry')}>
-              <span>{t('深检中断', 'Scan Interrupted')}</span>
-            </Badge>
+            <div className="hidden md:inline-flex items-center gap-1">
+              <Badge variant="warn" className="gap-1 py-1 px-2" title={t('Stage 2 视频深检连接中断，点击右侧按钮重试', 'Stage 2 deep scan interrupted; click retry')}>
+                <span>{t('深检中断', 'Scan Interrupted')}</span>
+              </Badge>
+              {onRetryDeepScan && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  disabled={retryingScan}
+                  onClick={() => {
+                    setRetryingScan(true);
+                    void Promise.resolve(onRetryDeepScan()).finally(() => setRetryingScan(false));
+                  }}
+                  title={t('重新同步视频深检进度', 'Retry syncing deep scan status')}
+                >
+                  <RefreshCw className={`h-3 w-3 ${retryingScan ? 'animate-spin' : ''}`} />
+                  <span>{t('重试', 'Retry')}</span>
+                </Button>
+              )}
+            </div>
           ) : (
             <Badge variant="good" className="hidden md:inline-flex gap-1 py-1 px-2" title={t('Stage 2 视频拆包 PTS 与黑屏/冻帧抽检已完成', 'Stage 2 PTS & blackout/freeze deep scan complete')}>
               <Sparkles className="h-3 w-3" />

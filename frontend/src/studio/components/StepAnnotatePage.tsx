@@ -38,7 +38,7 @@ interface StepAnnotatePageProps {
   onSeekFrame: (frame: number) => void;
   onTogglePlay: () => void;
   onPlaybackRateChange: (rate: number) => void;
-  onTaskChange: (nextTask: string) => void;
+  onTaskChange: (nextTask: string) => Promise<boolean> | void;
   onBatchRelabel: (payload: {
     task_text?: string;
     find_text?: string;
@@ -110,6 +110,7 @@ export function StepAnnotatePage({
   const currentTrim = trims[String(selectedEp)] ?? null;
 
   const [taskDraft, setTaskDraft] = useState(currentTaskText);
+  const [savingTask, setSavingTask] = useState(false);
   const [taskSavedFlash, setTaskSavedFlash] = useState(false);
 
   const [batchOpen, setBatchOpen] = useState(false);
@@ -136,12 +137,19 @@ export function StepAnnotatePage({
     setSegDrafts(currentSegments.map((s) => s.task));
   }, [selectedEp, segSig]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const handleSaveTask = () => {
+  const handleSaveTask = async () => {
     const cleaned = taskDraft.trim();
-    if (!cleaned || cleaned === currentTaskText) return;
-    onTaskChange(cleaned);
-    setTaskSavedFlash(true);
-    window.setTimeout(() => setTaskSavedFlash(false), 1800);
+    if (!cleaned || cleaned === currentTaskText || savingTask) return;
+    setSavingTask(true);
+    try {
+      const ok = await onTaskChange(cleaned);
+      if (ok !== false) {
+        setTaskSavedFlash(true);
+        window.setTimeout(() => setTaskSavedFlash(false), 1800);
+      }
+    } finally {
+      setSavingTask(false);
+    }
   };
 
   const handleRunBatchRelabel = async () => {
@@ -229,21 +237,27 @@ export function StepAnnotatePage({
                   <Button
                     variant={batchMode === 'set' ? 'default' : 'secondary'}
                     size="xs"
-                    onClick={() => setBatchMode('set')}
+                    onClick={() => { setBatchMode('set'); setBatchErr(''); }}
                   >
                     {t('统一指令', 'Set Uniform Task')}
                   </Button>
                   <Button
                     variant={batchMode === 'replace' ? 'default' : 'secondary'}
                     size="xs"
-                    onClick={() => setBatchMode('replace')}
+                    onClick={() => { setBatchMode('replace'); setBatchErr(''); }}
                   >
                     {t('查找替换', 'Find & Replace')}
                   </Button>
                 </div>
 
                 {batchMode === 'set' ? (
-                  <div className="flex flex-col gap-2 sm:flex-row">
+                  <form
+                    className="flex flex-col gap-2 sm:flex-row"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!batchBusy && keptEpisodes.length > 0) void handleRunBatchRelabel();
+                    }}
+                  >
                     <Input
                       value={batchTask}
                       onChange={(e) => setBatchTask(e.target.value)}
@@ -251,17 +265,23 @@ export function StepAnnotatePage({
                       className="h-9 flex-1 text-xs sm:text-sm"
                     />
                     <Button
+                      type="submit"
                       variant="default"
                       size="md"
                       disabled={batchBusy || keptEpisodes.length === 0}
-                      onClick={() => void handleRunBatchRelabel()}
                     >
                       {batchBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                       <span>{t('应用全部', 'Apply to All')}</span>
                     </Button>
-                  </div>
+                  </form>
                 ) : (
-                  <div className="flex flex-col gap-2 sm:flex-row">
+                  <form
+                    className="flex flex-col gap-2 sm:flex-row"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!batchBusy && keptEpisodes.length > 0) void handleRunBatchRelabel();
+                    }}
+                  >
                     <Input
                       value={batchFind}
                       onChange={(e) => setBatchFind(e.target.value)}
@@ -275,15 +295,15 @@ export function StepAnnotatePage({
                       className="h-9 flex-1 text-xs sm:text-sm"
                     />
                     <Button
+                      type="submit"
                       variant="default"
                       size="md"
                       disabled={batchBusy || keptEpisodes.length === 0}
-                      onClick={() => void handleRunBatchRelabel()}
                     >
                       {batchBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                       <span>{t('替换', 'Replace')}</span>
                     </Button>
-                  </div>
+                  </form>
                 )}
 
                 {batchErr && (
@@ -337,7 +357,7 @@ export function StepAnnotatePage({
                           onKeyDown={(e) => {
                             if (e.key === 'Enter') {
                               e.preventDefault();
-                              handleSaveTask();
+                              void handleSaveTask();
                             }
                           }}
                           placeholder={t('输入任务指令…', 'Enter task instruction…')}
@@ -346,8 +366,8 @@ export function StepAnnotatePage({
                         <Button
                           variant={taskSavedFlash ? 'success' : 'outline'}
                           size="md"
-                          disabled={!taskDraft.trim() || taskDraft.trim() === currentTaskText}
-                          onClick={handleSaveTask}
+                          disabled={savingTask || !taskDraft.trim() || taskDraft.trim() === currentTaskText}
+                          onClick={() => void handleSaveTask()}
                           className="h-9 shrink-0"
                         >
                           {taskSavedFlash ? <Check className="h-3.5 w-3.5" /> : null}

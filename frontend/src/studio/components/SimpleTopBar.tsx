@@ -26,6 +26,7 @@ interface SimpleTopBarProps {
   onDownloadRecipe?: () => void;
   desktopApp?: boolean;
   quittingDesktop?: boolean;
+  exporting?: boolean;
   onQuitDesktopApp?: () => void;
 }
 
@@ -66,6 +67,7 @@ export function SimpleTopBar({
   onDownloadRecipe,
   desktopApp,
   quittingDesktop,
+  exporting = false,
   onQuitDesktopApp,
 }: SimpleTopBarProps) {
   const { lang, toggleLang, t } = useI18n();
@@ -97,9 +99,10 @@ export function SimpleTopBar({
         <div className="flex min-w-0 items-center gap-2.5">
           <button
             type="button"
-            onClick={() => onStepChange(1)}
-            className="flex items-center gap-2 rounded-lg py-1 pr-1.5 text-left transition-opacity hover:opacity-80 cursor-pointer"
-            title={t('返回导入页', 'Back to Import')}
+            disabled={exporting}
+            onClick={() => !exporting && onStepChange(1)}
+            className="flex items-center gap-2 rounded-lg py-1 pr-1.5 text-left transition-opacity hover:opacity-80 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+            title={exporting ? t('正在导出，请稍候…', 'Export in progress…') : t('返回导入页', 'Back to Import')}
           >
             <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-700 text-white dark:bg-indigo-500">
               <Zap className="h-3.5 w-3.5" />
@@ -118,8 +121,9 @@ export function SimpleTopBar({
           {session && (
             <button
               type="button"
-              onClick={() => onStepChange(1)}
-              className="hidden xl:inline-flex max-w-[190px] items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 text-xs text-[var(--fg-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)] cursor-pointer"
+              disabled={exporting}
+              onClick={() => !exporting && onStepChange(1)}
+              className="hidden xl:inline-flex max-w-[190px] items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 text-xs text-[var(--fg-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
               title={t(`切换数据集：${session.label}`, `Switch dataset: ${formatSessionLabel(session, lang)}`)}
             >
               <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-600 dark:bg-indigo-400" />
@@ -132,7 +136,7 @@ export function SimpleTopBar({
           {STEPS.map((item, idx) => {
             const active = step === item.id;
             const done = isDone(item.id) && !active;
-            const clickable = item.id === 1 || Boolean(session);
+            const clickable = !exporting && (item.id === 1 || Boolean(session));
 
             return (
               <div key={item.id} className="flex items-center gap-1">
@@ -201,6 +205,7 @@ export function SimpleTopBar({
           <Button
             variant="outline"
             size="sm"
+            disabled={exporting}
             onClick={onSwitchToPro}
             title={t('切换专业模式（多轨波形图、全量诊断、快捷键）', 'Switch to Pro Mode (uPlot waveforms, full diagnostics, shortcuts)')}
             className="h-8 gap-1.5 px-2.5 text-xs"

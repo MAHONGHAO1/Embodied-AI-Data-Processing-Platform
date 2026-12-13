@@ -95,13 +95,18 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
         .filter(Boolean);
       if (parts.length) detail = parts.join(lang === 'en' ? '; ' : '；');
     }
-    throw new Error(detail);
+    const apiErr = new Error(detail) as Error & { status?: number };
+    apiErr.status = res.status;
+    throw apiErr;
   }
   return data as unknown as T;
 }
 
 export const studioApi = {
-  health: () => requestJson<StudioHealthResponse>('/api/studio/health'),
+  health: (openToken?: string) =>
+    requestJson<StudioHealthResponse>(
+      openToken ? `/api/studio/health?open_token=${encodeURIComponent(openToken)}` : '/api/studio/health',
+    ),
 
   getSettings: () => requestJson<StudioSettingsResponse>('/api/studio/settings'),
 
@@ -407,10 +412,10 @@ export const studioApi = {
       body: JSON.stringify(payload),
     }),
 
-  desktopShutdown: () =>
+  desktopShutdown: (force = false) =>
     requestJson<{ ok: boolean; shutting_down: boolean }>('/api/studio/desktop/shutdown', {
       method: 'POST',
-      body: JSON.stringify({ confirm: true }),
+      body: JSON.stringify({ confirm: true, force }),
     }),
 };
 

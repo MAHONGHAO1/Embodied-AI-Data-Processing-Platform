@@ -4,8 +4,8 @@ import { Button } from '../../components/ui/button';
 import { useI18n } from '../i18n';
 import type { StudioRecipe, StudioSessionSnapshot } from '../types';
 
-export function triggerJsonDownload(filename: string, payload: unknown): void {
-  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
+export function triggerBlobDownload(filename: string, content: string, mimeType: string): void {
+  const blob = new Blob([content], { type: mimeType });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -13,7 +13,11 @@ export function triggerJsonDownload(filename: string, payload: unknown): void {
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+export function triggerJsonDownload(filename: string, payload: unknown): void {
+  triggerBlobDownload(filename, JSON.stringify(payload, null, 2), 'application/json;charset=utf-8');
 }
 
 export async function copyTextToClipboard(text: string): Promise<boolean> {
@@ -248,6 +252,8 @@ export function StudioGlobalNoticeBar({
   onDisableCustomRules,
 }: StudioGlobalNoticeBarProps) {
   const { t } = useI18n();
+  const [conflictBusy, setConflictBusy] = useState(false);
+  const [disableBusy, setDisableBusy] = useState(false);
   const conflict =
     session && conflictDismissedFor !== session.session_id ? session.recipe_handoff?.conflict ?? null : null;
 
@@ -275,7 +281,15 @@ export function StudioGlobalNoticeBar({
               size="xs"
               variant="default"
               data-testid="conflict-use-sidecar"
-              onClick={() => void onAcceptSidecarConflict(conflict.sidecar_recipe)}
+              disabled={conflictBusy}
+              onClick={async () => {
+                setConflictBusy(true);
+                try {
+                  await onAcceptSidecarConflict(conflict.sidecar_recipe);
+                } finally {
+                  setConflictBusy(false);
+                }
+              }}
             >
               {t('用硬盘里同事的进度', 'Use Folder Progress')}
             </Button>
@@ -284,6 +298,7 @@ export function StudioGlobalNoticeBar({
               size="xs"
               variant="outline"
               data-testid="conflict-keep-local"
+              disabled={conflictBusy}
               onClick={onKeepLocalConflict}
             >
               {t('保留我本机的进度', 'Keep My Local Progress')}
@@ -307,7 +322,7 @@ export function StudioGlobalNoticeBar({
             </span>
           </div>
           <div className="flex items-center gap-1.5">
-            <Button type="button" size="xs" variant="ghost" onClick={onOpenCustomRulesSettings}>
+            <Button type="button" size="xs" variant="ghost" disabled={disableBusy} onClick={onOpenCustomRulesSettings}>
               {t('修改规矩', 'Edit Rules')}
             </Button>
             <Button
@@ -315,7 +330,15 @@ export function StudioGlobalNoticeBar({
               size="xs"
               variant="outline"
               data-testid="disable-custom-rules-btn"
-              onClick={() => void onDisableCustomRules()}
+              disabled={disableBusy}
+              onClick={async () => {
+                setDisableBusy(true);
+                try {
+                  await onDisableCustomRules();
+                } finally {
+                  setDisableBusy(false);
+                }
+              }}
               className="gap-1"
             >
               <X className="h-3 w-3" />
