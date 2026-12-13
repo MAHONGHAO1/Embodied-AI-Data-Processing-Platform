@@ -389,6 +389,7 @@ def test_cross_platform_branches_dialogs_shortcuts_and_cli_detach(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Exercises win32/darwin/linux branches of desktop_window, desktop_lifecycle, desktop_launcher, and cli_open on any CI OS."""
+    orig_plat, orig_exe = sys.platform, sys.executable
     monkeypatch.setenv("ROBODATA_HOME", str(tmp_path / "home"))
     monkeypatch.setenv("ROBODATA_NO_WSH_LNK", "1")
     monkeypatch.delenv("ROBODATA_FORCE_BROWSER_FALLBACK", raising=False)
@@ -460,7 +461,6 @@ def test_cross_platform_branches_dialogs_shortcuts_and_cli_detach(
     assert res_lnk["shortcut_path"].endswith(".lnk")
 
     # 4. POSIX & no-pythonw Windows detached spawner + CLI `--detach` + invalid flag `--notify-error`
-    orig_plat, orig_exe = sys.platform, sys.executable
     spawned_cmds: list[list[str]] = []
     monkeypatch.setattr(desktop_window.subprocess, "Popen", lambda cmd, **_kw: spawned_cmds.append(list(cmd)))
     monkeypatch.setattr(desktop_window.sys, "platform", "linux")
