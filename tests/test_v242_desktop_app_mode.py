@@ -460,6 +460,7 @@ def test_cross_platform_branches_dialogs_shortcuts_and_cli_detach(
     assert res_lnk["shortcut_path"].endswith(".lnk")
 
     # 4. POSIX & no-pythonw Windows detached spawner + CLI `--detach` + invalid flag `--notify-error`
+    orig_plat, orig_exe = sys.platform, sys.executable
     spawned_cmds: list[list[str]] = []
     monkeypatch.setattr(desktop_window.subprocess, "Popen", lambda cmd, **_kw: spawned_cmds.append(list(cmd)))
     monkeypatch.setattr(desktop_window.sys, "platform", "linux")
@@ -471,6 +472,9 @@ def test_cross_platform_branches_dialogs_shortcuts_and_cli_detach(
     assert spawn_detached_open_process(["open", "--app", "--detach"]) == 0
     assert len(spawned_cmds) == 2
 
+    # Restore host sys.platform / sys.executable before importing uvicorn inside cli_main on POSIX!
+    monkeypatch.setattr(sys, "platform", orig_plat)
+    monkeypatch.setattr(sys, "executable", orig_exe)
     monkeypatch.setattr("robodata.studio.fs.is_headless_or_ssh", lambda: False)
     rc_detach = cli_main(["open", "demo", "--port", "19888", "--app", "--detach", "--notify-error", "--no-browser"])
     assert rc_detach == 0
