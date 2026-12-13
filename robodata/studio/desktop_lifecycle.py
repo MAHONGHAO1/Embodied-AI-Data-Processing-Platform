@@ -175,7 +175,7 @@ class DesktopLifecycleController:
             if self._clients:
                 return False
             if not self._ever_connected:
-                return (now - self._boot_mono) >= boot_grace_seconds
+                return (now - max(self._boot_mono, self._last_activity_mono)) >= boot_grace_seconds
             return (now - self._last_activity_mono) >= grace_seconds
 
     def trigger_shutdown(self) -> dict[str, Any]:

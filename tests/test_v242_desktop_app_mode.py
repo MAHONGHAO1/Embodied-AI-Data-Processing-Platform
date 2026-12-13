@@ -382,3 +382,133 @@ def test_desktop_fastapi_endpoints_csrf_guards_and_zero_console_shortcuts(
     monkeypatch.setattr(desktop_window.subprocess, "Popen", lambda cmd, **_kw: spawned.append(list(cmd)))
     assert spawn_detached_open_process(["open", "--port", "8765", "--app", "--detach", "--notify-error"]) == 0
     assert spawned == [[str(fake_pyw), "-m", "robodata", "open", "--port", "8765", "--app", "--notify-error"]]
+
+
+def test_cross_platform_branches_dialogs_shortcuts_and_cli_detach(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Exercises win32/darwin/linux branches of desktop_window, desktop_lifecycle, desktop_launcher, and cli_open on any CI OS."""
+    monkeypatch.setenv("ROBODATA_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("ROBODATA_NO_WSH_LNK", "1")
+    monkeypatch.delenv("ROBODATA_FORCE_BROWSER_FALLBACK", raising=False)
+
+    # 1. Cross-platform Chromium candidate discovery (Windows ProgramFiles & macOS ~/Applications)
+    prog_files = tmp_path / "ProgFiles"
+    edge_bin = prog_files / "Microsoft" / "Edge" / "Application" / "msedge.exe"
+    edge_bin.parent.mkdir(parents=True)
+    edge_bin.write_bytes(b"MZ")
+    monkeypatch.setenv("ProgramFiles", str(prog_files))
+    monkeypatch.setenv("ProgramFiles(x86)", "")
+    monkeypatch.setenv("LocalAppData", "")
+    monkeypatch.setattr(desktop_window.shutil, "which", lambda _n: None)
+    assert find_chromium_app_binary("win32") == ("edge", str(edge_bin))
+
+    fake_home = tmp_path / "MacHome"
+    mac_chrome = fake_home / "Applications" / "Google Chrome.app" / "Contents" / "MacOS" / "Google Chrome"
+    mac_chrome.parent.mkdir(parents=True)
+    mac_chrome.write_bytes(b"MACHO")
+    monkeypatch.setattr(desktop_window.Path, "home", staticmethod(lambda: fake_home))
+    found_mac = find_chromium_app_binary("darwin")
+    assert found_mac is not None and found_mac[0] in {"chrome", "edge", "chromium", "brave"}
+
+    # 2. Cross-platform error alert dialogs (darwin osascript & linux zenity / notify-send)
+    monkeypatch.delenv("ROBODATA_NO_GUI_DIALOG", raising=False)
+    ran_dialogs: list[list[str]] = []
+    monkeypatch.setattr(
+        desktop_window.subprocess,
+        "run",
+        lambda cmd, **_kw: ran_dialogs.append([str(x) for x in cmd]),
+    )
+    monkeypatch.setattr(desktop_window.sys, "platform", "darwin")
+    notify_desktop_launch_error('macOS "quote" alert')
+    monkeypatch.setattr(desktop_window.sys, "platform", "linux")
+    monkeypatch.setattr(desktop_window.shutil, "which", lambda n: "/usr/bin/zenity" if n == "zenity" else None)
+    notify_desktop_launch_error("linux zenity alert")
+    monkeypatch.setattr(desktop_window.shutil, "which", lambda n: "/usr/bin/notify-send" if n == "notify-send" else None)
+    notify_desktop_launch_error("linux notify-send alert")
+    assert len(ran_dialogs) == 3
+    monkeypatch.setenv("ROBODATA_NO_GUI_DIALOG", "1")
+
+    # 3. Windows shortcut creation (pythonw + non-pythonw fallback + WSH .lnk mock) on any OS
+    win_desk = tmp_path / "WinDesk"
+    win_desk.mkdir(parents=True)
+    fake_scripts = tmp_path / "wvenv" / "Scripts"
+    fake_scripts.mkdir(parents=True)
+    fake_py = fake_scripts / "python.exe"
+    fake_py.write_bytes(b"MZ")
+    monkeypatch.setattr(desktop_launcher.sys, "platform", "win32")
+    monkeypatch.setattr(desktop_launcher.sys, "executable", str(fake_py))
+    monkeypatch.setattr(desktop_launcher.shutil, "which", lambda _n: None)
+    res_no_pyw = desktop_launcher.create_desktop_shortcut(target_dir=win_desk, port=8765)
+    assert "--detach" in Path(res_no_pyw["launcher_path"]).read_text(encoding="utf-8")
+
+    fake_pyw = fake_scripts / "pythonw.exe"
+    fake_pyw.write_bytes(b"MZ")
+    monkeypatch.delenv("ROBODATA_NO_WSH_LNK", raising=False)
+
+    class OkCompleted:
+        returncode = 0
+
+    def _fake_ps_lnk(_cmd: Any, **kw: Any) -> OkCompleted:
+        lnk = Path(kw["env"]["ROBODATA_LNK_PATH"])
+        lnk.write_bytes(b"LNK")
+        return OkCompleted()
+
+    monkeypatch.setattr(desktop_launcher.subprocess, "run", _fake_ps_lnk)
+    res_lnk = desktop_launcher.create_desktop_shortcut(target_dir=win_desk, port=8777)
+    assert res_lnk["shortcut_path"].endswith(".lnk")
+
+    # 4. POSIX & no-pythonw Windows detached spawner + CLI `--detach` + invalid flag `--notify-error`
+    spawned_cmds: list[list[str]] = []
+    monkeypatch.setattr(desktop_window.subprocess, "Popen", lambda cmd, **_kw: spawned_cmds.append(list(cmd)))
+    monkeypatch.setattr(desktop_window.sys, "platform", "linux")
+    monkeypatch.setattr(desktop_window.sys, "executable", "/usr/bin/python3")
+    assert spawn_detached_open_process(["open", "--app", "--detach"]) == 0
+    fake_pyw.unlink()
+    monkeypatch.setattr(desktop_window.sys, "platform", "win32")
+    monkeypatch.setattr(desktop_window.sys, "executable", str(fake_py))
+    assert spawn_detached_open_process(["open", "--app", "--detach"]) == 0
+    assert len(spawned_cmds) == 2
+
+    monkeypatch.setattr("robodata.studio.fs.is_headless_or_ssh", lambda: False)
+    rc_detach = cli_main(["open", "demo", "--port", "19888", "--app", "--detach", "--notify-error", "--no-browser"])
+    assert rc_detach == 0
+    assert any("demo" in cmd for cmd in spawned_cmds)
+
+    with pytest.raises(SystemExit):
+        cli_main(["open", "--not-a-valid-flag", "--notify-error"])
+    assert (tmp_path / "home" / "logs" / "desktop_launch_error.log").is_file()
+
+    # 5. Active export progress & boot_grace_seconds & happy-path run_desktop_app_server
+    monkeypatch.setenv("ROBODATA_DESKTOP_APP", "1")
+    ctrl = DesktopLifecycleController()
+    ctrl.reset_for_server(None)
+    base_t = time.monotonic()
+    assert ctrl.touch_wakeup(now_mono=base_t + 10.0) is True
+    assert ctrl.should_auto_shutdown(now_mono=base_t + 40.0, boot_grace_seconds=90.0) is False
+    assert ctrl.should_auto_shutdown(now_mono=base_t + 130.0, boot_grace_seconds=90.0) is True
+
+    mgr = get_studio_manager()
+    with mgr._progress_lock:
+        mgr._export_progress["cov-sess"] = {"active": True}
+    try:
+        assert ctrl.has_active_background_work() is True
+    finally:
+        with mgr._progress_lock:
+            mgr._export_progress.pop("cov-sess", None)
+
+    class OkUvicorn:
+        class Config:
+            def __init__(self, *_a: Any, **_kw: Any) -> None:
+                pass
+
+        class Server:
+            should_exit = True
+
+            def __init__(self, _cfg: Any) -> None:
+                pass
+
+            def run(self) -> None:
+                return
+
+    assert run_desktop_app_server(OkUvicorn, host="127.0.0.1", port=19889, url="http://127.0.0.1:19889", open_window=True) == 0

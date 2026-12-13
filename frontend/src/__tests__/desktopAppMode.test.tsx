@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import App, { resetStudioQueryCache } from '../App';
-import { jsonResp, makeMockEpisodeDetail, makeMockSession } from './testFixtures';
+import { jsonResp, makeEpisodeDetail, makeMockSession } from './testFixtures';
 
 describe('RoboData v2.4.2 Chromeless Desktop App Lifecycle & Bilingual Quit UI', () => {
   beforeEach(() => {
@@ -91,7 +91,7 @@ describe('RoboData v2.4.2 Chromeless Desktop App Lifecycle & Bilingual Quit UI',
         }
         if (url.endsWith('/api/studio/open')) return jsonResp(mockSession);
         const epMatch = url.match(/\/episodes\/(\d+)$/);
-        if (epMatch) return jsonResp(makeMockEpisodeDetail(Number(epMatch[1])));
+        if (epMatch) return jsonResp(makeEpisodeDetail(mockSession, Number(epMatch[1])));
         if (url.includes('/insights')) {
           return jsonResp({
             health_score: 88,
