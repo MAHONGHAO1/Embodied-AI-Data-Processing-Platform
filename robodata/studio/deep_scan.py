@@ -252,7 +252,6 @@ def start_stage2_scan(session: StudioSession, indices: list[int]) -> None:
         elapsed_ms = round((time.perf_counter() - t_start) * 1000.0, 1)
         with session._lock:
             session.deep_scan_ms = elapsed_ms
-            session.deep_scan_status = "completed"
             session._insights_cache = None
             ep_list = _sort_episodes_bad_first(list(session.episodes.values()))
             summary = compute_before_after_summary(ep_list, session.recipe, repo_or_path=session.repo_or_path)
@@ -265,5 +264,6 @@ def start_stage2_scan(session: StudioSession, indices: list[int]) -> None:
                 "episodes": ep_list,
                 "summary": summary,
             })
+            session.deep_scan_status = "completed"
 
     threading.Thread(target=coordinator, name=f"studio-sse-{session.session_id[:6]}", daemon=True).start()

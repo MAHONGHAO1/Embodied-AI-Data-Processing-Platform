@@ -157,6 +157,7 @@ def test_studio_module_size_error_handling_and_legacy_isolation():
     oversized: list[tuple[str, int]] = []
     bare_broad_excepts: list[str] = []
     legacy_leaks: list[str] = []
+    unscoped_proc_pools: list[str] = []
 
     for py in sorted((ROOT / "robodata").rglob("*.py")):
         src = py.read_text(encoding="utf-8", errors="ignore")
@@ -164,13 +165,21 @@ def test_studio_module_size_error_handling_and_legacy_isolation():
         rel = py.relative_to(ROOT).as_posix()
         if len(lines) >= 600:
             oversized.append((rel, len(lines)))
-        if py.parent == STUDIO_PY_DIR:
-            tree = ast.parse(src)
-            for node in ast.walk(tree):
-                if isinstance(node, ast.ExceptHandler):
-                    if len(node.body) == 1 and isinstance(node.body[0], (ast.Pass, ast.Continue)):
-                        if "Exception" in lines[node.lineno - 1]:
-                            bare_broad_excepts.append(f"{py.name}:{node.lineno}")
+        tree = ast.parse(src)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call):
+                fn_name = node.func.id if isinstance(node.func, ast.Name) else (node.func.attr if isinstance(node.func, ast.Attribute) else "")
+                if fn_name == "ProcessPoolExecutor" and not any(kw.arg == "mp_context" for kw in node.keywords):
+                    unscoped_proc_pools.append(f"{rel}:{node.lineno}")
+            if py.parent == STUDIO_PY_DIR and isinstance(node, ast.ExceptHandler):
+                if len(node.body) == 1 and isinstance(node.body[0], (ast.Pass, ast.Continue)):
+                    if "Exception" in lines[node.lineno - 1]:
+                        bare_broad_excepts.append(f"{py.name}:{node.lineno}")
+
+    for test_py in sorted((ROOT / "tests").rglob("*.py")):
+        t_lines = test_py.read_text(encoding="utf-8", errors="ignore").splitlines()
+        if len(t_lines) >= 600:
+            oversized.append((test_py.relative_to(ROOT).as_posix(), len(t_lines)))
 
     scan_dirs = [ROOT / "robodata", ROOT / "scripts", ROOT / "tools" / "conversion"]
     for scan_root in scan_dirs:
@@ -193,10 +202,11 @@ def test_studio_module_size_error_handling_and_legacy_isolation():
         if len(ts_lines) >= 600:
             oversized_frontend.append((ts_file.relative_to(ROOT).as_posix(), len(ts_lines)))
 
-    assert not oversized, f"Python modules in robodata/ >= 600 LOC: {oversized}"
+    assert not oversized, f"Python modules or tests >= 600 LOC: {oversized}"
     assert not oversized_frontend, f"Studio Frontend modules >= 600 LOC: {oversized_frontend}"
     assert not bare_broad_excepts, f"Bare `except Exception: pass/continue` found: {bare_broad_excepts}"
     assert not legacy_leaks, f"Removed legacy modules referenced: {legacy_leaks}"
+    assert not unscoped_proc_pools, f"ProcessPoolExecutor missing explicit mp_context (Linux fork deadlock hazard): {unscoped_proc_pools}"
 
 
 def test_structured_logging_writes_file_and_redacts_secrets(tmp_path: Path):

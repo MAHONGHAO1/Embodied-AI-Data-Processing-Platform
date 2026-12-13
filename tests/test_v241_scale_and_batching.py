@@ -268,3 +268,180 @@ def test_redteam_audit_regressions_task_parity_binary_gripper_and_dc_offset() ->
     assert dc_lag["action_space"] == "position"
     assert dc_lag["lag_flagged"] is True
     assert dc_lag["lag_frames"] == 4
+
+
+def test_shard_worker_arrow_offset_list_and_noncontiguous_spans() -> None:
+    from robodata.studio.shard_worker import arrow_vector_column_to_2d_fast, build_shard_slice_map_fast
+
+    # Sliced FixedSizeListArray (combined.offset > 0)
+    flat_vals = pa.array(np.arange(18, dtype=np.float32))
+    fsl = pa.FixedSizeListArray.from_arrays(flat_vals, 3).slice(2, 4)
+    mat_fsl = arrow_vector_column_to_2d_fast(pa.chunked_array([fsl]))
+    assert isinstance(mat_fsl, np.ndarray) and mat_fsl.shape == (4, 3)
+    assert float(mat_fsl[0, 0]) == 6.0
+
+    # Uniform variable-length ListArray
+    var_list = pa.array([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]], type=pa.list_(pa.float32()))
+    mat_var = arrow_vector_column_to_2d_fast(pa.chunked_array([var_list]))
+    assert isinstance(mat_var, np.ndarray) and mat_var.shape == (3, 2)
+
+    # Empty & non-contiguous & NaN episode_index spans
+    assert arrow_vector_column_to_2d_fast(pa.chunked_array([], type=pa.list_(pa.float32()))).shape == (0, 0)
+    assert build_shard_slice_map_fast(None, [0]) == {}
+    spans = build_shard_slice_map_fast(np.array([0, 0, 1, 0]), [0, 1])
+    assert isinstance(spans[0], np.ndarray) and spans[0].tolist() == [0, 1, 3]
+    nan_spans = build_shard_slice_map_fast(np.array([0.0, np.nan, 0.0]), [0])
+    assert nan_spans[0].tolist() == [0, 2]
+
+
+def test_studio_spatial_sse_video_security_and_semantic_search(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from fastapi.testclient import TestClient
+
+    from robodata.studio.vlm_engine import semantic_search_episodes
+    from robodata.web import create_app
+
+    monkeypatch.setenv("ROBODATA_HOME", str(tmp_path / "home"))
+    ds_root = tmp_path / "mini_ds"
+    _create_5000ep_dataset(ds_root, num_episodes=4, frames_per_ep=24, num_shards=1)
+
+    client = TestClient(create_app())
+    opened = client.post("/api/studio/open", json={"kind": "local", "path": str(ds_root)}).json()
+    sid = opened["session_id"]
+
+    # SSE stream returns scan_complete or sync cleanly
+    with client.stream("GET", f"/api/studio/sessions/{sid}/events") as resp:
+        assert resp.status_code == 200
+        body = "".join(resp.iter_text())
+        assert "event:" in body
+
+    # Apply trim + spike_repairs + lag_shifts, then query 3D trajectory & colormap JPEG (twice for LRU cache hit)
+    client.patch(
+        f"/api/studio/sessions/{sid}/curation",
+        json={
+            "trims": {"0": [2, 20]},
+            "lag_shifts": {"0": 1},
+            "spike_repairs": {"0": [{"column": "action", "frame": 5, "dims": [0]}]},
+        },
+    )
+    t3d = client.get(f"/api/studio/sessions/{sid}/episodes/0/trajectory3d?dims=0,1,2&source=action")
+    assert t3d.status_code == 200 and t3d.json()["total_frames"] == 19
+    assert client.get(f"/api/studio/sessions/{sid}/episodes/0/trajectory3d?dims=bad").status_code == 422
+    assert client.get(f"/api/studio/sessions/{sid}/episodes/999/trajectory3d").status_code == 404
+    assert client.get("/api/studio/sessions/no-such-session/episodes/0/trajectory3d").status_code == 404
+
+    cm1 = client.get(f"/api/studio/sessions/{sid}/episodes/0/frame-colormap?camera=observation.images.top&frame=2&colormap=turbo")
+    cm2 = client.get(f"/api/studio/sessions/{sid}/episodes/0/frame-colormap?camera=observation.images.top&frame=2&colormap=turbo")
+    assert cm1.status_code == 200 and cm2.status_code == 200 and cm1.headers["content-type"] == "image/jpeg"
+
+    # Video stream 200, frame fallback 200, missing camera 404, and out-of-root TOCTOU defense 403
+    v_ok = client.get(f"/api/studio/sessions/{sid}/videos/0/observation.images.top")
+    assert v_ok.status_code == 200
+    vf_ok = client.get(f"/api/studio/sessions/{sid}/video-frame/0/observation.images.top/1")
+    assert vf_ok.status_code == 200
+    assert client.get(f"/api/studio/sessions/{sid}/videos/0/no_such_cam").status_code == 404
+
+    from robodata.studio.engine import get_studio_manager
+
+    outside_mp4 = tmp_path / "outside.mp4"
+    _make_mini_mp4(outside_mp4, frames=4)
+    sess_obj = get_studio_manager().get_session(sid)
+    sess_obj.episodes_cache[0]["camera_paths"]["observation.images.top"] = outside_mp4
+    assert client.get(f"/api/studio/sessions/{sid}/videos/0/observation.images.top").status_code == 403
+
+    # Catalog endpoints (empty list + 404 on missing asset/folder)
+    assert client.get("/api/studio/catalog").status_code == 200
+    assert client.post("/api/studio/catalog/scan", json={"root_path": str(tmp_path / "nope")}).status_code == 404
+    assert client.patch("/api/studio/catalog/missing-id/tags", json={"tags": ["clean"]}).status_code == 404
+    assert client.delete("/api/studio/catalog/missing-id").status_code == 404
+
+    # Bilingual semantic search across all concept buckets
+    rich_eps = [
+        {
+            "episode_index": 0,
+            "task": "pick red mug",
+            "row_count": 50,
+            "score": 52,
+            "grade": "error",
+            "issues": [{"rule": "video_frame_count", "severity": "error", "message": "tail mismatch", "frame_index": 45, "evidence": {"actual_frames": 45}}],
+            "metrics": {
+                "head_tail_idle_flagged": True,
+                "idle_ratio": 0.4,
+                "suggested_trim_in": 8,
+                "high_action_jerk_flagged": True,
+                "jerk_index": 0.9,
+                "jerk_peak_frames": [14],
+                "spike_frames": [22],
+                "gripper_chatter_flagged": True,
+                "gripper_reversals": 9,
+                "camera_blackout_frames": [30],
+                "camera_freeze_runs": [],
+                "min_stream_frames": 45,
+            },
+        },
+        {
+            "episode_index": 1,
+            "task": "place green block",
+            "row_count": 40,
+            "score": 98,
+            "grade": "good",
+            "issues": [],
+            "metrics": {},
+        },
+    ]
+    for query in ("#0 idle jerk spike gripper blackout tail failure", "high score block", "video_frame_count"):
+        hits = semantic_search_episodes(query=query, episodes=rich_eps, recipe={"decisions": {"0": "drop"}})
+        assert hits["total_matches"] >= 1
+
+
+def test_pinned_aloha_and_hdf5_adapter_detect_and_preflight(tmp_path: Path) -> None:
+    import json
+
+    from robodata.adapters.builtin.aloha import adapter as aloha_adapter
+    from robodata.adapters.builtin.hdf5 import adapter as hdf5_adapter
+    from robodata.aloha import ALOHA_CAMERAS, ALOHA_MANIFEST_NAME, ALOHA_REPO_ID, ALOHA_REVISION
+
+    # ALOHA adapter validation chain
+    assert aloha_adapter.detect(tmp_path / "missing").supported is False
+    d = tmp_path / "aloha_cand"
+    d.mkdir()
+    assert aloha_adapter.detect(d).supported is False
+    (d / "meta").mkdir()
+    (d / "meta" / "info.json").write_text("{bad", encoding="utf-8")
+    assert aloha_adapter.detect(d).supported is False
+    (d / "meta" / "info.json").write_text(json.dumps({"codebase_version": "v2.1"}), encoding="utf-8")
+    assert aloha_adapter.detect(d).supported is False
+
+    valid_info = {
+        "codebase_version": "v3.0",
+        "fps": 50,
+        "features": {c: {"dtype": "video"} for c in ALOHA_CAMERAS},
+    }
+    (d / "meta" / "info.json").write_text(json.dumps(valid_info), encoding="utf-8")
+    assert aloha_adapter.detect(d).supported is False
+    (d / "data").mkdir()
+    (d / "data" / "f.parquet").write_bytes(b"PAR1")
+    assert aloha_adapter.detect(d).supported is False
+    (d / "videos").mkdir()
+    (d / "videos" / "v.mp4").write_bytes(b"0000")
+    assert aloha_adapter.detect(d).supported is False
+    (d / ALOHA_MANIFEST_NAME).write_text(
+        json.dumps({"source": {"repo_id": ALOHA_REPO_ID, "revision": ALOHA_REVISION}}),
+        encoding="utf-8",
+    )
+    assert aloha_adapter.detect(d).supported is True
+    assert aloha_adapter.preflight(d).supported is True
+
+    # HDF5 adapter validation chain + test_label fault-copy path
+    assert hdf5_adapter.detect(tmp_path / "missing.hdf5").supported is False
+    txt = tmp_path / "wrong.txt"
+    txt.write_text("hi", encoding="utf-8")
+    assert hdf5_adapter.detect(txt).supported is False
+    h5 = tmp_path / "fault.hdf5"
+    h5.write_bytes(b"synthetic-hdf5-bytes")
+    assert hdf5_adapter.detect(h5).supported is False
+    assert hdf5_adapter.preflight(h5).supported is False
+    assert hdf5_adapter.detect(h5, test_label="injected-fault").supported is True
+    raw_dir = tmp_path / "raw_h5"
+    raw_dir.mkdir()
+    prep = hdf5_adapter.prepare({"input_path": str(h5), "test_label": "injected-fault", "label": "b1"}, raw_dir, tmp_path / "mg")
+    assert len(prep.files) == 1

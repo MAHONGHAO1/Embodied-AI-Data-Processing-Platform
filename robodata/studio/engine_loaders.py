@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import atexit
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
+import multiprocessing as mp
 import os
 from pathlib import Path
 import threading
@@ -45,7 +46,10 @@ def _get_shard_proc_pool() -> ProcessPoolExecutor:
         if _SHARD_PROC_POOL is None or bool(getattr(_SHARD_PROC_POOL, "_broken", False)):
             if _SHARD_PROC_POOL is not None:
                 _SHARD_PROC_POOL.shutdown(wait=False, cancel_futures=True)
-            _SHARD_PROC_POOL = ProcessPoolExecutor(max_workers=_PROC_WORKERS)
+            _SHARD_PROC_POOL = ProcessPoolExecutor(
+                max_workers=_PROC_WORKERS,
+                mp_context=mp.get_context("spawn"),
+            )
             atexit.register(_SHARD_PROC_POOL.shutdown, wait=False, cancel_futures=True)
         return _SHARD_PROC_POOL
 
