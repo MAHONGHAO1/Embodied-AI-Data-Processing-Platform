@@ -290,7 +290,7 @@ def _warn_stale_frontend_dist() -> None:
 
 
 def _configure_open_env(args: argparse.Namespace, chosen_port: int) -> None:
-    from .studio.fs import normalize_user_path, reject_unc_path
+    from .studio.fs import normalize_user_path, validate_local_or_nas_path
 
     os.environ["ROBODATA_WEB_HOST"] = args.host
     os.environ["ROBODATA_WEB_PORT"] = str(chosen_port)
@@ -311,7 +311,7 @@ def _configure_open_env(args: argparse.Namespace, chosen_port: int) -> None:
             os.environ["ROBODATA_STUDIO_OPEN_KIND"] = "demo"
             os.environ["ROBODATA_STUDIO_OPEN_TARGET"] = "demo"
         else:
-            reject_unc_path(args.target)
+            validate_local_or_nas_path(args.target)
             os.environ["ROBODATA_STUDIO_OPEN_KIND"] = "local"
             os.environ["ROBODATA_STUDIO_OPEN_TARGET"] = str(normalize_user_path(args.target))
     else:
@@ -339,7 +339,7 @@ def _build_open_cli_args(args: argparse.Namespace) -> list[str]:
 def _build_reuse_url(args: argparse.Namespace, port: int) -> str:
     from .studio.desktop_lifecycle import issue_desktop_open_token
     from .studio.desktop_window import format_http_url
-    from .studio.fs import normalize_user_path, reject_unc_path
+    from .studio.fs import normalize_user_path, validate_local_or_nas_path
 
     base = format_http_url(args.host, port)
     if args.hf_repo:
@@ -350,7 +350,7 @@ def _build_reuse_url(args: argparse.Namespace, port: int) -> str:
         if raw.lower() == "demo":
             tok = issue_desktop_open_token("demo", "demo")
             return f"{base}?open_token={quote(tok, safe='')}"
-        reject_unc_path(raw)
+        validate_local_or_nas_path(raw)
         tok = issue_desktop_open_token("local", str(normalize_user_path(raw)))
         return f"{base}?open_token={quote(tok, safe='')}"
     return base

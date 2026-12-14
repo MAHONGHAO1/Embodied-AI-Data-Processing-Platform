@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
-import { studioApi } from '../api';
+import { computePollDelayMs, studioApi } from '../api';
 import { useI18n } from '../i18n';
 import { generateHtmlQualityReport } from '../quality';
 import type { AccelModeOption, DatasetInsights, ExportFormatOption, ExportProgressResponse, ExportResponse, StudioSessionSnapshot, StudioSettings, TransformSpec } from '../types';
@@ -99,9 +99,11 @@ export function StepExportPage({
   const [error, setError] = useState('');
   const [copiedPath, setCopiedPath] = useState(false);
   const [copiedCli, setCopiedCli] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
 
   useEffect(() => {
     onExportingChange?.(exporting);
+    if (!exporting) setCancelling(false);
   }, [exporting, onExportingChange]);
 
   useEffect(() => () => onExportingChange?.(false), [onExportingChange]);
@@ -113,6 +115,8 @@ export function StepExportPage({
     }
     let alive = true;
     let sawActive = false;
+    let attempt = 0;
+    let timer: number | null = null;
     const poll = () => {
       studioApi
         .exportProgress(session.session_id)
@@ -123,15 +127,30 @@ export function StepExportPage({
           if (p.active) sawActive = true;
           setExportProg(p);
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => {
+          if (!alive) return;
+          attempt += 1;
+          timer = window.setTimeout(poll, computePollDelayMs(attempt));
+        });
     };
     poll();
-    const timer = window.setInterval(poll, 400);
     return () => {
       alive = false;
-      window.clearInterval(timer);
+      if (timer !== null) window.clearTimeout(timer);
     };
   }, [exporting, session.session_id]);
+
+  const handleCancelExport = async () => {
+    if (!exporting || cancelling) return;
+    setCancelling(true);
+    try {
+      await studioApi.cancelExport(session.session_id);
+      onNotify?.(t('已请求取消导出，正在安全清理临时文件…', 'Cancellation requested; cleaning up temporary files…'));
+    } catch {
+      setCancelling(false);
+    }
+  };
 
   const effectiveTargetPath = outputDir.trim() || defaultExportRoot;
   const hasActiveTransform = Boolean(
@@ -412,6 +431,18 @@ export function StepExportPage({
                     </div>
                   )}
 
+                  {session.is_network_source && isFrameSource && (
+                    <div className="flex items-start gap-2 rounded-lg border border-sky-300/70 bg-sky-50/70 dark:border-sky-500/30 dark:bg-sky-500/10 px-3 py-2 text-[11px] text-sky-800 dark:text-sky-200">
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      <span>
+                        {t(
+                          '检测到源数据位于 NAS / 网络盘且为逐帧图像文件，跨网小文件读取耗时较长（支持后台异步导出与随时取消）；如需频繁重导，建议先复制到本地磁盘。',
+                          'Source is a frame-native dataset on a NAS/network drive. Cross-network small-file reads take longer (async export with cancel is active); copy to local disk for repeated exports.',
+                        )}
+                      </span>
+                    </div>
+                  )}
+
                   {willCrossDriveCopy && (
                     <div className="flex items-start gap-2 rounded-lg border border-amber-300/70 bg-[var(--warn-soft)] px-3 py-2 text-[11px] text-[var(--warn)]">
                       <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
@@ -446,6 +477,8 @@ export function StepExportPage({
                       exportProg={exportProg}
                       isFrameSource={isFrameSource}
                       mode={requiresPhysical ? 'physical' : mode}
+                      onCancel={() => void handleCancelExport()}
+                      cancelling={cancelling}
                     />
                   )}
                 </section>

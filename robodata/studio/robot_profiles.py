@@ -6,7 +6,7 @@ import json
 import math
 from typing import Any
 
-from .fs import normalize_user_path, reject_unc_path
+from .fs import normalize_user_path, validate_local_or_nas_path
 
 BUILTIN_ROBOT_PROFILES: dict[str, dict[str, Any]] = {
     "auto": {
@@ -157,9 +157,9 @@ def normalize_robot_profile_spec(raw: str | None) -> str:
     low = val.lower()
     if low in BUILTIN_PROFILE_IDS:
         return low
-    reject_unc_path(val)
+    validate_local_or_nas_path(val)
     resolved = normalize_user_path(val)
-    reject_unc_path(str(resolved))
+    validate_local_or_nas_path(str(resolved))
     if resolved.suffix.lower() != ".json":
         raise ValueError("robot_profile 必须是内置机型名称或本地 .json 配置文件路径")
     if not resolved.is_file():
@@ -174,7 +174,7 @@ def resolve_robot_profile(spec: str | None) -> dict[str, Any]:
     if not val or val.lower() in BUILTIN_PROFILE_IDS:
         return dict(BUILTIN_ROBOT_PROFILES.get(val.lower(), BUILTIN_ROBOT_PROFILES["auto"]))
     try:
-        reject_unc_path(val)
+        validate_local_or_nas_path(val)
         resolved = normalize_user_path(val)
         if resolved.is_file() and resolved.suffix.lower() == ".json":
             data = json.loads(resolved.read_text(encoding="utf-8"))

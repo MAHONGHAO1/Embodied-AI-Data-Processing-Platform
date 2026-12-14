@@ -7,31 +7,31 @@ branding:
 
 inputs:
   data-root:
-    description: 数据集目录（相对仓库根或绝对路径；与 hf-repo 二选一）
+    description: Dataset directory (relative to repo root or absolute; supports LeRobot v2/v3, HDF5, MCAP, ROS 1 bag, RLDS) · 数据集目录（支持 6 种主流格式）
     required: false
     default: ""
   hf-repo:
-    description: 可选 HuggingFace 数据集 ID（如 lerobot/pusht）
+    description: Optional HuggingFace dataset ID (e.g. lerobot/pusht) · 可选 HuggingFace 数据集 ID
     required: false
     default: ""
   max-episodes:
-    description: 可选抽检前 N 条 Episode
+    description: Optional max episode sample count · 可选抽检前 N 条 Episode
     required: false
     default: ""
   source:
-    description: 数据源类型，so100 或 converted
+    description: Legacy source hint (`so100` or `converted`; auto-detected for universal 6-format `--data-root`) · 数据源提示（通用 6 格式目录自动识别）
     default: so100
   skip-video:
-    description: "true 时跳过视频检查；报告会明确标为未检查"
+    description: Skip video checks when `"true"` (explicitly marked incomplete in reports) · 为 true 时跳过视频检查
     default: "false"
   fail-on-incomplete:
-    description: "true 时未检查项也按失败处理"
+    description: Fail the gate when any check is incomplete (`"true"` / `"false"`) · 未检查项是否按失败处理
     default: "true"
   format:
-    description: 报告格式 json | junit | sarif
+    description: Report format (`json` | `junit` | `sarif`) · 报告格式
     default: "junit"
   report-dir:
-    description: 报告与质量契约输出目录（相对仓库根或绝对路径）
+    description: Output directory for quality report and contract artifacts · 报告与质量契约输出目录
     default: "robodata-report"
 
 outputs:

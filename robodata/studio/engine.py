@@ -7,7 +7,7 @@ import hashlib
 from pathlib import Path
 import threading
 import time
-from typing import Any
+from typing import Any, Callable
 import uuid
 
 from ..dataset import load_metadata
@@ -128,6 +128,9 @@ class StudioManager:
                 evicted.append(self._sessions.pop(lru_id))
         for old in evicted:
             old._cancelled = True
+            from .async_jobs import get_async_job_registry
+
+            get_async_job_registry().clear_session(old.session_id)
             with self._progress_lock:
                 self._export_progress.pop(old.session_id, None)
             with self._video_frame_lock:
@@ -481,29 +484,34 @@ class StudioManager:
         subtask_mode: str = "split_episodes", min_frames: int = 1,
         skip_short: bool = False, val_ratio: float = 0.0, accel_mode: str | None = None,
         video_preset: str | None = None, video_crf: int | None = None,
+        progress_cb: Callable[[dict[str, Any]], None] | None = None,
     ) -> dict[str, Any]:
         session = self.get_session(session_id)
         session_meta, ep_cache, ep_list, recipe_copy = session.export_inputs()
 
-        def _on_progress(prog: dict[str, Any]) -> None:
+        def _default_progress(prog: dict[str, Any]) -> None:
             with self._progress_lock:
                 self._export_progress[session_id] = format_export_progress(prog)
 
-        _on_progress({"stage": "preparing", "total": len(ep_list)})
+        cb = progress_cb if progress_cb is not None else _default_progress
+        if progress_cb is None:
+            cb({"stage": "preparing", "total": len(ep_list)})
         try:
             return export_clean_lerobot_v3(
                 session_meta, ep_cache, ep_list, recipe_copy, output_dir=output_dir,
                 mode=mode, subtask_mode=subtask_mode, min_frames=min_frames,
                 skip_short=skip_short, val_ratio=val_ratio, accel_mode=accel_mode,
-                video_preset=video_preset, video_crf=video_crf, progress_cb=_on_progress,
+                video_preset=video_preset, video_crf=video_crf, progress_cb=cb,
             )
         except BaseException:
-            _on_progress({"stage": "error", "total": len(ep_list)})
+            if progress_cb is None:
+                _default_progress({"stage": "error", "total": len(ep_list)})
             raise
         finally:
-            with self._progress_lock:
-                if session_id in self._export_progress:
-                    self._export_progress[session_id]["active"] = False
+            if progress_cb is None:
+                with self._progress_lock:
+                    if session_id in self._export_progress:
+                        self._export_progress[session_id]["active"] = False
 
     def reapply_custom_rules(self, custom_rules: dict[str, Any] | None) -> None:
         with self._lock:

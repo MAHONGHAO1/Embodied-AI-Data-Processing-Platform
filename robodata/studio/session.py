@@ -15,6 +15,7 @@ import numpy as np
 import pyarrow as pa
 
 from .curation import compute_before_after_summary
+from .fs import is_network_path
 from .insights import compute_dataset_insights
 from .logging_utils import get_studio_logger
 from .signal_remedies import append_remedy_overlay_samples, apply_all_signal_remedies
@@ -292,6 +293,7 @@ class StudioSession:
                 "repo_or_path": self.repo_or_path,
                 "format_version": self.format_version,
                 "media_kind": self.media_kind,
+                "is_network_source": is_network_path(self.root_path),
                 "mapping": self.mapping,
                 "robot": self.robot,
                 "fps": self.fps,

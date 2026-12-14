@@ -180,7 +180,7 @@ def test_cli_single_instance_reuse_with_target_and_non_app_wait_opener(
         ds_dir.mkdir()
         assert cli_main(["open", str(ds_dir), "--port", str(port), "--app"]) == 0
         tok_local = parse_qs(urlparse(opened[-1]).query)["open_token"][0]
-        assert cli_main(["open", r"\\evil\share", "--port", str(port), "--app"]) != 0
+        assert cli_main(["open", r"\\?\evil\share", "--port", str(port), "--app"]) != 0
         with TestClient(create_app()) as client:
             assert client.get(f"/api/studio/health?open_token={tok_demo}").json()["initial_open"] == {"kind": "demo", "target": "demo"}
             assert client.get(f"/api/studio/health?open_token={tok_demo}").json()["initial_open"] is None
@@ -237,7 +237,9 @@ def test_ipv6_loopback_origin_and_fs_broken_symlink_drives_and_recent(
         GetDriveTypeW=lambda r: {"C:\\": 3, "D:\\": 2, "Z:\\": 4}.get(r, 1),
     )
     monkeypatch.setattr(studio_fs, "ctypes", SimpleNamespace(windll=SimpleNamespace(kernel32=fake_k32)))
-    assert [d["label"] for d in studio_fs._list_windows_local_drives()] == ["C:\\", "D:\\"]
+    drives = studio_fs._list_windows_local_drives()
+    assert [d["label"] for d in drives] == ["C:\\", "D:\\", "Z:\\ (网络盘)"]
+    assert drives[2].get("network") is True
 
     cache = tmp_path / "recent_cache"
     studio_fs.record_recent_dataset(kind="local", target=str(tmp_path / "gone_ds"), label="gone", cache_root=cache)
@@ -289,7 +291,11 @@ def test_lru_eviction_cache_in_use_guard_default_export_dir_and_reports(
     plain_file = tmp_path / "not_a_dir.txt"
     plain_file.write_text("hi", encoding="utf-8")
     with pytest.raises(ValueError):
+        studio_settings.update_settings({"default_export_dir": r"\\?\evil\share"})
+    monkeypatch.setenv("ROBODATA_WEB_HOST", "0.0.0.0")
+    with pytest.raises(ValueError):
         studio_settings.update_settings({"default_export_dir": r"\\evil\share"})
+    monkeypatch.setenv("ROBODATA_WEB_HOST", "127.0.0.1")
     with pytest.raises(ValueError):
         studio_settings.update_settings({"default_export_dir": str(plain_file)})
     assert studio_settings.resolve_default_export_root({"default_export_dir": str(plain_file)}).endswith("exports")

@@ -60,7 +60,7 @@ def _make_oss_tree(root: Path) -> dict[str, Path]:
     }
 
 
-def test_discover_datasets_all_five_formats_and_api(tmp_path: Path) -> None:
+def test_discover_datasets_all_five_formats_and_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _make_oss_tree(tmp_path)
     res = discover_datasets(tmp_path)
     assert res["total"] == 6
@@ -78,6 +78,9 @@ def test_discover_datasets_all_five_formats_and_api(tmp_path: Path) -> None:
     assert r_ok.status_code == 200
     assert r_ok.json()["total"] == 6
     assert client.get("/api/studio/fs/discover", params={"path": str(tmp_path / "missing_xyz")}).status_code == 404
+    assert client.get("/api/studio/fs/discover", params={"path": r"\\?\C:\Windows"}).status_code == 422
+    monkeypatch.setenv("ROBODATA_WEB_HOST", "0.0.0.0")
+    monkeypatch.setenv("ROBODATA_ALLOW_REMOTE_BROWSE", "1")
     assert client.get("/api/studio/fs/discover", params={"path": r"\\server\share\data"}).status_code == 422
 
 

@@ -14,24 +14,21 @@ import pyarrow as pa
 from pydantic import BaseModel, Field
 
 from ..errors import explain_error
+from .async_jobs import get_async_job_registry
 from .batch_queue import default_batch_template, get_batch_queue_manager, normalize_batch_template
 from .desktop_window import get_desktop_lifecycle
 from .engine import get_studio_manager
 from .export_pipeline import format_export_progress
 from .exporters_extra import export_dataset_multiformat
-from .fs import is_remote_browse_allowed, normalize_user_path, reject_unc_path, safe_export_stem
+from .fs import is_remote_browse_allowed, safe_export_stem
+from .router_schemas import _guard_local_path
 from .settings import resolve_default_export_root
 
 router_transforms_batch = APIRouter(prefix="/api/studio", tags=["studio-transforms-batch"])
 
 
 def _check_local_path_allowed(raw: str | None) -> Path:
-    if not is_remote_browse_allowed():
-        raise PermissionError("远程监听模式下默认禁止指定任意服务端文件系统路径（可通过 --allow-remote-browse 开启）")
-    reject_unc_path(str(raw or ""))
-    resolved = normalize_user_path(str(raw or ""))
-    reject_unc_path(str(resolved))
-    return resolved
+    return _guard_local_path(raw)
 
 
 class TransformSpecModel(BaseModel):
@@ -56,6 +53,7 @@ class AdvancedExportRequest(BaseModel):
     video_preset: Literal["ultrafast", "veryfast", "fast"] | None = None
     video_crf: int | None = Field(default=None, ge=18, le=28)
     transforms: TransformSpecModel | None = None
+    async_job: bool = False
 
 
 class BatchQueueStartRequest(BaseModel):
@@ -91,36 +89,50 @@ async def export_advanced_endpoint(session_id: str, request: AdvancedExportReque
         stamp = f"{safe_export_stem(session.root_path)}_{suffix}_{ts_tag}_{uuid.uuid4().hex[:4]}"
         out_path = (Path(resolve_default_export_root()) / stamp).resolve()
 
-    def _run():
+    def _run_with_cb(cb):
         session_meta, ep_cache, ep_list, recipe_copy = session.export_inputs()
+        return export_dataset_multiformat(
+            source_root=session.root_path,
+            output_dir=out_path,
+            session_meta=session_meta,
+            episodes_summary=ep_list,
+            episodes_data=ep_cache,
+            recipe=recipe_copy,
+            export_format=request.export_format,
+            mode=request.mode,
+            subtask_mode=request.subtask_mode,
+            min_frames=request.min_frames,
+            skip_short=request.skip_short,
+            val_ratio=request.val_ratio,
+            accel_mode=request.accel_mode,
+            video_preset=request.video_preset,
+            video_crf=request.video_crf,
+            transforms=request.transforms.model_dump() if request.transforms else None,
+            progress_cb=cb,
+        )
 
+    if request.async_job:
+        try:
+            return get_async_job_registry().start_export_job(
+                manager=manager,
+                session_id=session_id,
+                total_steps=len(session.episodes),
+                run_export_fn=_run_with_cb,
+                detail=request.export_format,
+            )
+        except RuntimeError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    def _run():
         def _on_prog(prog: dict[str, Any]) -> None:
             with manager._progress_lock:
                 manager._export_progress[session_id] = format_export_progress(prog)
 
-        _on_prog({"stage": "preparing", "total": len(ep_list), "detail": request.export_format})
+        _on_prog({"stage": "preparing", "total": len(session.episodes), "detail": request.export_format})
         try:
-            return export_dataset_multiformat(
-                source_root=session.root_path,
-                output_dir=out_path,
-                session_meta=session_meta,
-                episodes_summary=ep_list,
-                episodes_data=ep_cache,
-                recipe=recipe_copy,
-                export_format=request.export_format,
-                mode=request.mode,
-                subtask_mode=request.subtask_mode,
-                min_frames=request.min_frames,
-                skip_short=request.skip_short,
-                val_ratio=request.val_ratio,
-                accel_mode=request.accel_mode,
-                video_preset=request.video_preset,
-                video_crf=request.video_crf,
-                transforms=request.transforms.model_dump() if request.transforms else None,
-                progress_cb=_on_prog,
-            )
+            return _run_with_cb(_on_prog)
         except BaseException:
-            _on_prog({"stage": "error", "total": len(ep_list)})
+            _on_prog({"stage": "error", "total": len(session.episodes)})
             raise
         finally:
             with manager._progress_lock:
@@ -134,6 +146,13 @@ async def export_advanced_endpoint(session_id: str, request: AdvancedExportReque
         raise HTTPException(status_code=403, detail=explain_error(exc)) from exc
     except (ValueError, OSError, RuntimeError, av.error.FFmpegError, pa.ArrowException) as exc:
         raise HTTPException(status_code=422, detail=explain_error(exc)) from exc
+
+
+@router_transforms_batch.post("/sessions/{session_id}/export-cancel")
+def cancel_export_endpoint(session_id: str):
+    if not is_remote_browse_allowed():
+        raise HTTPException(status_code=403, detail="远程监听模式下默认禁止取消服务端导出任务")
+    return get_async_job_registry().cancel_export(session_id)
 
 
 @router_transforms_batch.get("/batch-queue/template-default")

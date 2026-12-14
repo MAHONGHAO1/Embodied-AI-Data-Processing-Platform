@@ -20,7 +20,13 @@ import uuid
 from ..config import runtime_home
 from .custom_rules import DEFAULT_CUSTOM_RULES, count_active_custom_rules, validate_custom_rules
 from .export_accel import available_memory_gb, probe_hardware_h264_config
-from .fs import detect_os_family, is_headless_or_ssh, is_loopback_host, is_unc_or_device_path, normalize_user_path, reject_unc_path
+from .fs import (
+    detect_os_family,
+    is_headless_or_ssh,
+    is_loopback_host,
+    normalize_user_path,
+    validate_local_or_nas_path,
+)
 from .robot_profiles import normalize_robot_profile_spec
 from .settings_reports import clear_ephemeral_caches, inspect_cache_usage, write_export_html_report
 
@@ -404,10 +410,9 @@ def _apply_settings_patch(merged: dict[str, Any], patch: dict[str, Any]) -> tupl
     if patch.get("default_export_dir") is not None:
         raw_dir = str(patch["default_export_dir"]).strip()
         if raw_dir:
-            reject_unc_path(raw_dir)
+            validate_local_or_nas_path(raw_dir)
             p = normalize_user_path(raw_dir)
-            if is_unc_or_device_path(str(p)):
-                raise ValueError("出于安全原因，禁止访问 UNC 网络共享或设备路径")
+            validate_local_or_nas_path(str(p))
             if p.exists() and not p.is_dir():
                 raise ValueError(f"默认导出目录不能是普通文件：{p}")
             merged["default_export_dir"] = str(p)
@@ -487,9 +492,10 @@ def resolve_default_export_root(settings: dict[str, Any] | None = None) -> str:
     custom = str(cfg.get("default_export_dir") or "").strip()
     if custom:
         try:
-            reject_unc_path(custom)
+            validate_local_or_nas_path(custom)
             p = normalize_user_path(custom)
-            if not is_unc_or_device_path(str(p)) and not (p.exists() and not p.is_dir()):
+            validate_local_or_nas_path(str(p))
+            if not (p.exists() and not p.is_dir()):
                 return str(p)
         except (ValueError, OSError):
             pass
@@ -542,10 +548,9 @@ def open_local_folder(path: str) -> dict[str, Any]:
     host = os.getenv("ROBODATA_WEB_HOST", "127.0.0.1").strip()
     if not is_loopback_host(host) or is_headless_or_ssh():
         raise PermissionError("远程监听或无头 SSH 模式下禁止打开服务端本地文件管理器")
-    raw_text = reject_unc_path(path)
+    raw_text = validate_local_or_nas_path(path)
     target = normalize_user_path(raw_text)
-    if is_unc_or_device_path(str(target)) or str(target.drive).startswith("\\\\"):
-        raise ValueError("出于安全原因，禁止打开 UNC 网络共享路径")
+    validate_local_or_nas_path(str(target))
     if not target.exists():
         raise FileNotFoundError(f"路径不存在：{target}")
     open_target = target.parent if target.is_file() else target

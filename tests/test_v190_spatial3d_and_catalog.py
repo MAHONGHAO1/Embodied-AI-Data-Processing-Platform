@@ -143,9 +143,14 @@ def test_v190_api_trajectory_colormap_and_catalog_lineage(tmp_path: Path, monkey
     assert client.delete("/api/studio/catalog/abc123").status_code == 403
     monkeypatch.setenv("ROBODATA_WEB_HOST", "127.0.0.1")
 
-    # Reject standard & mixed-slash / quoted UNC paths before resolve
-    for unc in (r"\\attacker\share", "//attacker/share", r"\/attacker\share", r'"\\attacker\share"'):
-        assert client.post("/api/studio/catalog/scan", json={"root_path": unc}).status_code == 422
+    # Reject device paths & mixed-slash/malformed UNC in loopback, and ALL UNC in remote mode
+    for bad in (r"\\?\C:\Windows", r"\\.\PhysicalDrive0", "//attacker/share", r"\/attacker\share"):
+        assert client.post("/api/studio/catalog/scan", json={"root_path": bad}).status_code == 422
+    monkeypatch.setenv("ROBODATA_WEB_HOST", "0.0.0.0")
+    monkeypatch.setenv("ROBODATA_ALLOW_REMOTE_BROWSE", "1")
+    assert client.post("/api/studio/catalog/scan", json={"root_path": r"\\attacker\share"}).status_code == 422
+    monkeypatch.setenv("ROBODATA_WEB_HOST", "127.0.0.1")
+    monkeypatch.delenv("ROBODATA_ALLOW_REMOTE_BROWSE", raising=False)
 
     # Ensure quat_x/y/z never beats explicit eef_x/y/z in 3D XYZ auto-detection
     mat = np.zeros((20, 7), dtype=np.float32)

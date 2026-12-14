@@ -20,6 +20,7 @@ import socket
 import string
 import sys
 import threading
+import time
 from typing import Any
 import uuid
 
@@ -30,6 +31,12 @@ _TFRECORD_BROWSE_RE = re.compile(r"\.tfrecord(?:-\d+-of-\d+)?(?:\.gz)?$", re.IGN
 MAX_BROWSE_ENTRIES = 400
 MAX_RECENT_ENTRIES = 10
 _RECENT_LOCK = threading.Lock()
+_BADGE_CACHE_LOCK = threading.Lock()
+_BADGE_CACHE: dict[tuple[str, bool], tuple[float, str | None]] = {}
+_BADGE_CACHE_TTL_S = 30.0
+_BADGE_CACHE_MAX = 2048
+_WIN_DRIVE_RE = re.compile(r"^([A-Za-z]):[\\/]")
+_VALID_SMB_UNC_RE = re.compile(r"^\\\\([^\\/?*\"<>|.\s][^\\/?*\"<>|\s]*)\\([^\\/?*\"<>|\s]+)(?:\\.*)?$")
 
 
 def safe_export_stem(path: Path | str) -> str:
@@ -62,6 +69,15 @@ def strip_path_quotes(raw: str | Path) -> str:
     return text
 
 
+def is_windows_device_path(raw: str | Path) -> bool:
+    """True for NT/Win32 device namespace paths (`\\\\?\\...`, `\\\\.\\...`) which are always blocked."""
+    cleaned = strip_path_quotes(raw)
+    if not cleaned:
+        return False
+    norm = cleaned.replace("/", "\\")
+    return norm.startswith(("\\\\?\\", "\\\\.\\")) or norm in {"\\\\?", "\\\\."}
+
+
 def is_unc_or_device_path(raw: str | Path) -> bool:
     """True when raw path (even with mixed slashes or nested quotes) is a Windows UNC/device path."""
     cleaned = strip_path_quotes(raw)
@@ -70,8 +86,17 @@ def is_unc_or_device_path(raw: str | Path) -> bool:
     return cleaned.replace("/", "\\").startswith("\\\\")
 
 
+def _is_valid_smb_unc(raw: str) -> bool:
+    """True only for canonical `\\\\host\\share...` UNC paths (blocks device paths and mixed slashes)."""
+    if is_windows_device_path(raw):
+        return False
+    if not raw.startswith("\\\\"):
+        return False
+    return bool(_VALID_SMB_UNC_RE.match(raw))
+
+
 def reject_unc_path(raw: str | Path) -> str:
-    """Validate raw path string before resolve() so Windows SMB/NTLM connections are never triggered."""
+    """Validate raw path string strictly rejecting all UNC/device paths."""
     cleaned = strip_path_quotes(raw)
     if not cleaned:
         raise ValueError("路径不能为空")
@@ -80,18 +105,67 @@ def reject_unc_path(raw: str | Path) -> str:
     return cleaned
 
 
+def validate_local_or_nas_path(raw: str | Path, *, allow_loopback_unc: bool | None = None) -> str:
+    """Validate user-supplied local, mapped-NAS (`W:\\`), or loopback-only SMB UNC (`\\\\nas\\share`) path.
+
+    Always blocks Windows device paths (`\\\\?\\`, `\\\\.\\`) and malformed mixed-slash UNC strings.
+    Canonical SMB UNC paths (`\\\\host\\share`) are permitted ONLY in local loopback mode.
+    """
+    cleaned = strip_path_quotes(raw)
+    if not cleaned:
+        raise ValueError("路径不能为空")
+    if is_windows_device_path(cleaned):
+        raise ValueError("出于安全原因，禁止访问 Windows 设备路径（\\\\?\\ 或 \\\\.\\）")
+    if is_unc_or_device_path(cleaned):
+        bind_host = os.getenv("ROBODATA_WEB_HOST", "127.0.0.1").strip() or "127.0.0.1"
+        allow_unc = is_loopback_host(bind_host) if allow_loopback_unc is None else bool(allow_loopback_unc)
+        if not allow_unc:
+            raise ValueError("出于安全原因，远程监听模式下禁止访问 UNC 网络共享路径")
+        if not _is_valid_smb_unc(cleaned):
+            raise ValueError("UNC 网络共享路径格式无效（请使用标准格式 \\\\服务器名\\共享目录）")
+    return cleaned
+
+
+def _windows_drive_type(drive_letter: str) -> int:
+    if detect_os_family() != "windows":
+        return 0
+    try:
+        return int(ctypes.windll.kernel32.GetDriveTypeW(f"{drive_letter.upper()}:\\"))
+    except (AttributeError, OSError):
+        return 0
+
+
+def is_network_path(path: str | Path) -> bool:
+    """True when `path` is a UNC share or a Windows mapped network drive (`DRIVE_REMOTE == 4`)."""
+    text = strip_path_quotes(path)
+    if not text:
+        return False
+    if is_unc_or_device_path(text):
+        return True
+    m = _WIN_DRIVE_RE.match(text)
+    if m and _windows_drive_type(m.group(1)) == 4:
+        return True
+    return False
+
+
+def clear_browse_badge_cache() -> None:
+    """Clear the short-lived directory browse badge cache."""
+    with _BADGE_CACHE_LOCK:
+        _BADGE_CACHE.clear()
+
+
 def normalize_user_path(raw: str | Path) -> Path:
     """Normalize user-pasted filesystem paths safely across Windows/macOS/Linux.
 
-    Handles:
-    - Windows Explorer "Copy as path" surrounding double/single quotes (`"C:\\data\\so100"`)
-    - Leading/trailing whitespace & newlines
-    - Tilde (`~`) home directory expansion
-    - macOS/Linux terminal drag-and-drop escaped spaces (`/Users/a/my\\ data`) when unescaped path exists
+    Preserves Windows mapped NAS drive letters (`W:\\...`) instead of letting `Path.resolve()`
+    rewrite them into raw `\\\\server\\share\\...` UNC paths (which also avoids extra SMB syscalls).
     """
     text = strip_path_quotes(raw)
     if not text:
         raise ValueError("路径不能为空")
+
+    if _is_valid_smb_unc(text):
+        return Path(os.path.normpath(text))
 
     candidate = Path(text).expanduser()
     # macOS/Linux terminals escape spaces with `\ ` when dragging folders; unescape only if needed
@@ -99,6 +173,13 @@ def normalize_user_path(raw: str | Path) -> Path:
         unescaped = Path(text.replace("\\ ", " ")).expanduser()
         if unescaped.exists():
             candidate = unescaped
+
+    # Preserve mapped network drive letters (`W:\...`) on Windows without expanding to UNC
+    if detect_os_family() == "windows":
+        m = _WIN_DRIVE_RE.match(str(candidate))
+        if m and _windows_drive_type(m.group(1)) == 4:
+            return Path(os.path.abspath(str(candidate)))
+
     return candidate.resolve()
 
 
@@ -168,9 +249,9 @@ def pick_available_port(host: str, preferred_port: int, *, max_tries: int = 20) 
     )
 
 
-def _list_windows_local_drives() -> list[dict[str, str]]:
-    """Enumerate local/removable/RAM drives via Win32 bitmask so offline mapped NAS drives never hang."""
-    roots: list[dict[str, str]] = []
+def _list_windows_local_drives() -> list[dict[str, Any]]:
+    """Enumerate local, removable, RAM, and mapped NAS drives via Win32 bitmask (zero blocking SMB I/O)."""
+    roots: list[dict[str, Any]] = []
     try:
         k32 = ctypes.windll.kernel32
         mask = int(k32.GetLogicalDrives())
@@ -178,8 +259,11 @@ def _list_windows_local_drives() -> list[dict[str, str]]:
             if not (mask & (1 << idx)):
                 continue
             root_str = f"{drive}:\\"
-            if int(k32.GetDriveTypeW(root_str)) in {2, 3, 6}:  # REMOVABLE, FIXED, RAMDISK
+            dtype = int(k32.GetDriveTypeW(root_str))
+            if dtype in {2, 3, 6}:  # REMOVABLE, FIXED, RAMDISK
                 roots.append({"label": root_str, "path": root_str})
+            elif dtype == 4:  # DRIVE_REMOTE (mapped NAS / SMB drive — listed without blocking exists() probe)
+                roots.append({"label": f"{root_str} (网络盘)", "path": root_str, "network": True})
         return roots
     except (AttributeError, OSError):
         for drive in string.ascii_uppercase:
@@ -213,18 +297,19 @@ def _list_quick_roots() -> list[dict[str, str]]:
     return roots
 
 
-def _sniff_dir_badge(entry: Path) -> str | None:
+def _sniff_dir_badge_uncached(entry: Path, *, shallow: bool = False) -> str | None:
     """Fast bounded check to tag LeRobot / HDF5 (incl. per-frame episode subdirs) / MCAP folders."""
     try:
         if (entry / "meta" / "info.json").is_file():
             return "lerobot"
-        # Peek at most 16 direct children to detect ALOHA HDF5, MCAP, or per-frame HDF5 subdirs
+        # Peek bounded direct children; skip 2nd-level subdir probes on slow network/NAS shares
+        max_children = 8 if shallow else 16
         checked = 0
         subdirs: list[Path] = []
         with os.scandir(entry) as it:
             for child in it:
                 checked += 1
-                if checked > 16:
+                if checked > max_children:
                     break
                 name_l = child.name.lower()
                 if name_l.endswith((".hdf5", ".h5")):
@@ -235,7 +320,7 @@ def _sniff_dir_badge(entry: Path) -> str | None:
                     return "rosbag"
                 if _TFRECORD_BROWSE_RE.search(child.name):
                     return "rlds"
-                if len(subdirs) < 4 and not child.name.startswith("."):
+                if not shallow and len(subdirs) < 4 and not child.name.startswith("."):
                     try:
                         if child.is_dir(follow_symlinks=True):
                             subdirs.append(Path(child.path))
@@ -265,6 +350,22 @@ def _sniff_dir_badge(entry: Path) -> str | None:
     return None
 
 
+def _sniff_dir_badge(entry: Path, *, shallow: bool = False) -> str | None:
+    """Cached directory format badge sniffer (30s TTL) to keep `/fs/browse` snappy locally and on NAS."""
+    now = time.monotonic()
+    key = (str(entry), bool(shallow))
+    with _BADGE_CACHE_LOCK:
+        hit = _BADGE_CACHE.get(key)
+        if hit is not None and (now - hit[0]) < _BADGE_CACHE_TTL_S:
+            return hit[1]
+    badge = _sniff_dir_badge_uncached(entry, shallow=shallow)
+    with _BADGE_CACHE_LOCK:
+        if len(_BADGE_CACHE) >= _BADGE_CACHE_MAX:
+            _BADGE_CACHE.clear()
+        _BADGE_CACHE[key] = (now, badge)
+    return badge
+
+
 def _safe_is_dir(entry: os.DirEntry[str]) -> bool:
     try:
         return entry.is_dir(follow_symlinks=True)
@@ -280,6 +381,7 @@ def browse_directory(
 ) -> dict[str, Any]:
     """List directories and supported dataset files safely for the Studio DirectoryBrowserModal."""
     if path and str(path).strip():
+        validate_local_or_nas_path(path)
         target = normalize_user_path(path)
         if target.is_file():
             target = target.parent
@@ -292,7 +394,8 @@ def browse_directory(
         raise ValueError(f"路径不是目录：{target}")
 
     parent = str(target.parent) if target.parent != target else None
-    current_badge = _sniff_dir_badge(target)
+    is_net = is_network_path(target)
+    current_badge = _sniff_dir_badge(target, shallow=is_net)
 
     dirs: list[dict[str, Any]] = []
     files: list[dict[str, Any]] = []
@@ -321,7 +424,7 @@ def browse_directory(
                 "name": name,
                 "path": str(p),
                 "kind": "dir",
-                "badge": _sniff_dir_badge(p),
+                "badge": _sniff_dir_badge(p, shallow=is_net),
             })
         elif include_files:
             suf = Path(name).suffix.lower()

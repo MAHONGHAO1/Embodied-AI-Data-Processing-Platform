@@ -16,7 +16,7 @@ import uuid
 from ..errors import explain_error
 from .engine import StudioManager
 from .exporters_extra import export_dataset_multiformat
-from .fs import normalize_user_path, reject_unc_path, safe_export_stem
+from .fs import normalize_user_path, safe_export_stem, validate_local_or_nas_path
 from .metrics import effective_episode_score_and_grade
 from .settings import load_settings, normalize_accel_mode, resolve_default_export_root
 from .transforms import VALID_EXPORT_FORMATS, normalize_transform_spec
@@ -168,9 +168,9 @@ class BatchQueueManager:
         for raw_s in sources:
             if not str(raw_s or "").strip():
                 continue
-            reject_unc_path(raw_s)
+            validate_local_or_nas_path(raw_s)
             p_obj = normalize_user_path(raw_s)
-            reject_unc_path(str(p_obj))
+            validate_local_or_nas_path(str(p_obj))
             p = str(p_obj)
             if p not in seen:
                 seen.add(p)
@@ -181,9 +181,9 @@ class BatchQueueManager:
         tpl = normalize_batch_template(template)
         ts_tag = datetime.now().strftime("%Y%m%d_%H%M%S")
         if output_root and str(output_root).strip():
-            reject_unc_path(output_root)
+            validate_local_or_nas_path(output_root)
             out_base = normalize_user_path(output_root)
-            reject_unc_path(str(out_base))
+            validate_local_or_nas_path(str(out_base))
         else:
             out_base = (Path(resolve_default_export_root()) / f"batch_{ts_tag}_{uuid.uuid4().hex[:4]}").resolve()
 

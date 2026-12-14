@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from .formats_common import _TFRECORD_SUFFIX_RE, _natural_sort_key
-from .fs import normalize_user_path, reject_unc_path
+from .fs import normalize_user_path, validate_local_or_nas_path
 
 _SKIP_DIR_NAMES = frozenset({
     ".git", ".hg", ".svn", ".venv", "venv", "node_modules", "__pycache__",
@@ -37,10 +37,13 @@ def _scan_dir_entries(cur: Path) -> tuple[list[os.DirEntry[str]], list[os.DirEnt
             for entry in it:
                 if entry.name.startswith("."):
                     continue
-                if entry.is_file(follow_symlinks=False):
-                    files.append(entry)
-                elif entry.is_dir(follow_symlinks=False):
-                    dirs.append(entry)
+                try:
+                    if entry.is_file(follow_symlinks=True):
+                        files.append(entry)
+                    elif entry.is_dir(follow_symlinks=True):
+                        dirs.append(entry)
+                except OSError:
+                    continue
     except OSError:
         return [], []
     dirs.sort(key=lambda d: _natural_sort_key(d.name))
@@ -116,7 +119,7 @@ def discover_datasets(
     max_results: int = _DEFAULT_MAX_RESULTS,
 ) -> dict[str, Any]:
     """Recursively discover all readable robotics datasets under `root_path` without heavy I/O."""
-    reject_unc_path(root_path)
+    validate_local_or_nas_path(root_path)
     resolved = normalize_user_path(root_path)
     if not resolved.exists():
         raise FileNotFoundError(f"找不到目录：{resolved}")
@@ -127,12 +130,20 @@ def discover_datasets(
     capped_results = max(1, min(500, int(max_results)))
     items: list[dict[str, Any]] = []
     truncated = False
+    visited_real: set[str] = set()
 
     def _walk(cur: Path, depth: int) -> None:
         nonlocal truncated
         if len(items) >= capped_results:
             truncated = True
             return
+        try:
+            real_key = os.path.normcase(os.path.realpath(str(cur)))
+        except OSError:
+            real_key = os.path.normcase(str(cur))
+        if real_key in visited_real:
+            return
+        visited_real.add(real_key)
         files, dirs = _scan_dir_entries(cur)
         direct = _classify_direct_dir(cur, files)
         if direct is not None:

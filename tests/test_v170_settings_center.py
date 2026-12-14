@@ -228,8 +228,8 @@ def test_settings_security_hardening_ssrf_unc_remote_and_bool(tmp_path: Path, mo
     assert client.post("/api/studio/fs/open-folder", json={"path": str(existing_dir)}).status_code == 403
     monkeypatch.delenv("SSH_CONNECTION", raising=False)
 
-    # UNC paths rejected with 422
-    assert client.post("/api/studio/fs/open-folder", json={"path": r"\\attacker\share"}).status_code == 422
+    # Device paths and malformed UNC rejected with 422 even on loopback
+    assert client.post("/api/studio/fs/open-folder", json={"path": r"\\?\C:\Windows"}).status_code == 422
     assert client.post("/api/studio/fs/open-folder", json={"path": "//attacker/share"}).status_code == 422
 
     # Valid local folder succeeds with uppercase ROBODATA_NO_OS_OPEN=TRUE

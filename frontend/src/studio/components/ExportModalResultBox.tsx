@@ -11,9 +11,11 @@ interface ExportProgressBannerProps {
   exportProg: ExportProgressResponse | null;
   isFrameSource: boolean;
   mode: 'logical' | 'physical';
+  onCancel?: () => void;
+  cancelling?: boolean;
 }
 
-export function ExportProgressBanner({ exportProg, isFrameSource, mode }: ExportProgressBannerProps) {
+export function ExportProgressBanner({ exportProg, isFrameSource, mode, onCancel, cancelling = false }: ExportProgressBannerProps) {
   const { lang, t } = useI18n();
   const exportPct =
     exportProg && exportProg.total_frames > 0
@@ -49,7 +51,21 @@ export function ExportProgressBanner({ exportProg, isFrameSource, mode }: Export
             </span>
           )}
         </div>
-        <span className="font-mono text-[11px] text-indigo-700 dark:text-indigo-300">{exportPct}%</span>
+        <div className="flex items-center gap-2 shrink-0">
+          <span className="font-mono text-[11px] text-indigo-700 dark:text-indigo-300">{exportPct}%</span>
+          {onCancel && (
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              disabled={cancelling}
+              onClick={onCancel}
+              data-testid="cancel-export-btn"
+            >
+              {cancelling ? t('正在取消…', 'Cancelling…') : t('取消导出', 'Cancel')}
+            </Button>
+          )}
+        </div>
       </div>
       <div className="h-1.5 w-full overflow-hidden rounded-full bg-indigo-200/60 dark:bg-indigo-950/60">
         <div

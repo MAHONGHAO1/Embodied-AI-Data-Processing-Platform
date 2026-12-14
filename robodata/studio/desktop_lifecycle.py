@@ -49,6 +49,13 @@ def cancel_active_studio_work() -> None:
         logger.debug("Shutting down shard process pool skipped: %s", exc)
 
     try:
+        from .async_jobs import get_async_job_registry
+
+        get_async_job_registry().cancel_all_exports()
+    except (RuntimeError, AttributeError) as exc:
+        logger.debug("Cancelling active async export jobs skipped: %s", exc)
+
+    try:
         from .batch_queue import get_batch_queue_manager
 
         bq = get_batch_queue_manager()

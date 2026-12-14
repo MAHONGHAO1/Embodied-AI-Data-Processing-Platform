@@ -12,7 +12,7 @@ from typing import Any
 import uuid
 
 from ..config import runtime_home
-from .fs import is_unc_or_device_path, normalize_user_path, strip_path_quotes
+from .fs import is_unc_or_device_path, normalize_user_path, strip_path_quotes, validate_local_or_nas_path
 
 _CATALOG_LOCK = threading.Lock()
 _SKIP_DIR_NAMES = {".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", "dist", "build"}
@@ -336,10 +336,8 @@ def _walk_catalog_dir(
     for entry in entries:
         if len(discovered) >= entry_cap or state["dirs_visited"] >= _MAX_DIRS_VISITED:
             break
-        if _is_link_or_junction(entry):
-            continue
         try:
-            if entry.is_dir(follow_symlinks=False):
+            if entry.is_dir(follow_symlinks=True):
                 if entry.name in _SKIP_DIR_NAMES or entry.name.startswith("."):
                     continue
                 _walk_catalog_dir(
@@ -351,7 +349,7 @@ def _walk_catalog_dir(
                     visited_inodes=visited_inodes,
                     state=state,
                 )
-            elif entry.is_file(follow_symlinks=False):
+            elif entry.is_file(follow_symlinks=True):
                 asset = _build_single_file_asset(entry)
                 if asset is not None:
                     discovered.append(asset)
@@ -393,12 +391,9 @@ def scan_catalog_root(
     base_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Scan a local/NAS directory tree safely (bounded dirs, anti-UNC, anti-symlink/junction loops)."""
-    raw = strip_path_quotes(root_path)
-    if is_unc_or_device_path(raw):
-        raise ValueError("出于安全原因，禁止扫描 UNC 网络共享或设备路径")
+    raw = validate_local_or_nas_path(root_path)
     root = normalize_user_path(raw)
-    if is_unc_or_device_path(str(root)):
-        raise ValueError("出于安全原因，禁止扫描 UNC 网络共享路径")
+    validate_local_or_nas_path(str(root))
     if not root.is_dir():
         raise FileNotFoundError(f"扫描目录不存在：{root}")
 

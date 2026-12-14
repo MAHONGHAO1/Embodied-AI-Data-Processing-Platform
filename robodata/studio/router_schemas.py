@@ -7,7 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from .fs import is_remote_browse_allowed, normalize_user_path, reject_unc_path
+from .fs import is_remote_browse_allowed, normalize_user_path, validate_local_or_nas_path
 
 
 class OpenDatasetRequest(BaseModel):
@@ -18,6 +18,7 @@ class OpenDatasetRequest(BaseModel):
     max_episodes: int | None = Field(default=None, ge=1, le=5000)
     mapping: dict[str, object] | None = None
     force_probe: bool = False
+    async_job: bool = False
 
 
 class ProbeRequest(BaseModel):
@@ -82,12 +83,14 @@ class ExportRequest(BaseModel):
     accel_mode: Literal["auto", "gpu", "cpu_mp", "cpu_compat", "compat"] | None = None
     video_preset: Literal["ultrafast", "veryfast", "fast"] | None = None
     video_crf: int | None = Field(default=None, ge=18, le=28)
+    async_job: bool = False
 
 
 class SettingsPatchRequest(BaseModel):
     accel_mode: Literal["auto", "gpu", "cpu_mp", "cpu_compat", "compat"] | None = None
     video_preset: Literal["ultrafast", "veryfast", "fast"] | None = None
     video_crf: int | None = Field(default=None, ge=18, le=28)
+    async_job: bool = False
     default_export_dir: str | None = None
     inspect_profile: Literal["balanced", "strict", "relaxed"] | None = None
     robot_profile: str | None = None
@@ -131,9 +134,9 @@ class MergeRunRequest(BaseModel):
 def _guard_local_path(raw: str | None) -> Path:
     if not is_remote_browse_allowed():
         raise PermissionError("远程监听模式下默认禁止访问或写入服务端任意本地路径（可通过 --allow-remote-browse 开启）")
-    reject_unc_path(str(raw or ""))
+    validate_local_or_nas_path(str(raw or ""))
     resolved = normalize_user_path(str(raw or ""))
-    reject_unc_path(str(resolved))
+    validate_local_or_nas_path(str(resolved))
     return resolved
 
 

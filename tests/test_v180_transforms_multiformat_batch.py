@@ -261,12 +261,15 @@ def test_batch_queue_pipeline_templates_and_fault_isolation(tmp_path: Path, monk
     assert r_list.status_code == 200
     assert any(j["job_id"] == job_id for j in r_list.json()["jobs"])
 
-    # Security: remote host without allow-remote-browse returns 403; UNC paths return 422
+    # Security: remote host without allow-remote-browse returns 403; remote UNC & device paths return 422
     monkeypatch.setenv("ROBODATA_WEB_HOST", "0.0.0.0")
     monkeypatch.delenv("ROBODATA_ALLOW_REMOTE_BROWSE", raising=False)
     assert client.post("/api/studio/batch-queue/start", json={"sources": [str(src_a)]}).status_code == 403
-    monkeypatch.setenv("ROBODATA_WEB_HOST", "127.0.0.1")
+    monkeypatch.setenv("ROBODATA_ALLOW_REMOTE_BROWSE", "1")
     assert client.post("/api/studio/batch-queue/start", json={"sources": [r"\\attacker\share"]}).status_code == 422
+    monkeypatch.setenv("ROBODATA_WEB_HOST", "127.0.0.1")
+    monkeypatch.delenv("ROBODATA_ALLOW_REMOTE_BROWSE", raising=False)
+    assert client.post("/api/studio/batch-queue/start", json={"sources": [r"\\?\C:\Windows"]}).status_code == 422
     # Output root inside input dir is rejected
     assert client.post(
         "/api/studio/batch-queue/start",

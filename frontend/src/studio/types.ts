@@ -287,6 +287,7 @@ export interface StudioSessionSnapshot {
   repo_or_path: string;
   format_version: string;
   media_kind?: 'video' | 'frames';
+  is_network_source?: boolean;
   mapping?: FieldMapping | null;
   robot: string;
   fps: number;
@@ -314,6 +315,11 @@ export interface OpenProgressResponse {
   completed: number;
   total: number;
   detail: string;
+  job_id?: string;
+  status?: 'idle' | 'running' | 'ready' | 'needs_mapping' | 'error';
+  result?: OpenDatasetResponse | null;
+  error?: string | null;
+  error_status?: number | null;
 }
 
 export interface ExportProgressResponse {
@@ -328,6 +334,11 @@ export interface ExportProgressResponse {
   detail: string;
   accel_label?: string;
   accel_label_en?: string;
+  job_id?: string;
+  status?: 'idle' | 'running' | 'done' | 'cancelled' | 'error';
+  cancellable?: boolean;
+  result?: ExportResponse | null;
+  error?: string | null;
 }
 
 export interface StudioHealthResponse {
@@ -357,7 +368,7 @@ export interface FsBrowseResponse {
   current_badge?: 'lerobot' | 'hdf5' | 'mcap' | 'rlds' | 'rosbag' | null;
   os_family: 'windows' | 'macos' | 'linux';
   platform: string;
-  roots: Array<{ label: string; path: string }>;
+  roots: Array<{ label: string; path: string; network?: boolean }>;
   entries: FsBrowseEntry[];
   truncated: boolean;
 }

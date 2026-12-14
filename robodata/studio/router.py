@@ -17,10 +17,10 @@ import av
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, Response, StreamingResponse
 import pyarrow as pa
-import requests
 
 from ..config import APP_VERSION, RULE_VERSION
 from ..errors import explain_error
+from .async_jobs import classify_open_error, get_async_job_registry
 from .desktop_lifecycle import consume_desktop_open_token
 from .desktop_window import get_desktop_lifecycle, is_desktop_app_mode, require_loopback_desktop_control
 from .engine import NeedsMappingError, get_studio_manager
@@ -166,7 +166,7 @@ async def discover_fs_datasets(path: str, max_depth: int = 4, max_results: int =
 
 @router.get("/open-progress")
 def get_open_progress():
-    return get_studio_manager().get_open_progress()
+    return get_async_job_registry().merge_open_progress(get_studio_manager().get_open_progress())
 
 
 @router.get("/recent")
@@ -216,34 +216,25 @@ async def open_dataset(request: OpenDatasetRequest):
                 open_path = env_init_target
             elif request.path:
                 _guard_local_path(request.path)
-        session = await asyncio.to_thread(
-            manager.open_dataset,
-            kind=request.kind,
-            path=open_path,
-            hf_repo=request.hf_repo,
-            hf_revision=request.hf_revision,
-            max_episodes=request.max_episodes,
-            mapping=request.mapping,
-            force_probe=request.force_probe,
-            start_deep_scan=True,
-        )
-        return {"status": "ready", **_scrub_session_paths(session.snapshot())}
+
+        def _do_open() -> dict:
+            sess = manager.open_dataset(
+                kind=request.kind, path=open_path, hf_repo=request.hf_repo,
+                hf_revision=request.hf_revision, max_episodes=request.max_episodes,
+                mapping=request.mapping, force_probe=request.force_probe, start_deep_scan=True,
+            )
+            return {"status": "ready", **_scrub_session_paths(sess.snapshot())}
+
+        if request.async_job:
+            return get_async_job_registry().start_open_job(
+                run_open_fn=_do_open, detail=str(open_path or request.hf_repo or "demo"),
+            )
+        return await asyncio.to_thread(_do_open)
     except NeedsMappingError as exc:
         return {"status": "needs_mapping", "path": exc.probe.get("path") or request.path, "probe": exc.probe}
-    except MissingFormatDependencyError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except FileNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=explain_error(exc)) from exc
-    except PermissionError as exc:
-        raise HTTPException(status_code=403, detail=explain_error(exc)) from exc
-    except requests.exceptions.HTTPError as exc:
-        status = getattr(getattr(exc, "response", None), "status_code", None)
-        http_code = status if status in {401, 403, 404, 429} else 502
-        raise HTTPException(status_code=http_code, detail=explain_error(exc)) from exc
-    except requests.exceptions.RequestException as exc:
-        raise HTTPException(status_code=503, detail=explain_error(exc)) from exc
-    except (ValueError, KeyError, OSError, json.JSONDecodeError, pa.ArrowException, av.error.FFmpegError, RuntimeError) as exc:
-        raise HTTPException(status_code=422, detail=explain_error(exc)) from exc
+    except Exception as exc:
+        code, detail = classify_open_error(exc)
+        raise HTTPException(status_code=code, detail=detail) from exc
 
 
 @router.get("/sessions/{session_id}")
@@ -513,21 +504,24 @@ async def export_dataset(session_id: str, request: ExportRequest):
         stamp = f"{safe_export_stem(session.root_path)}_curated_{ts_tag}_{uuid.uuid4().hex[:4]}"
         out_path = (Path(resolve_default_export_root()) / stamp).resolve()
 
+    export_kw = dict(
+        output_dir=out_path, mode=request.mode, subtask_mode=request.subtask_mode,
+        min_frames=request.min_frames, skip_short=request.skip_short, val_ratio=request.val_ratio,
+        accel_mode=request.accel_mode, video_preset=request.video_preset, video_crf=request.video_crf,
+    )
+    if request.async_job:
+        try:
+            return get_async_job_registry().start_export_job(
+                manager=manager, session_id=session_id, total_steps=len(session.episodes),
+                run_export_fn=lambda cb: manager.export_session(session_id, progress_cb=cb, **export_kw),
+                detail="lerobot_v3",
+            )
+        except RuntimeError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
     try:
         with get_desktop_lifecycle().busy_job_guard():
-            return await asyncio.to_thread(
-                manager.export_session,
-                session_id,
-                output_dir=out_path,
-                mode=request.mode,
-                subtask_mode=request.subtask_mode,
-                min_frames=request.min_frames,
-                skip_short=request.skip_short,
-                val_ratio=request.val_ratio,
-                accel_mode=request.accel_mode,
-                video_preset=request.video_preset,
-                video_crf=request.video_crf,
-            )
+            return await asyncio.to_thread(manager.export_session, session_id, **export_kw)
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=explain_error(exc)) from exc
     except (ValueError, OSError, RuntimeError, av.error.FFmpegError, pa.ArrowException) as exc:

@@ -102,6 +102,88 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   return data as unknown as T;
 }
 
+export function computePollDelayMs(attempt: number): number {
+  const hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
+  if (hidden) return 3000;
+  if (attempt < 4) return 500;
+  if (attempt < 10) return 900;
+  return 1500;
+}
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+async function waitAsyncOpenJob(jobId: string): Promise<OpenDatasetResponse> {
+  const lang = getActiveApiLang();
+  let attempt = 0;
+  let consecutiveErrs = 0;
+  while (true) {
+    await sleepMs(computePollDelayMs(attempt));
+    attempt += 1;
+    try {
+      const prog = await requestJson<OpenProgressResponse>('/api/studio/open-progress');
+      consecutiveErrs = 0;
+      if (prog.job_id && prog.job_id !== jobId) {
+        throw new Error(lang === 'en' ? 'Dataset open was superseded by a newer request' : '打开任务已被新的请求覆盖');
+      }
+      if ((prog.status === 'ready' || prog.status === 'needs_mapping') && prog.result) {
+        return prog.result;
+      }
+      if (prog.status === 'error') {
+        const err = new Error(
+          translateBackendText(prog.error || (lang === 'en' ? 'Failed to open dataset' : '打开数据集失败'), lang),
+        ) as Error & { status?: number };
+        err.status = prog.error_status ?? 422;
+        throw err;
+      }
+    } catch (err) {
+      if ((err as { status?: number } | null)?.status != null) throw err;
+      consecutiveErrs += 1;
+      if (consecutiveErrs >= 6) throw err;
+    }
+  }
+}
+
+async function waitAsyncExportJob(sessionId: string, jobId: string): Promise<ExportResponse> {
+  const lang = getActiveApiLang();
+  let attempt = 0;
+  let consecutiveErrs = 0;
+  while (true) {
+    await sleepMs(computePollDelayMs(attempt));
+    attempt += 1;
+    try {
+      const prog = await requestJson<ExportProgressResponse>(
+        `/api/studio/sessions/${encodeURIComponent(sessionId)}/export-progress`,
+      );
+      consecutiveErrs = 0;
+      if (prog.job_id && prog.job_id !== jobId) {
+        throw new Error(lang === 'en' ? 'Export job was superseded' : '导出任务已被新任务替换');
+      }
+      if (prog.status === 'done' && prog.result) {
+        return prog.result;
+      }
+      if (prog.status === 'cancelled') {
+        const err = new Error(lang === 'en' ? 'Export cancelled' : '已取消导出') as Error & { cancelled?: boolean };
+        err.cancelled = true;
+        throw err;
+      }
+      if (prog.status === 'error') {
+        const err = new Error(
+          translateBackendText(prog.error || (lang === 'en' ? 'Export failed' : '导出失败'), lang),
+        ) as Error & { status?: number };
+        err.status = 422;
+        throw err;
+      }
+    } catch (err) {
+      if ((err as { status?: number; cancelled?: boolean } | null)?.status != null) throw err;
+      if ((err as { cancelled?: boolean } | null)?.cancelled) throw err;
+      consecutiveErrs += 1;
+      if (consecutiveErrs >= 6) throw err;
+    }
+  }
+}
+
 export const studioApi = {
   health: (openToken?: string) =>
     requestJson<StudioHealthResponse>(
@@ -145,7 +227,7 @@ export const studioApi = {
 
   recentDatasets: () => requestJson<{ items: RecentDatasetEntry[] }>('/api/studio/recent'),
 
-  open: (payload: {
+  open: async (payload: {
     kind: 'local' | 'hf_repo' | 'demo';
     path?: string;
     hf_repo?: string;
@@ -153,11 +235,16 @@ export const studioApi = {
     max_episodes?: number;
     mapping?: FieldMapping;
     force_probe?: boolean;
-  }) =>
-    requestJson<OpenDatasetResponse>('/api/studio/open', {
+  }): Promise<OpenDatasetResponse> => {
+    const res = await requestJson<OpenDatasetResponse | { status: 'pending'; job_id: string }>('/api/studio/open', {
       method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+      body: JSON.stringify({ ...payload, async_job: true }),
+    });
+    if (res && typeof res === 'object' && 'status' in res && res.status === 'pending' && 'job_id' in res) {
+      return waitAsyncOpenJob(res.job_id);
+    }
+    return res as OpenDatasetResponse;
+  },
 
   getSession: (sessionId: string) =>
     requestJson<StudioSessionSnapshot>(`/api/studio/sessions/${encodeURIComponent(sessionId)}`),
@@ -233,7 +320,13 @@ export const studioApi = {
       `/api/studio/sessions/${encodeURIComponent(sessionId)}/export-progress`,
     ),
 
-  exportDataset: (
+  cancelExport: (sessionId: string) =>
+    requestJson<{ ok: boolean; cancelled: boolean; session_id: string; job_id?: string | null }>(
+      `/api/studio/sessions/${encodeURIComponent(sessionId)}/export-cancel`,
+      { method: 'POST' },
+    ),
+
+  exportDataset: async (
     sessionId: string,
     payload: {
       output_dir?: string;
@@ -248,7 +341,7 @@ export const studioApi = {
       video_crf?: number;
       transforms?: TransformSpec;
     },
-  ) => {
+  ): Promise<ExportResponse> => {
     const useAdvanced =
       (payload.export_format && payload.export_format !== 'lerobot_v3') ||
       Boolean(
@@ -262,10 +355,14 @@ export const studioApi = {
     const endpoint = useAdvanced
       ? `/api/studio/sessions/${encodeURIComponent(sessionId)}/export-advanced`
       : `/api/studio/sessions/${encodeURIComponent(sessionId)}/export`;
-    return requestJson<ExportResponse>(endpoint, {
+    const res = await requestJson<ExportResponse | { status: 'pending'; job_id: string }>(endpoint, {
       method: 'POST',
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ ...payload, async_job: true }),
     });
+    if (res && typeof res === 'object' && 'status' in res && res.status === 'pending' && 'job_id' in res) {
+      return waitAsyncExportJob(sessionId, res.job_id);
+    }
+    return res as ExportResponse;
   },
 
   getDefaultBatchTemplate: () =>

@@ -15,6 +15,16 @@ export function useDesktopLifecycle(onErrorToast?: (msg: string) => void, tr?: (
   const [confirmQuitOpen, setConfirmQuitOpen] = useState<boolean>(false);
   const [confirmQuitBusyWarning, setConfirmQuitBusyWarning] = useState<string>('');
   const clientIdRef = useRef<string>(makeClientId());
+  const closeTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!desktopApp || hasQuit) return;
@@ -98,7 +108,11 @@ export function useDesktopLifecycle(onErrorToast?: (msg: string) => void, tr?: (
         setConfirmQuitOpen(false);
         setConfirmQuitBusyWarning('');
         setHasQuit(true);
-        window.setTimeout(() => {
+        if (closeTimerRef.current !== null) {
+          window.clearTimeout(closeTimerRef.current);
+        }
+        closeTimerRef.current = window.setTimeout(() => {
+          closeTimerRef.current = null;
           try {
             window.close();
           } catch {

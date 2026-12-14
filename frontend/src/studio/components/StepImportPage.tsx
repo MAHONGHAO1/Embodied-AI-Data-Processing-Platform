@@ -15,7 +15,7 @@ import {
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
-import { studioApi } from '../api';
+import { computePollDelayMs, studioApi } from '../api';
 import { useI18n } from '../i18n';
 import { formatSessionLabel } from '../quality';
 import type { OpenProgressResponse, RecentDatasetEntry, StudioSessionSnapshot } from '../types';
@@ -66,19 +66,25 @@ export function StepImportPage({
       return;
     }
     let alive = true;
+    let attempt = 0;
+    let timer: number | null = null;
     const poll = () => {
       studioApi
         .openProgress()
         .then((p) => {
           if (alive && p && typeof p.active === 'boolean') setOpenProg(p);
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => {
+          if (!alive) return;
+          attempt += 1;
+          timer = window.setTimeout(poll, computePollDelayMs(attempt));
+        });
     };
     poll();
-    const timer = window.setInterval(poll, 300);
     return () => {
       alive = false;
-      window.clearInterval(timer);
+      if (timer !== null) window.clearTimeout(timer);
     };
   }, [loading]);
 
@@ -241,6 +247,17 @@ export function StepImportPage({
                     <span>{t('扫描总目录', 'Scan Folder')}</span>
                   </Button>
                 </div>
+                <p className="text-[11px] text-[var(--fg-muted)]">
+                  {osFamily === 'windows'
+                    ? t(
+                        '支持本地磁盘、已映射 NAS 网络盘（如 W:\\）及本机共享路径（如 \\\\nas\\share），可直接粘贴或点「浏览…」。',
+                        'Supports local drives, mapped NAS drives (e.g. W:\\), and local LAN UNC shares (\\\\nas\\share). Paste a path or click Browse.',
+                      )
+                    : t(
+                        '支持本地目录与已挂载的 NAS / 远程卷（如 /mnt、/Volumes），可直接粘贴或点「浏览…」。',
+                        'Supports local folders and mounted NAS/remote volumes (e.g. /mnt, /Volumes). Paste a path or click Browse.',
+                      )}
+                </p>
 
                 <div className="flex items-center gap-2">
                   <Button

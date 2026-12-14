@@ -1,5 +1,19 @@
 # 变更记录
 
+## v2.4.4（2026-12-14）· NAS 与非本地挂载全面兼容、异步打开/导出根治 `Failed to fetch`、导出取消与目录浏览加速
+
+- **NAS 映射盘、挂载点与本机局域网 UNC 全面兼容**：
+  - 修复 Windows 上 `Path.resolve()` 将已映射网络盘（如 `W:\`）还原为 `\\server\share` 后被全仓路径守卫误杀的问题：保留映射盘符不强制改写，并在目录浏览器快捷盘符中通过 Win32 内核位图直接展示 `W:\ (网络盘)`（零阻塞探测，断线离线盘不卡死）；
+  - 本机回环模式下放行合法局域网 SMB 共享路径（`\\nas\share`），继续严格拦截 Windows 设备路径（`\\?\` / `\\.\`）、畸形混斜杠路径及远程 `--host 0.0.0.0` 模式下的所有 UNC 访问；
+  - 递归数据集发现（`fs_discover.py`）与资产库扫描（`asset_catalog.py`）改为跟随目录软链接与挂载点并内置防循环保护，彻底解决挂载卷内数据集扫不到的问题。
+- **异步打开与异步导出（含「取消导出」按钮）彻底消除长任务 `Failed to fetch`**：
+  - 新增 `robodata/studio/async_jobs.py`，为 `POST /api/studio/open`、`POST /api/studio/sessions/{id}/export` 与 `/export-advanced` 提供异步后台作业模式（同时 100% 兼容原有同步接口契约），彻底消灭 NAS 逐帧 HDF5 建索引或长达数十分钟编码时单条 HTTP 长连接超时导致的 `Failed to fetch`；
+  - 新增 `POST /api/studio/sessions/{id}/export-cancel` 与前后端协同取消能力，并在导出页检测到 NAS 逐帧小文件时给出温和耗时提示（不擅自拷贝几十 GB 到本机临时盘）。
+- **目录浏览加速、进度轮询降频与代码卫生清理**：
+  - `/api/studio/fs/browse` 的目录徽章嗅探增加 30 秒 TTL 缓存，并在网络盘下跳过二级子目录深度嗅探，显著降低浏览延迟；
+  - 前端 `open-progress` / `export-progress` 由 300–400 ms 固定轮询升级为 `500 ms → 1500 ms` 退避轮询（切后台自动降至 `3000 ms`）；
+  - 补齐 `useDesktopLifecycle` 关窗定时器的卸载清理，并同步更新 `action.yml` 的双语及 6 格式说明。
+
 ## v2.4.3（2026-12-13）· 全栈桌面交互可靠性加固与 15 类边界逻辑彻底清零
 
 - **Windows 11 资源管理器弹窗修复与跨系统桌面交互加固**：
