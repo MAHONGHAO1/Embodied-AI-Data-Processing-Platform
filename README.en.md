@@ -20,8 +20,8 @@ RoboData runs locally and **never modifies your source files**—it surfaces the
 ![RoboData Studio 15-second live workflow](docs/assets/robodata-studio-demo.gif)
 *15-second clip: open a folder read-only → 23 checks float bad episodes to the top → patch spikes with before/after curve overlay → zero-copy export.*
 
-![3D Bimanual ALOHA 2x2 closed-loop rollout comparison (#1042)](docs/assets/aloha-3d-2x2-eval1042.gif)
-*Same held-out scene (`#1042`), side by side (official LeRobot `ACTPolicy`): top row raw dirty and drop-only both fail the handover; bottom row RoboData auto-rescue and the clean ceiling both complete it cleanly.*
+![3D Bimanual ALOHA 2x2 closed-loop rollout comparison (v2.4.4, pose #1034)](docs/assets/aloha-3d-2x2-v244.gif)
+*Same held-out scene (`#1034`, official LeRobot `ACTPolicy` @ 20k): top row raw dirty and the old 17-rule baseline both fail (`r=1`); bottom row RoboData `v2.4.4` zero-label rescue and the clean oracle both complete the bimanual handover (`r=4`).*
 
 ```bash
 # Recommended: isolated install so it never touches your ROS 2 / PyTorch / numpy 1.26 env
@@ -77,7 +77,7 @@ If you train ACT, Diffusion Policy, or VLA models, you have probably hit these f
 
 ---
 
-## 2. What `v2.4.3` actually does for you
+## 2. What `v2.4.4` actually does for you
 
 1. **Read 6 formats in pure Python + `1.94 s` 5,000-episode open**
    - Open RLDS without TensorFlow and ROS 1 `.bag` without ROS 1 (including sequential recovery of crashed unindexed bags). Dual-arm multi-topic ROS 2 `.mcap` aligns automatically to the primary camera clock.
@@ -101,32 +101,40 @@ If you train ACT, Diffusion Policy, or VLA models, you have probably hit these f
 
 Deleting every flawed episode is the easy shortcut—until half an afternoon of real teleop vanishes. To test whether rescuing is actually worth it, I compared unmodified HuggingFace LeRobot policies (`ACTPolicy` / `DiffusionPolicy`) across raw dirty data, a fair **drop-only** baseline (Arm D: same idle trimming, drops every spiked/mismatched run), RoboData auto-rescue (**zero ground-truth labels**), and clean data.
 
-### 1. 3D Bimanual ALOHA Cube Transfer (`ACTPolicy` · 3 seeds × 20k steps)
+### 1. 3D Bimanual ALOHA Cube Transfer · `v2.4.4` 5-Arm Suite (`ACTPolicy` · A100 `bf16` · 3 seeds × 20k steps)
 
-| Data preparation | Kept eps | Peak success (`5k–20k`) | By seed (`42 / 102 / 202`) | Avg `5k–20k` (`N=600`) | At `10k` | Accel RMS ↓ |
-| :--- | ---: | ---: | :---: | ---: | ---: | ---: |
-| **A · Raw dirty** | 56 | 20.0% ± 3.5% | `22% / 22% / 16%` | 11.8% | 12.0% | 45.1 rad/s² |
-| **D · Fair drop-only** | 26 | 42.0% ± 10.0% | `42% / 32% / 52%` | 30.8% | 28.7% | 37.3 rad/s² |
-| **B · RoboData auto-rescue** | **40** | **48.0% ± 10.0%** | **`48% / 38% / 58%`** | **39.2%** | **42.0%** | **37.9 rad/s²** |
-| **C · Clean ceiling** | 40 | 56.0% ± 12.0% | `56% / 44% / 68%` | 48.7% | 51.3% | 35.5 rad/s² |
+This `v2.4.4` suite mixes the harder `v2.2+` failure modes—**optical blur + flash occlusion**, **actuator stalls + joint-limit clipping**, **control lag**, and **teleop hand tremor**—into 62 episodes and adds an explicit **Old 17-Rule Baseline** arm:
 
-In plain terms: dirty data barely learns (`11.8%` avg); dropping helps a lot, but tossing 14 fixable runs leaves only 26 demos. RoboData fixed 8 spikes and 6 tail mismatches in **`36.8 s`** (`100%` fault F1, `0` false positives), finishing **`+6.0 pp` ahead of drop-only on every single seed**, **`+8.3 pp` across all checkpoints** (`p = 4.64e-4`), and **`+13.3 pp` at 10k** (`p = 0.0039`).
+| Data preparation | Unrecoverable F1 | Kept eps | `@20k` Transfer (3-seed mean) | By seed (`42 / 102 / 202`) | Rollout Accel RMS ↓ |
+| :--- | ---: | ---: | ---: | :---: | ---: |
+| **A · Raw dirty** | — | 62 | 31.3% ± 4.2% | `36% / 30% / 28%` | 34.2 rad/s² |
+| **D · Fair drop-only** | 50.0% | 14 | 32.7% ± 8.3% | `30% / 42% / 26%` | 35.8 rad/s² |
+| **V1 · Old 17-rule baseline** | 50.0% (leaked 12) | 44 | 40.0% ± 10.0% | `30% / 50% / 40%` | 41.1 rad/s² |
+| **B · RoboData `v2.4.4` (zero-label)** | **100.0% (0 FP / 0 FN)** | **40** | **40.7% ± 6.1%** | **`34% / 42% / 46%`** | **31.7 rad/s²** |
+| **C · Clean oracle** | — | 40 | 52.0% ± 15.9% | `46% / 40% / 70%` | 29.4 rad/s² |
 
-![3D Bimanual ALOHA 3-seed learning curves and peak success](docs/assets/aloha-3d-3seed-benchmark.png)
+Both the win and the honest gap matter here:
+- **Where `v2.4.4` wins:** In **`22.3 s`** with zero ground-truth labels, `v2.4.4` hits **`100.0% F1`** on unrecoverable faults (the old 17 rules leaked all 12 blur/occlusion/stall failures for `50.0% F1`) and preserves all `40/40` valid demos. Downstream `@20k` transfer beats raw dirty by **`+9.3 pp`** (`p = 0.076`) and drop-only by **`+8.0 pp`**, while cutting rollout joint acceleration by **`-22.8%`** vs. the old 17 rules (`31.7` vs. `41.1 rad/s²`, near the clean oracle's `29.4`).
+- **Why there is still an `-11.3 pp` gap to Clean Oracle:** Direct parquet inspection showed `32/40` episodes returned to clean acceleration (`0.002–0.003`), while the 8 alternating-frame Nyquist tremors (`±0.55σ`) retained `37%` residual ripple under `v2.4.4`'s default Savitzky-Golay (`w=5, p=2`) filter plus 4 unaligned lag runs. Finding real solver limits on real GPUs is why I run these—post-smooth residual checks and a wider low-pass window are next on my list.
 
-### 2. Three more checks (including zero-injection native real robot data, both sides shown)
+![3D Bimanual ALOHA v2.4.4 5-arm 3-seed benchmark](docs/assets/aloha-3d-3seed-benchmark.png)
 
-- **2D PushT (`DiffusionPolicy`, 50 fixed seeds):** `0` false drops, 69 flawed episodes rescued, reaching **`69.3%`** peak coverage (`88.4%` of clean ceiling) with lower jitter than both dirty and drop-only.
-- **Fault-injected Real 6-DoF SO-101 (`ACTPolicy`):** Beat drop-only on all 4 metrics (`L1`, `RMSE`, `p99`, jitter). Note a sneaky trap: open-loop `L1` alone hides rare spikes (dirty looks close to clean), while `RMSE` and worst-1% `p99` immediately expose the twitches that break closed-loop rollouts.
-- **Zero-injection native real SO-101 (`lerobot/svla_so101_pickplace`, 3 seeds, `8k` steps, twin T4s):** No fake faults injected—kept `40/40` demos, patched `3` real single-frame spikes, trimmed `1,320` native idle border frames (`-13.7%`, score `89.8 → 97.8`).
-  - **Inside the active motion window (`N=30`):** Improved `L1` (`4.67° → 4.58°`), **`RMSE` (`7.43° → 7.31°`, `p=0.045`)**, global `p99` (`27.34° → 26.59°`), and **jitter (`-3.48%`, `p=0.017`)** on `3/3` seeds.
-  - **Honest trade-off:** On **untrimmed** full clips (~13% dead-air borders), raw sat tighter along the motionless ends (`L1 4.36° vs 4.55°`, `p=0.0017`), though RoboData stayed smoother (`-4.66%`, `p=0.0071`). Practical tip: if your deployment waits motionless for a start cue, keep a ~5-frame margin when trimming.
-  - Bonus read-only audit on real haptic `TAPTIC` (`30` eps): isolated `98` single-frame spikes in `27/30` eps in `2.5 s` (`55.0 → 80.7`, leaving 5 multi-frame anomalies untouched).
+### 2. Four more `v2.4.4` checks (export throughput, real SO-101, and real haptic `TAPTIC`)
+
+- **4-format `640×480` physical export (`v2.4.4`, T4 NVENC):** HDF5 **`98.8 img/s`**, RLDS **`104.0 img/s`**, ROS 2 MCAP **`92.4 img/s`**, ROS 1 `.bag` **`111.9 img/s`** (`1.7×–2.1×` faster than `v1.6.1`, `0.000 s` PTS drift, `LeRobotDataset len=400` pass).
+- **Fault-injected Real 6-DoF SO-101 5-arm × 3-seed (Blackwell RTX PRO 6000 `bf16`):** **`100.0% F1`** in `5.48 s` (score `55.3 → 97.8`). On `full_span @8k`, **`v2.4.4` (`5.23°`, accel `2,710`) beats both the old 17-rule baseline (`5.74°`, `3,130`, `-0.52°` / `-13.4%` smoother) and drop-only (`5.35°`, `3,106`)**. Note: running batch `adopt_lag_alignments` shifts training actions ahead of the native `~3`-frame Feetech hardware lag present in un-shifted offline test labels, which is why `v2.3+` cohort calibration marks uniform hardware lag as an info badge by default.
+- **Zero-injection native real SO-101 (Blackwell `bf16`, 3 seeds, `v2.4.4` cohort-calibrated):** `40/40` demos kept in `4.84 s` (`89.8 → 100.0`, 3 real spikes patched, `-13.7%` idle trimmed). At `@4k` active-span, `v2.4.4` converges faster and **significantly cuts jerk (`-12.3%`, `1,912 vs. 2,179°/s²`, `p = 0.0020`)** and `p99` (`-1.5°`); by `@8k`, raw catches up (`4.55° vs. 4.70°`, `p = 0.37` NS) and fits untrimmed idle borders tighter (`full_span 4.49° vs. 5.07°`).
+- **Zero-injection real haptic dexterous `TAPTIC` (Franka + 12-DoF xHand + 15-axis tactile force, T4, 3 seeds):** Isolated and patched **`87` real tactile force spikes across `22/24` episodes** in `27.7 s` (`53.9 → 88.1`, hard errors `22 → 4`). At `@6k` across 3 seeds, policies are statistically tied (6-DoF Franka EE `0.0287 vs. 0.0286`, all 18-DoF `0.0581 vs. 0.0572`, Seed 202 `v2.4.4` edges raw)—confirming spike repair is zero-cost while indiscriminate batch smoothing slightly softens crisp 10 Hz finger pinches (use the per-episode toggle on dexterous hands).
+- **2D PushT 5-arm × 3-seed (`DiffusionPolicy`, L4 `bf16`):** `v2.4.4` zero-label curation verified **`99.2% F1`** (`TP=64/FP=1/FN=0`); final 3-seed L4 runs are finishing now and will be added to the table next.
 
 <details>
-<summary>Expand: Native SO-101 chart, 12-second local QC benchmark & 4 Colab notebooks</summary>
+<summary>Expand: Real SO-101 & TAPTIC charts, 12-second local QC benchmark & Colab notebooks</summary>
 
-![Zero-injection native real SO-101 3-seed benchmark](docs/assets/so101-native-3seed-benchmark.png)
+![Real SO-101 Mixed v2.4.4 5-arm 3-seed benchmark](docs/assets/so101-mixed-3seed-benchmark.png)
+
+![Zero-injection native real SO-101 v2.4.4 3-seed benchmark](docs/assets/so101-native-3seed-benchmark.png)
+
+![Zero-injection real haptic TAPTIC v2.4.4 3-seed benchmark](docs/assets/taptic-native-3seed-benchmark.png)
 
 Reproduce the 6 new QC detectors locally in 12 s: `uv run --locked python scripts/bench_v220_qc_accuracy.py` ([full audit](docs/QC_BENCHMARK.md))
 
