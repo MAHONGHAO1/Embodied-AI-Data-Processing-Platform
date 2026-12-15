@@ -12,6 +12,7 @@ from urllib.parse import quote
 
 from . import config
 from .config import APP_VERSION, EPISODES, parse_episode_range
+from .mcp_server import cmd_mcp
 from .sources import DEFAULT_HDF5_ROOT
 
 
@@ -589,4 +590,5 @@ COMMAND_HANDLERS = {
     "merge": cmd_merge,
     "open": cmd_open,
     "check": cmd_check,
+    "mcp": cmd_mcp,
 }

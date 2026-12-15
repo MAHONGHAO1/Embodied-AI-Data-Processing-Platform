@@ -150,6 +150,7 @@ jobs:
           assert importlib.util.find_spec('streamlit') is None, 'streamlit must not be installed'
           assert importlib.util.find_spec('plotly') is None, 'plotly must not be installed'
           assert importlib.util.find_spec('fastapi') is None, 'fastapi must not be installed'
+          assert importlib.util.find_spec('mcp') is None, 'mcp must not be installed'
           "
           uv run --locked --no-dev --no-sync robodata --help
           uv run --locked --no-dev --no-sync robodata doctor

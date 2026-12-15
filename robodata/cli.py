@@ -165,6 +165,8 @@ def _add_ops_and_studio_parsers(sub: argparse._SubParsersAction) -> None:
     merge_cmd.add_argument("--target-height", type=int, default=None, help="reencode_h264 模式下统一输出高度（像素）")
     merge_cmd.add_argument("--probe-only", action="store_true", help="仅执行兼容预检，不写出合并文件")
 
+    sub.add_parser("mcp", help="启动官方 MCP Server（stdio），供 Claude Desktop / Cursor / Antigravity 等 AI Agent 直接调用")
+
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(

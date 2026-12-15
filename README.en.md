@@ -11,7 +11,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Interactive Showcase](https://img.shields.io/badge/interactive-mahonghao1.github.io%2Frobodata-c43c1c.svg)](https://mahonghao1.github.io/robodata/)
 
-I built RoboData (`v2.4.5`) after losing too many imitation-learning runs to quiet teleoperation data bugs.
+I built RoboData (`v2.5.0`) after losing too many imitation-learning runs to quiet teleoperation data bugs.
 
 When you finish recording a few hundred real-robot episodes, a handful almost always hide frozen cameras, blurry frames, 1-frame sensor spikes, state–action lag, or half a minute of dead air before the arm moves. And when you merge two days of LeRobot logs, MP4 timestamp seams love to blow up training.
 
@@ -28,11 +28,22 @@ RoboData runs locally and **never modifies your source files**—it surfaces the
 uv tool install "robodata-workbench[all]"   # or: pipx install "robodata-workbench[all]"
 robodata open demo                          # open the bundled 2.16 MB real SO-101 sample offline
 robodata open /path/to/data                 # open your own folder read-only (source files untouched)
+robodata mcp                                # optional: launch the official stdio MCP server for Claude Desktop / Cursor / Antigravity
 robodata desktop-shortcut                   # optional: zero-console desktop icon that opens a standalone app window
 ```
 
 <details>
-<summary>pip install, multi-day safe merge, double-click launchers, and clean upgrade</summary>
+<summary>AI Agent MCP config, pip install, multi-day safe merge, double-click launchers, and clean upgrade</summary>
+
+Connect Claude Desktop, Cursor, or Antigravity directly to `robodata mcp` (12 typed domain tools covering 6-format detection, 23+1 QC + toxicity insights, episode diagnosis, non-destructive recipe edits, custom rules, VLM triage/search with offline fallback, 3D trajectory & asset catalog, and confirmed export/merge; all disk writes require `confirm=True`):
+
+```json
+{
+  "mcpServers": {
+    "robodata": { "command": "robodata", "args": ["mcp"] }
+  }
+}
+```
 
 Compatible with `numpy>=1.26,<3` and `pyarrow>=16,<26` (CI covers Python 3.10 + `numpy 1.26` floor):
 

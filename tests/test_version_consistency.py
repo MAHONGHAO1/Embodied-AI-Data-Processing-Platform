@@ -89,9 +89,9 @@ def test_web_py_has_no_hardcoded_semver_literals() -> None:
 def test_optional_dependencies_all_equals_union_of_extras() -> None:
     pyproject = tomllib.loads(_read("pyproject.toml"))
     opt = pyproject["project"]["optional-dependencies"]
-    expected_union = set(opt["web"]) | set(opt["formats"])
+    expected_union = set(opt["web"]) | set(opt["formats"]) | set(opt["mcp"])
     actual_all = set(opt["all"])
-    assert actual_all == expected_union, f"[project.optional-dependencies].all 与 web+formats 不一致：{actual_all ^ expected_union}"
+    assert actual_all == expected_union, f"[project.optional-dependencies].all 与 web+formats+mcp 不一致：{actual_all ^ expected_union}"
     assert len(opt["all"]) == len(expected_union), "[project.optional-dependencies].all 存在重复依赖项"
 
 

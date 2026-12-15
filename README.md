@@ -11,7 +11,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![互动展示页](https://img.shields.io/badge/interactive-mahonghao1.github.io%2Frobodata-c43c1c.svg)](https://mahonghao1.github.io/robodata/)
 
-这是我被机器人遥操数据坑多了以后写的一个本地开源工具（当前版本 **`v2.4.5`**）。
+这是我被机器人遥操数据坑多了以后写的一个本地开源工具（当前版本 **`v2.5.0`**）。
 
 平时录完几百条真机轨迹，最怕里面偷偷混着几条相机冻帧、镜头糊片、传感器突然抽一下、状态和动作对不齐、或者开头结尾几十秒没动弹的废片；也怕把不同天采的 LeRobot 数据合到一起，一进训练就报时间戳错误。
 
@@ -28,11 +28,22 @@ RoboData 跑在你自己电脑上，**默认只读、绝不动源文件**——�
 uv tool install "robodata-workbench[all]"   # 或者：pipx install "robodata-workbench[all]"
 robodata open demo                          # 断网打开内置 2.16 MB 真实 SO-101 双摄小样本
 robodata open /path/to/data                 # 只读打开你自己的目录，绝不改原文件
+robodata mcp                                # 可选：启动官方 MCP Server（stdio），供 Claude Desktop / Cursor / Antigravity 等 AI Agent 直接调用
 robodata desktop-shortcut                   # 可选：在桌面生成无黑框快捷图标，双击即弹独立软件窗口（关窗自动退出）
 ```
 
 <details>
-<summary>展开：pip 安装、多天数据合并命令、Windows/macOS 双击脚本与干净升级</summary>
+<summary>展开：AI Agent 接入（MCP 配置）、pip 安装、多天数据合并命令、Windows/macOS 双击脚本与干净升级</summary>
+
+在 Claude Desktop / Cursor / Antigravity 中直接挂载 `robodata mcp`（暴露 12 个领域工具：6 格式探测、23+1 质检与毒性洞察、单集诊断、无损修片、自定义厂规、VLM 语义打标/检索、3D 轨迹/资产库、确认后导出与合并；所有写盘操作强制 `confirm=true`）：
+
+```json
+{
+  "mcpServers": {
+    "robodata": { "command": "robodata", "args": ["mcp"] }
+  }
+}
+```
 
 兼容 `numpy>=1.26,<3` 与 `pyarrow>=16,<26`（CI 覆盖 Python 3.10 + `numpy 1.26` 最低依赖矩阵）：
 

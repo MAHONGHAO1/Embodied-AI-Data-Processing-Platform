@@ -1,5 +1,12 @@
 # 变更记录
 
+## v2.5.0（2026-12-15）· 官方 MCP Server（`robodata[mcp]` / `robodata mcp`）
+
+- **新增官方 MCP Server 可选扩展（`pip install "robodata-workbench[mcp]"` / `[all]`，核心 CLI 保持零侵入）**：
+  - 基于官方 Python `mcp` SDK（`FastMCP`）通过 `stdio` 暴露 **12 个领域聚合强类型工具**与 **2 个内置工作流 Prompt**，支持 Claude Desktop、Cursor、Antigravity 等任意 MCP 客户端直接调用；
+  - **深度全覆盖 Studio 引擎能力（混合会话模型）**：支持 `open_or_list_sessions` 持 `session_id` 连续迭代修片/导出，也支持直接传 `data_root` 一步直查；覆盖 `doctor`、6 格式自动探测（`detect_and_inspect_dataset`）、23+1 质检与第 4 层数据集毒性洞察（`run_quality_check`）、单集诊断与密集视觉扫描（`diagnose_episode`）、无损配方编辑与批处理（`edit_recipe`）、声明式自定义厂规管理（`manage_custom_rules`）、VLM 语义巡检/自动分段/语义检索及无 Key 离线降级（`vlm_assistant`）、3D 轨迹提取与资产库扫描打标（`spatial_and_catalog`）、多格式变换导出（`export_dataset`）、安全多集合并（`merge_datasets`）以及运行历史/GC/批量队列管理（`manage_runs_and_batch`）；
+  - **协议级与参数级双保险**：所有只读/破坏性工具声明标准 MCP `ToolAnnotations`（`readOnlyHint` / `destructiveHint`）；涉及磁盘写出的操作（`export`、`merge`、`gc_apply`、`batch_start`）强制校验 `confirm=true`，源数据保持 100% 只读零拷贝。
+
 ## v2.4.5（2026-12-15）· 自适应零奈奎斯特几何平滑、平滑后残余复核与云端消融验证
 
 - **纯 NumPy 自适应零奈奎斯特平滑升级（`signal_remedies.py`）**：

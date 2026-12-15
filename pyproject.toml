@@ -1,12 +1,12 @@
 [project]
 name = "robodata-workbench"
-version = "2.4.5"
+version = "2.5.0"
 description = "Zero-copy embodied AI dataset doctor, visual trimmer, and LeRobot v3.0 refinery (LeRobot, HDF5, RLDS, ROS 2 MCAP, ROS 1 bag)"
 readme = "README.md"
 license = "MIT"
 authors = [{ name = "MaHongHao", email = "Mahonghao11@outlook.com" }]
 requires-python = ">=3.10,<3.13"
-keywords = ["robotics", "embodied-ai", "lerobot", "data-quality", "dataset", "validation"]
+keywords = ["robotics", "embodied-ai", "lerobot", "data-quality", "dataset", "validation", "mcp"]
 classifiers = [
   "Development Status :: 5 - Production/Stable",
   "Intended Audience :: Developers",
@@ -44,6 +44,9 @@ formats = [
   "mcap>=1.2,<2",
   "mcap-ros2-support>=0.5,<1",
 ]
+mcp = [
+  "mcp>=1.9,<2",
+]
 all = [
   "fastapi>=0.115,<1",
   "uvicorn[standard]>=0.34,<1",
@@ -51,6 +54,7 @@ all = [
   "h5py>=3.12,<4",
   "mcap>=1.2,<2",
   "mcap-ros2-support>=0.5,<1",
+  "mcp>=1.9,<2",
 ]
 
 [dependency-groups]
