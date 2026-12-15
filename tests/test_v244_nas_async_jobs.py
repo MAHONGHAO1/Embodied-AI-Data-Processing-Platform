@@ -64,6 +64,34 @@ def test_nas_path_policy_mapped_drive_preservation_and_network_detection(monkeyp
     assert studio_fs.is_network_path(r"C:\local\demo") is False
     norm_w = studio_fs.normalize_user_path(r"W:\30fDatasets\matching_cable")
     assert str(norm_w).upper().startswith("W:")
+    # Verify POSIX runner simulation also preserves the Windows drive letter via ntpath
+    monkeypatch.setattr(studio_fs.os, "name", "posix")
+    norm_w_posix = studio_fs.normalize_user_path(r"W:\30fDatasets\matching_cable")
+    assert str(norm_w_posix).upper().startswith("W:")
+
+
+def test_pinned_so100_manifest_scopes_cameras_to_fetched_subset() -> None:
+    """Single-camera pinned fetch-sample manifests must not require unfetched secondary cameras."""
+    from robodata import config as rd_config, dataset as rd_dataset
+
+    info = {
+        "codebase_version": "v2.0",
+        "fps": 30,
+        "features": {
+            "observation.images.laptop": {"dtype": "video", "shape": [480, 640, 3]},
+            "observation.images.phone": {"dtype": "video", "shape": [480, 640, 3]},
+        },
+    }
+    manifest = {
+        "repo_id": rd_config.REPO_ID,
+        "revision": rd_config.REVISION,
+        "files": [
+            {"path": "videos/chunk-000/observation.images.laptop/episode_000000.mp4"},
+        ],
+    }
+    src = rd_dataset._source(info, manifest)
+    assert src["cameras"] == ["observation.images.laptop"]
+    assert src["camera"] == "observation.images.laptop"
 
 
 def test_discover_and_catalog_follow_symlinks_with_cycle_guard_and_badge_cache(

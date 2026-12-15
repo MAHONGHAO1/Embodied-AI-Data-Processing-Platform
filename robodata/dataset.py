@@ -113,6 +113,13 @@ def _source(
         v2_cameras = [] if (allow_no_video and allow_generic_v2) else [CAMERA]
     first_cam = v2_cameras[0] if v2_cameras else ''
     if manifest and manifest.get('repo_id') == REPO_ID:
+        manifest_files = manifest.get('files')
+        if isinstance(manifest_files, list) and manifest_files:
+            declared_paths = [str(item.get('path', '')) for item in manifest_files if isinstance(item, dict)]
+            scoped = [cam for cam in v2_cameras if any(f'/{cam}/' in p for p in declared_paths)]
+            if scoped:
+                v2_cameras = scoped
+                first_cam = v2_cameras[0]
         return {'repo_id': REPO_ID, 'revision': REVISION,
                 'url': f'https://huggingface.co/datasets/{REPO_ID}/tree/{REVISION}',
                 'license': 'Apache-2.0（来源声明）', 'camera': first_cam, 'cameras': v2_cameras,

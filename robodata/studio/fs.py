@@ -12,6 +12,7 @@ import ctypes
 import getpass
 from datetime import datetime, timezone
 import json
+import ntpath
 import os
 from pathlib import Path
 import platform
@@ -178,7 +179,9 @@ def normalize_user_path(raw: str | Path) -> Path:
     if detect_os_family() == "windows":
         m = _WIN_DRIVE_RE.match(str(candidate))
         if m and _windows_drive_type(m.group(1)) == 4:
-            return Path(os.path.abspath(str(candidate)))
+            if os.name == "nt":
+                return Path(os.path.abspath(str(candidate)))
+            return Path(ntpath.normpath(str(candidate)))
 
     return candidate.resolve()
 
