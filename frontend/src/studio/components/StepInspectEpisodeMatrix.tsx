@@ -70,7 +70,7 @@ export function StepInspectEpisodeMatrix({
 
     let dotClass = 'bg-emerald-600 dark:bg-emerald-400';
     let cellClass =
-      'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--fg-primary)] hover:border-indigo-400';
+      'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--fg-primary)] hover:border-sky-400';
     if (isDropped) {
       dotClass = 'bg-slate-300 dark:bg-slate-600';
       cellClass =
@@ -84,9 +84,9 @@ export function StepInspectEpisodeMatrix({
       cellClass =
         'border-amber-200 bg-amber-50/50 text-[var(--fg-primary)] hover:border-amber-400 dark:border-amber-500/30 dark:bg-amber-500/10';
     } else if (isTrimmed) {
-      dotClass = 'bg-indigo-600 dark:bg-indigo-400';
+      dotClass = 'bg-sky-500 dark:bg-sky-400';
       cellClass =
-        'border-indigo-200 bg-indigo-50/40 text-[var(--fg-primary)] hover:border-indigo-400 dark:border-indigo-500/30 dark:bg-indigo-500/10';
+        'border-sky-200 bg-sky-50/40 text-[var(--fg-primary)] hover:border-sky-400 dark:border-sky-500/30 dark:bg-sky-500/10';
     } else if (ep.grade === 'warn') {
       dotClass = 'bg-amber-600 dark:bg-amber-400';
     }
@@ -107,7 +107,7 @@ export function StepInspectEpisodeMatrix({
       >
         <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', dotClass)} />
         <span>#{ep.episode_index}</span>
-        {isTrimmed && !isDropped && <Scissors className="h-2.5 w-2.5 text-indigo-600 dark:text-indigo-400" />}
+        {isTrimmed && !isDropped && <Scissors className="h-2.5 w-2.5 text-sky-500 dark:text-sky-400" />}
       </button>
     );
   };
@@ -120,7 +120,7 @@ export function StepInspectEpisodeMatrix({
           type="button"
           onClick={() => onOpenVideoReview('good')}
           title={t('点击抽查健康数据', 'Inspect healthy episodes')}
-          className="flex flex-col justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3.5 sm:p-4 text-left transition-colors hover:border-indigo-300 dark:hover:border-indigo-500/40 cursor-pointer"
+          className="flex flex-col justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3.5 sm:p-4 text-left transition-colors hover:border-sky-300 dark:hover:border-sky-500/40 cursor-pointer"
         >
           <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--fg-secondary)]">
             <span className="h-2 w-2 rounded-full bg-emerald-600 dark:bg-emerald-400" />
@@ -139,7 +139,7 @@ export function StepInspectEpisodeMatrix({
               ? t(`首尾发呆可省约 ${stats.trimSavingsSeconds.toFixed(1)} 秒，点击抽查`, `Trimming idle ends saves ~${stats.trimSavingsSeconds.toFixed(1)}s`)
               : t('点击查看可裁剪轨迹', 'Inspect trimmable episodes')
           }
-          className="flex flex-col justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3.5 sm:p-4 text-left transition-colors hover:border-indigo-300 dark:hover:border-indigo-500/40 cursor-pointer"
+          className="flex flex-col justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3.5 sm:p-4 text-left transition-colors hover:border-sky-300 dark:hover:border-sky-500/40 cursor-pointer"
         >
           <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--fg-secondary)]">
             <span className="h-2 w-2 rounded-full bg-amber-600 dark:bg-amber-400" />
@@ -159,7 +159,7 @@ export function StepInspectEpisodeMatrix({
           type="button"
           onClick={() => onOpenVideoReview('bad')}
           title={t('含黑屏、飞点、不动或低分，点击抽查', 'Blackout, spikes, frozen, or low score')}
-          className="flex flex-col justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3.5 sm:p-4 text-left transition-colors hover:border-indigo-300 dark:hover:border-indigo-500/40 cursor-pointer"
+          className="flex flex-col justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3.5 sm:p-4 text-left transition-colors hover:border-sky-300 dark:hover:border-sky-500/40 cursor-pointer"
         >
           <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--fg-secondary)]">
             <span className="h-2 w-2 rounded-full bg-rose-700 dark:bg-rose-400" />

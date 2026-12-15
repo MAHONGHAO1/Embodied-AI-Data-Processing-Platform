@@ -12,6 +12,7 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
+          if (id.includes('node_modules/three')) return 'three-vendor';
           if (id.includes('node_modules/uplot')) return 'uplot-vendor';
           if (
             id.includes('node_modules/react') ||

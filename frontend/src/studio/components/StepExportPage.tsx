@@ -275,7 +275,7 @@ export function StepExportPage({
                 className="hidden sm:inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 py-0.5 text-[11px] text-[var(--fg-secondary)]"
                 title={t('原始目录 100% 只读，不会被修改', 'Original dataset directory is 100% read-only')}
               >
-                <ShieldCheck className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+                <ShieldCheck className="h-3.5 w-3.5 text-sky-500 dark:text-sky-400" />
                 <span>{t('原文件只读', 'Read-Only Source')}</span>
               </span>
             </div>
@@ -330,7 +330,7 @@ export function StepExportPage({
                         onClick={() => setBrowseOpen(true)}
                         className="h-10 shrink-0 px-3.5 text-sm"
                       >
-                        <FolderSearch className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+                        <FolderSearch className="h-4 w-4 text-sky-500 dark:text-sky-400" />
                         <span>{t('浏览…', 'Browse…')}</span>
                       </Button>
                     </div>

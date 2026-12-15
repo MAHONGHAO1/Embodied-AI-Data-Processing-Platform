@@ -71,7 +71,7 @@ export function DatasetInsightsPanel({
       {/* Header Row */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <Activity className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+          <Activity className="h-4 w-4 text-sky-500 dark:text-sky-400" />
           <h2 className="text-sm font-bold text-[var(--fg-primary)]">{t('数据集分布洞察', 'Dataset Distribution Insights')}</h2>
           {insights && (
             <span className="rounded-md bg-[var(--bg-muted)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--fg-muted)]">
@@ -157,7 +157,7 @@ export function DatasetInsightsPanel({
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--fg-primary)]">
-                  <Layers className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+                  <Layers className="h-3.5 w-3.5 text-sky-500 dark:text-sky-400" />
                   <span>{t(`任务均衡（${insights.task_balance.unique_tasks} 种）`, `Task Balance (${insights.task_balance.unique_tasks})`)}</span>
                 </span>
                 {insights.task_balance.imbalance_flagged && (
@@ -181,7 +181,7 @@ export function DatasetInsightsPanel({
                       </div>
                       <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200/80 dark:bg-slate-800">
                         <div
-                          className="h-full rounded-full bg-indigo-600 dark:bg-indigo-400 transition-all"
+                          className="h-full rounded-full bg-sky-500 dark:bg-sky-400 transition-all"
                           style={{ width: `${Math.max(4, Math.min(100, item.pct))}%` }}
                         />
                       </div>
@@ -225,7 +225,7 @@ export function DatasetInsightsPanel({
                 <button
                   type="button"
                   onClick={() => setShowAllChannels((v) => !v)}
-                  className="text-[11px] font-medium text-indigo-600 hover:underline dark:text-indigo-400 cursor-pointer"
+                  className="text-[11px] font-medium text-sky-500 hover:underline dark:text-sky-400 cursor-pointer"
                 >
                   {showAllChannels ? t('收起', 'Collapse') : t(`展开全部 ${channels.length} 维`, `Show all ${channels.length}D`)}
                 </button>
@@ -273,7 +273,7 @@ export function DatasetInsightsPanel({
                               : ch.outlier_squeezed
                                 ? 'bg-amber-500/85'
                                 : h > 0
-                                  ? 'bg-indigo-600/80 dark:bg-indigo-400/80'
+                                  ? 'bg-sky-500/80 dark:bg-sky-400/80'
                                   : 'bg-slate-200/70 dark:bg-slate-800',
                           )}
                         />
@@ -290,7 +290,7 @@ export function DatasetInsightsPanel({
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--fg-primary)]">
-                  <CopyCheck className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+                  <CopyCheck className="h-3.5 w-3.5 text-sky-500 dark:text-sky-400" />
                   <span>{t('相似/重复轨迹', 'Near-Duplicate Trajectories')}</span>
                 </span>
                 <span className="font-mono text-[11px] text-[var(--fg-muted)]">
@@ -331,9 +331,9 @@ export function DatasetInsightsPanel({
                                 : t(`点击查看 #${epIdx}（疑似重复）`, `Inspect #${epIdx} (suspected duplicate)`)
                             }
                             className={cn(
-                              'rounded border px-1.5 py-0.5 font-mono text-[11px] transition-colors cursor-pointer hover:border-indigo-400',
+                              'rounded border px-1.5 py-0.5 font-mono text-[11px] transition-colors cursor-pointer hover:border-sky-400',
                               idxPos === 0
-                                ? 'border-indigo-200 bg-indigo-50/70 text-indigo-800 dark:border-indigo-500/30 dark:bg-indigo-500/15 dark:text-indigo-200'
+                                ? 'border-sky-200 bg-sky-50/70 text-sky-800 dark:border-sky-500/30 dark:bg-sky-500/15 dark:text-sky-200'
                                 : 'border-amber-200 bg-amber-50/70 text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-200',
                             )}
                           >
@@ -371,7 +371,7 @@ export function DatasetInsightsPanel({
             <div className="lg:col-span-7 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 p-3 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--fg-primary)]">
-                  <GitFork className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+                  <GitFork className="h-3.5 w-3.5 text-sky-500 dark:text-sky-400" />
                   <span>{t('状态-动作多模态冲突体检', 'State-Action Multi-Modal Conflicts')}</span>
                 </span>
                 <span
@@ -403,7 +403,7 @@ export function DatasetInsightsPanel({
                         `#${item.episode_a}@${item.frame_a}f 与 #${item.episode_b}@${item.frame_b}f 动作余弦 ${item.cosine_sim}（点击复核）`,
                         `#${item.episode_a}@${item.frame_a}f vs #${item.episode_b}@${item.frame_b}f cos=${item.cosine_sim}`,
                       )}
-                      className="inline-flex items-center gap-1.5 rounded-md border border-amber-300/80 bg-[var(--bg-panel)] px-2 py-1 text-[11px] transition-colors hover:border-indigo-400 cursor-pointer dark:border-amber-500/35"
+                      className="inline-flex items-center gap-1.5 rounded-md border border-amber-300/80 bg-[var(--bg-panel)] px-2 py-1 text-[11px] transition-colors hover:border-sky-400 cursor-pointer dark:border-amber-500/35"
                     >
                       <span className="font-mono font-bold text-[var(--warn)]">#{item.episode_a} ↔ #{item.episode_b}</span>
                       <span className="font-mono text-[10px] text-[var(--fg-muted)]">cos {item.cosine_sim}</span>
@@ -419,7 +419,7 @@ export function DatasetInsightsPanel({
             <div className="lg:col-span-5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 p-3 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--fg-primary)]">
-                  <Grid2x2 className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+                  <Grid2x2 className="h-3.5 w-3.5 text-sky-500 dark:text-sky-400" />
                   <span>{t(`工作空间 2D 覆盖 (${coverage.axis_labels.join('×')})`, `Workspace 2D Coverage (${coverage.axis_labels.join('×')})`)}</span>
                 </span>
                 <span
@@ -448,7 +448,7 @@ export function DatasetInsightsPanel({
                         <div
                           key={`${rIdx}-${cIdx}`}
                           title={`${cnt}`}
-                          className="h-3.5 w-3.5 rounded-[2px] bg-indigo-600 dark:bg-indigo-400"
+                          className="h-3.5 w-3.5 rounded-[2px] bg-sky-500 dark:bg-sky-400"
                           style={{ opacity }}
                         />
                       );
@@ -475,7 +475,7 @@ export function DatasetInsightsPanel({
         <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 p-3 space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--fg-primary)]">
-              <Target className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+              <Target className="h-3.5 w-3.5 text-sky-500 dark:text-sky-400" />
               <span>{t('第 3 层 · 任务成败语义初筛（不自动误删，点击直达视频复核）', 'Layer-3 · Task Outcome Triage (Non-destructive; click episode to review)')}</span>
             </span>
             <span
@@ -503,7 +503,7 @@ export function DatasetInsightsPanel({
                   type="button"
                   onClick={() => onJumpEpisode(item.episode_index)}
                   title={t(item.summary_zh, item.summary_en)}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-amber-300/80 bg-[var(--bg-panel)] px-2.5 py-1 text-xs transition-colors hover:border-indigo-400 cursor-pointer dark:border-amber-500/35"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-amber-300/80 bg-[var(--bg-panel)] px-2.5 py-1 text-xs transition-colors hover:border-sky-400 cursor-pointer dark:border-amber-500/35"
                 >
                   <span className="font-mono font-bold text-[var(--warn)]">#{item.episode_index}</span>
                   <span className="max-w-[240px] truncate text-[11px] text-[var(--fg-secondary)]">

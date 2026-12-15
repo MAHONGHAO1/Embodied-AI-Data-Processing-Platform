@@ -41,18 +41,18 @@ export function ExportProgressBanner({ exportProg, isFrameSource, mode, onCancel
               : t('正在打包导出…', 'Exporting…');
 
   return (
-    <div className="rounded-lg border border-indigo-200/80 bg-indigo-50/40 dark:border-indigo-500/30 dark:bg-indigo-500/10 px-3.5 py-2.5 space-y-1.5">
+    <div className="rounded-lg border border-sky-200/80 bg-sky-50/40 dark:border-sky-500/30 dark:bg-sky-500/10 px-3.5 py-2.5 space-y-1.5">
       <div className="flex items-center justify-between gap-2 text-xs">
         <div className="flex items-center gap-2 min-w-0">
           <span className="font-medium text-[var(--fg-primary)] truncate">{stageText}</span>
           {(exportProg?.accel_label || exportProg?.accel_label_en) && (
-            <span className="shrink-0 rounded bg-indigo-100/80 dark:bg-indigo-500/20 px-1.5 py-0.5 font-mono text-[10px] text-indigo-700 dark:text-indigo-200">
+            <span className="shrink-0 rounded bg-sky-100/80 dark:bg-sky-500/20 px-1.5 py-0.5 font-mono text-[10px] text-sky-600 dark:text-sky-200">
               {lang === 'en' ? exportProg.accel_label_en || exportProg.accel_label : exportProg.accel_label}
             </span>
           )}
         </div>
         <div className="flex items-center gap-2 shrink-0">
-          <span className="font-mono text-[11px] text-indigo-700 dark:text-indigo-300">{exportPct}%</span>
+          <span className="font-mono text-[11px] text-sky-600 dark:text-sky-300">{exportPct}%</span>
           {onCancel && (
             <Button
               type="button"
@@ -67,9 +67,9 @@ export function ExportProgressBanner({ exportProg, isFrameSource, mode, onCancel
           )}
         </div>
       </div>
-      <div className="h-1.5 w-full overflow-hidden rounded-full bg-indigo-200/60 dark:bg-indigo-950/60">
+      <div className="h-1.5 w-full overflow-hidden rounded-full bg-sky-200/60 dark:bg-sky-950/60">
         <div
-          className="h-full rounded-full bg-indigo-600 dark:bg-indigo-400 transition-all duration-300"
+          className="h-full rounded-full bg-sky-500 dark:bg-sky-400 transition-all duration-300"
           style={{ width: `${Math.max(4, exportPct)}%` }}
         />
       </div>

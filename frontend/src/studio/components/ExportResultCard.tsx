@@ -90,7 +90,7 @@ export function ExportResultCard({
           </div>
           {exportResult.acceleration && (
             <div className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/25 bg-[var(--bg-panel)] px-2 py-0.5 font-mono text-[10px] text-[var(--fg-secondary)]">
-              <Zap className="h-3 w-3 text-indigo-600 dark:text-indigo-400" />
+              <Zap className="h-3 w-3 text-sky-500 dark:text-sky-400" />
               <span>
                 {lang === 'en'
                   ? exportResult.acceleration.label_en
@@ -119,7 +119,7 @@ export function ExportResultCard({
               <button
                 type="button"
                 onClick={() => void handleCopyHf()}
-                className="shrink-0 font-medium text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                className="shrink-0 font-medium text-sky-500 dark:text-sky-400 hover:underline cursor-pointer"
               >
                 {copiedHf ? t('已复制 HF 命令 ✓', 'Copied HF CLI ✓') : t('复制 HF 上传命令', 'Copy HF Upload')}
               </button>
@@ -156,7 +156,7 @@ export function ExportResultCard({
           ) : openedOk ? (
             <Check className="h-3.5 w-3.5 text-[var(--ok)]" />
           ) : (
-            <FolderOpen className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+            <FolderOpen className="h-3.5 w-3.5 text-sky-500 dark:text-sky-400" />
           )}
           <span>{openedOk ? t('已打开文件夹 ✓', 'Opened ✓') : t('打开文件夹', 'Open Folder')}</span>
         </Button>
@@ -177,7 +177,7 @@ export function ExportResultCard({
           onClick={onDownloadHtmlReport}
           className="bg-[var(--bg-panel)]"
         >
-          <FileText className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+          <FileText className="h-3.5 w-3.5 text-sky-500 dark:text-sky-400" />
           <span>{t('下载体检报告', 'HTML Report')}</span>
         </Button>
       </div>

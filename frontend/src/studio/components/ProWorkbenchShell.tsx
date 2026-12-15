@@ -1,5 +1,6 @@
 import { Suspense, lazy, type MutableRefObject } from 'react';
 import { FolderOpen, Loader2, Sparkles, Zap } from 'lucide-react';
+import { Group, Panel, Separator } from 'react-resizable-panels';
 import { Button } from '../../components/ui/button';
 import { useI18n } from '../i18n';
 import type {
@@ -164,85 +165,96 @@ export function ProWorkbenchShell({
         </div>
       }
     >
-      <div className="flex min-h-0 flex-1 overflow-hidden">
-        <EpisodeListRail
-          key={session.session_id}
-          episodes={session.episodes}
-          recipe={session.recipe}
-          selectedIndex={selectedEp}
-          onSelect={onSelectEpisode}
-          onPrefetch={onPrefetchEpisode}
-          onBatchAction={onBatchAction}
-          onOpenRelabelClick={onOpenRelabelClick}
-          busyBatch={busyBatch}
-          filteredEpisodesRef={filteredEpisodesRef}
-        />
+      <Group orientation="horizontal" className="min-h-0 flex-1 overflow-hidden">
+        <Panel defaultSize="20%" minSize={220} maxSize="34%">
+          <EpisodeListRail
+            key={session.session_id}
+            episodes={session.episodes}
+            recipe={session.recipe}
+            selectedIndex={selectedEp}
+            onSelect={onSelectEpisode}
+            onPrefetch={onPrefetchEpisode}
+            onBatchAction={onBatchAction}
+            onOpenRelabelClick={onOpenRelabelClick}
+            busyBatch={busyBatch}
+            filteredEpisodesRef={filteredEpisodesRef}
+          />
+        </Panel>
 
-        <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
-          {episodeDetail ? (
-            <>
-              <CameraStage
-                episode={episodeDetail}
-                fps={session.fps}
-                currentFrame={currentFrame}
-                playing={playing}
-                playbackRate={playbackRate}
-                trim={currentTrim}
-                decision={currentDecision}
-                taskText={currentTaskText}
-                taskOverridden={taskOverridden}
-                segmentCount={currentSegments.length}
-                onTaskChange={onTaskChange}
-                onSplitSubtask={onSplitSubtask}
-                onFrameChange={onFrameChange}
-                onTogglePlay={onTogglePlay}
-                onPlaybackRateChange={onPlaybackRateChange}
-                onSetDecision={onSetDecision}
-                onSetTrimIn={onSetTrimIn}
-                onSetTrimOut={onSetTrimOut}
-                onAdoptSuggestedTrim={onAdoptSuggestedTrim}
-              />
-              <TimelinePlot
-                episode={episodeDetail}
-                theme={theme}
-                currentFrame={currentFrame}
-                trim={currentTrim}
-                onSeekFrame={onSeekFrame}
-                onTrimChange={onTrimChange}
-              />
-              <SubtaskBar
-                segments={currentSegments}
-                currentFrame={currentFrame}
-                onSeekFrame={onSeekFrame}
-                onSplitAtPlayhead={onSplitSubtask}
-                onUpdateSegmentTask={onUpdateSegmentTask}
-                onDeleteSegment={onDeleteSegment}
-                onClearSegments={onClearSegments}
-              />
-            </>
-          ) : (
-            <div className="flex flex-1 items-center justify-center gap-2 text-xs text-[var(--fg-muted)]">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              <span>{t('正在加载轨迹波形…', 'Loading trajectory waveforms…')}</span>
-            </div>
-          )}
-        </main>
+        <Separator className="dock-separator-h" />
+
+        <Panel defaultSize={inspectorOpen && episodeDetail ? '55%' : '80%'} minSize="38%">
+          <main className="flex h-full min-w-0 flex-col overflow-hidden">
+            {episodeDetail ? (
+              <>
+                <CameraStage
+                  episode={episodeDetail}
+                  fps={session.fps}
+                  currentFrame={currentFrame}
+                  playing={playing}
+                  playbackRate={playbackRate}
+                  trim={currentTrim}
+                  decision={currentDecision}
+                  taskText={currentTaskText}
+                  taskOverridden={taskOverridden}
+                  segmentCount={currentSegments.length}
+                  onTaskChange={onTaskChange}
+                  onSplitSubtask={onSplitSubtask}
+                  onFrameChange={onFrameChange}
+                  onTogglePlay={onTogglePlay}
+                  onPlaybackRateChange={onPlaybackRateChange}
+                  onSetDecision={onSetDecision}
+                  onSetTrimIn={onSetTrimIn}
+                  onSetTrimOut={onSetTrimOut}
+                  onAdoptSuggestedTrim={onAdoptSuggestedTrim}
+                />
+                <TimelinePlot
+                  episode={episodeDetail}
+                  theme={theme}
+                  currentFrame={currentFrame}
+                  trim={currentTrim}
+                  onSeekFrame={onSeekFrame}
+                  onTrimChange={onTrimChange}
+                />
+                <SubtaskBar
+                  segments={currentSegments}
+                  currentFrame={currentFrame}
+                  onSeekFrame={onSeekFrame}
+                  onSplitAtPlayhead={onSplitSubtask}
+                  onUpdateSegmentTask={onUpdateSegmentTask}
+                  onDeleteSegment={onDeleteSegment}
+                  onClearSegments={onClearSegments}
+                />
+              </>
+            ) : (
+              <div className="flex flex-1 items-center justify-center gap-2 text-xs text-[var(--fg-muted)]">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                <span>{t('正在加载轨迹波形…', 'Loading trajectory waveforms…')}</span>
+              </div>
+            )}
+          </main>
+        </Panel>
 
         {inspectorOpen && episodeDetail && (
-          <InspectorRail
-            sessionId={session.session_id}
-            currentFrame={currentFrame}
-            cameras={session.cameras}
-            episode={episodeDetail}
-            recipe={session.recipe}
-            onJumpToFrame={onSeekFrame}
-            onAdoptSuggestedTrim={onAdoptSuggestedTrim}
-            onToggleLagAlign={onToggleLagAlign}
-            onToggleSmooth={onToggleSmooth}
-            onDeepVisualScan={onDeepVisualScan}
-          />
+          <>
+            <Separator className="dock-separator-h" />
+            <Panel defaultSize="25%" minSize={280} maxSize="42%">
+              <InspectorRail
+                sessionId={session.session_id}
+                currentFrame={currentFrame}
+                cameras={session.cameras}
+                episode={episodeDetail}
+                recipe={session.recipe}
+                onJumpToFrame={onSeekFrame}
+                onAdoptSuggestedTrim={onAdoptSuggestedTrim}
+                onToggleLagAlign={onToggleLagAlign}
+                onToggleSmooth={onToggleSmooth}
+                onDeepVisualScan={onDeepVisualScan}
+              />
+            </Panel>
+          </>
         )}
-      </div>
+      </Group>
     </Suspense>
   );
 }

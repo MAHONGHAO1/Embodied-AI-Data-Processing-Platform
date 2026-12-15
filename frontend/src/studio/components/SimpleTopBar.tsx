@@ -95,16 +95,16 @@ export function SimpleTopBar({
 
   return (
     <header className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)]">
-      <div className="flex h-13 items-center justify-between gap-2 px-3 sm:px-5">
+      <div className="flex h-11 items-center justify-between gap-2 px-3 sm:px-4">
         <div className="flex min-w-0 items-center gap-2.5">
           <button
             type="button"
             disabled={exporting}
             onClick={() => !exporting && onStepChange(1)}
-            className="flex items-center gap-2 rounded-lg py-1 pr-1.5 text-left transition-opacity hover:opacity-80 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+            className="flex items-center gap-2 rounded-md py-1 pr-1.5 text-left transition-opacity hover:opacity-80 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
             title={exporting ? t('正在导出，请稍候…', 'Export in progress…') : t('返回导入页', 'Back to Import')}
           >
-            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-700 text-white dark:bg-indigo-500">
+            <span className="flex h-6 w-6 items-center justify-center rounded bg-[var(--accent)] text-[var(--accent-ink)]">
               <Zap className="h-3.5 w-3.5" />
             </span>
             <span className="text-sm font-bold tracking-tight text-[var(--fg-primary)]">RoboData</span>
@@ -126,7 +126,7 @@ export function SimpleTopBar({
               className="hidden xl:inline-flex max-w-[190px] items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 text-xs text-[var(--fg-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
               title={t(`切换数据集：${session.label}`, `Switch dataset: ${formatSessionLabel(session, lang)}`)}
             >
-              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-600 dark:bg-indigo-400" />
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-sky-500 dark:bg-sky-400" />
               <span className="truncate">{formatSessionLabel(session, lang)}</span>
             </button>
           )}
@@ -150,7 +150,7 @@ export function SimpleTopBar({
                     'flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs transition-all select-none',
                     clickable ? 'cursor-pointer' : 'cursor-not-allowed opacity-35',
                     active
-                      ? 'bg-indigo-50 text-indigo-800 ring-1 ring-indigo-200 font-semibold dark:bg-indigo-500/15 dark:text-indigo-200 dark:ring-indigo-400/35'
+                      ? 'bg-sky-50 text-sky-800 ring-1 ring-sky-200 font-semibold dark:bg-sky-500/15 dark:text-sky-200 dark:ring-sky-400/35'
                       : done
                         ? 'text-[var(--fg-primary)] hover:bg-[var(--bg-muted)]'
                         : 'text-[var(--fg-muted)] hover:bg-[var(--bg-muted)] hover:text-[var(--fg-secondary)]',
@@ -160,7 +160,7 @@ export function SimpleTopBar({
                     className={cn(
                       'flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[10px] font-bold',
                       active
-                        ? 'bg-indigo-700 text-white dark:bg-indigo-500'
+                        ? 'bg-sky-600 text-white dark:bg-sky-500'
                         : done
                           ? 'bg-emerald-600 text-white'
                           : 'bg-[var(--bg-muted)] text-[var(--fg-muted)]',
@@ -174,7 +174,7 @@ export function SimpleTopBar({
                       'h-1.5 w-1.5 rounded-full',
                       item.roleKind === 'human'
                         ? 'bg-amber-600 dark:bg-amber-400'
-                        : 'bg-indigo-600/75 dark:bg-indigo-400',
+                        : 'bg-sky-500/75 dark:bg-sky-400',
                     )}
                   />
                 </button>
@@ -195,7 +195,7 @@ export function SimpleTopBar({
           )}
 
           <ToolboxDropdown
-            accent="indigo"
+            accent="sky"
             onOpenCatalogClick={onOpenCatalogClick}
             onOpenMergeClick={onOpenMergeClick}
             onOpenBatchClick={onOpenBatchClick}
@@ -282,7 +282,7 @@ export function SimpleTopBar({
                 'flex items-center justify-center gap-1 rounded-md py-1.5 text-[11px] font-medium transition-colors',
                 clickable ? 'cursor-pointer' : 'cursor-not-allowed opacity-35',
                 active
-                  ? 'bg-indigo-700 text-white font-semibold dark:bg-indigo-500'
+                  ? 'bg-sky-600 text-white font-semibold dark:bg-sky-500'
                   : done
                     ? 'bg-[var(--bg-panel)] text-[var(--fg-primary)] border border-[var(--border-subtle)]'
                     : 'text-[var(--fg-muted)]',

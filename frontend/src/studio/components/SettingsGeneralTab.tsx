@@ -116,13 +116,13 @@ export function SettingsGeneralTab({
                   'rounded-lg border p-2.5 text-left transition-colors',
                   opt.disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer',
                   selected
-                    ? 'border-indigo-500 bg-indigo-50/70 dark:bg-indigo-500/15'
+                    ? 'border-sky-500 bg-sky-50/70 dark:bg-sky-500/15'
                     : 'border-[var(--border-subtle)] bg-[var(--bg-panel)] hover:border-[var(--border-strong)]',
                 )}
               >
                 <div className="flex items-center justify-between gap-1">
                   <span className="font-semibold text-[var(--fg-primary)]">{opt.title}</span>
-                  {selected && <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-indigo-600 dark:text-indigo-400" />}
+                  {selected && <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-sky-500 dark:text-sky-400" />}
                 </div>
                 <div className="mt-1 text-[11px] leading-snug text-[var(--fg-secondary)]">{opt.desc}</div>
               </button>
@@ -243,7 +243,7 @@ export function SettingsGeneralTab({
             type="checkbox"
             checked={draft.auto_save_html_report}
             onChange={(e) => setDraft({ ...draft, auto_save_html_report: e.target.checked })}
-            className="accent-indigo-600"
+            className="accent-sky-500"
           />
         </label>
         <label className="flex items-center justify-between cursor-pointer">
@@ -254,7 +254,7 @@ export function SettingsGeneralTab({
             type="checkbox"
             checked={draft.auto_open_export_folder}
             onChange={(e) => setDraft({ ...draft, auto_open_export_folder: e.target.checked })}
-            className="accent-indigo-600"
+            className="accent-sky-500"
           />
         </label>
       </div>
@@ -264,7 +264,7 @@ export function SettingsGeneralTab({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="space-y-0.5">
             <div className="flex items-center gap-1.5 font-semibold text-[var(--fg-primary)]">
-              <Laptop className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+              <Laptop className="h-3.5 w-3.5 text-sky-500 dark:text-sky-400" />
               <span>{t('免敲命令桌面快捷图标（给不懂命令行的外包/标注员双击启动）', '1-Click Desktop Launcher Icon (Zero-CLI Double-Click Start)')}</span>
             </div>
             <p className="text-[11px] text-[var(--fg-muted)]">

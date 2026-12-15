@@ -27,7 +27,7 @@ export function StepInspectBottomPanels({
       <section className="lg:col-span-5 flex flex-col justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-4 shadow-2xs">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 text-sm font-bold text-[var(--fg-primary)]">
-            <BarChart3 className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+            <BarChart3 className="h-4 w-4 text-sky-500 dark:text-sky-400" />
             <span>{t('质量分分布', 'Score Distribution')}</span>
           </div>
           <div className="flex items-center gap-3 text-[11px] text-[var(--fg-muted)]">
@@ -36,7 +36,7 @@ export function StepInspectBottomPanels({
               <span>{t('清洗前', 'Before')}</span>
             </span>
             <span className="inline-flex items-center gap-1">
-              <span className="h-2 w-2 rounded-xs bg-indigo-700 dark:bg-indigo-400" />
+              <span className="h-2 w-2 rounded-xs bg-sky-600 dark:bg-sky-400" />
               <span>{t('当前', 'Current')}</span>
             </span>
           </div>
@@ -51,7 +51,7 @@ export function StepInspectBottomPanels({
                 ? 'bg-rose-700/85 dark:bg-rose-400/85'
                 : bucket.tone === 'warn'
                   ? 'bg-amber-600/85 dark:bg-amber-400/85'
-                  : 'bg-indigo-700 dark:bg-indigo-400';
+                  : 'bg-sky-600 dark:bg-sky-400';
 
             return (
               <div
@@ -86,7 +86,7 @@ export function StepInspectBottomPanels({
       <section className="lg:col-span-7 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-4 shadow-2xs space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 text-sm font-bold text-[var(--fg-primary)]">
-            <ShieldCheck className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+            <ShieldCheck className="h-4 w-4 text-sky-500 dark:text-sky-400" />
             <span>{t(`${ruleBoard.length} 项具身质检规则实时状态`, `${ruleBoard.length} Embodied QC Checks Live Board`)}</span>
           </div>
           <span className="font-mono text-xs font-semibold text-emerald-700 dark:text-emerald-400">
@@ -123,13 +123,13 @@ export function StepInspectBottomPanels({
                 }
                 className={cn(
                   'flex items-center justify-between gap-1.5 rounded-lg border px-2.5 py-1.5 text-left text-xs transition-colors',
-                  clickable ? 'cursor-pointer hover:border-indigo-400' : 'cursor-default',
+                  clickable ? 'cursor-pointer hover:border-sky-400' : 'cursor-default',
                   activeHit
                     ? item.severity === 'error'
                       ? 'border-rose-200 bg-rose-50/50 text-[var(--fg-primary)] dark:border-rose-500/30 dark:bg-rose-500/10'
                       : 'border-amber-200 bg-amber-50/50 text-[var(--fg-primary)] dark:border-amber-500/30 dark:bg-amber-500/10'
                     : resolvedHit
-                      ? 'border-indigo-200/70 bg-indigo-50/40 text-[var(--fg-secondary)] dark:border-indigo-500/30 dark:bg-indigo-500/10'
+                      ? 'border-sky-200/70 bg-sky-50/40 text-[var(--fg-secondary)] dark:border-sky-500/30 dark:bg-sky-500/10'
                       : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 text-[var(--fg-secondary)]',
                 )}
               >
@@ -154,7 +154,7 @@ export function StepInspectBottomPanels({
                         ? 'font-bold text-[var(--danger)]'
                         : 'font-bold text-[var(--warn)]'
                       : resolvedHit
-                        ? 'text-indigo-700 dark:text-indigo-300'
+                        ? 'text-sky-600 dark:text-sky-300'
                         : 'text-[var(--fg-muted)]',
                   )}
                 >

@@ -54,7 +54,7 @@ interface StepAnnotatePageProps {
 }
 
 const SEG_DOT_COLORS = [
-  'bg-indigo-600',
+  'bg-sky-500',
   'bg-teal-600',
   'bg-slate-600',
   'bg-amber-600',
@@ -222,10 +222,10 @@ export function StepAnnotatePage({
               className="flex w-full items-center justify-between gap-2 px-4 py-2.5 text-left cursor-pointer"
             >
               <div className="flex items-center gap-2 text-xs sm:text-sm font-semibold text-[var(--fg-primary)]">
-                <Tags className="h-4 w-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                <Tags className="h-4 w-4 text-sky-500 dark:text-sky-400 shrink-0" />
                 <span>{t(`批量修改指令 (${keptEpisodes.length} 条)`, `Batch Relabel Tasks (${keptEpisodes.length} eps)`)}</span>
               </div>
-              <span className="inline-flex items-center gap-1 text-xs font-medium text-indigo-700 dark:text-indigo-300">
+              <span className="inline-flex items-center gap-1 text-xs font-medium text-sky-600 dark:text-sky-300">
                 <span>{batchOpen ? t('收起', 'Collapse') : t('展开', 'Expand')}</span>
                 {batchOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
               </span>
@@ -454,7 +454,7 @@ export function StepAnnotatePage({
                       {currentSegments.length > 0 && (
                         <div className="space-y-1.5 border-t border-[var(--border-subtle)] pt-3">
                           <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--fg-secondary)]">
-                            <Layers className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+                            <Layers className="h-3.5 w-3.5 text-sky-500 dark:text-sky-400" />
                             <span>{t(`已拆出 ${currentSegments.length} 段子任务`, `${currentSegments.length} Subtask Segments`)}</span>
                           </div>
                           <div className="space-y-1.5">
@@ -466,7 +466,7 @@ export function StepAnnotatePage({
                                 <button
                                   type="button"
                                   onClick={() => onSeekFrame(seg.start)}
-                                  className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-[var(--bg-panel)] border border-[var(--border-subtle)] px-2 py-0.5 font-mono text-[11px] font-semibold text-[var(--fg-primary)] hover:border-indigo-400 cursor-pointer"
+                                  className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-[var(--bg-panel)] border border-[var(--border-subtle)] px-2 py-0.5 font-mono text-[11px] font-semibold text-[var(--fg-primary)] hover:border-sky-400 cursor-pointer"
                                   title={t('跳至该段开头', 'Jump to segment start')}
                                 >
                                   <span className={cn('h-2 w-2 rounded-full', SEG_DOT_COLORS[idx % SEG_DOT_COLORS.length])} />

@@ -79,7 +79,7 @@ export function TransformToolboxPanel({
               className={cn(
                 'rounded-lg border px-2.5 py-1.5 text-left cursor-pointer',
                 exportFormat === opt.id
-                  ? 'border-indigo-500 bg-indigo-50/70 text-indigo-800 dark:bg-indigo-500/20 dark:text-indigo-200'
+                  ? 'border-sky-500 bg-sky-50/70 text-sky-800 dark:bg-sky-500/20 dark:text-sky-200'
                   : 'border-[var(--border-subtle)] bg-[var(--bg-panel)] text-[var(--fg-secondary)]',
               )}
             >
@@ -98,10 +98,10 @@ export function TransformToolboxPanel({
           className="flex w-full items-center justify-between px-3 py-2 text-left text-[11px] font-medium text-[var(--fg-primary)] cursor-pointer"
         >
           <span className="inline-flex items-center gap-1.5">
-            <SlidersHorizontal className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+            <SlidersHorizontal className="h-3.5 w-3.5 text-sky-500 dark:text-sky-400" />
             <span>{t('后处理变换工具箱（降频 / 缩放 / 单位 / 增量动作）', 'Transform Toolbox (FPS / Resize / Units / Delta)')}</span>
             {hasActive && (
-              <span className="rounded-full bg-indigo-600/15 px-1.5 py-0.5 text-[10px] text-indigo-700 dark:text-indigo-300">
+              <span className="rounded-full bg-sky-500/15 px-1.5 py-0.5 text-[10px] text-sky-600 dark:text-sky-300">
                 {t('已启用', 'Active')}
               </span>
             )}
@@ -122,7 +122,7 @@ export function TransformToolboxPanel({
                         key={hz}
                         type="button"
                         onClick={() => onTransformsChange({ ...transforms, target_fps: hz })}
-                        className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5 text-[10px] hover:border-indigo-400 cursor-pointer"
+                        className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5 text-[10px] hover:border-sky-400 cursor-pointer"
                       >
                         {hz}
                       </button>
@@ -166,7 +166,7 @@ export function TransformToolboxPanel({
                         key={`${w}x${h}`}
                         type="button"
                         onClick={() => onTransformsChange({ ...transforms, resize_width: w, resize_height: h })}
-                        className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5 text-[10px] hover:border-indigo-400 cursor-pointer"
+                        className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5 text-[10px] hover:border-sky-400 cursor-pointer"
                       >
                         {w}×{h}
                       </button>

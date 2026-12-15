@@ -255,7 +255,7 @@ export function StepVideoReview({
                 className={cn(
                   'inline-flex shrink-0 items-center gap-1.5 rounded-md border px-2.5 py-1 font-mono text-xs cursor-pointer',
                   isSel
-                    ? 'border-indigo-600 bg-indigo-50 text-indigo-800 font-semibold dark:bg-indigo-500/20 dark:text-indigo-200'
+                    ? 'border-sky-500 bg-sky-50 text-sky-800 font-semibold dark:bg-sky-500/20 dark:text-sky-200'
                     : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--fg-secondary)]',
                   dec === 'drop' && 'opacity-50 line-through',
                 )}
@@ -342,7 +342,7 @@ export function StepVideoReview({
                       className={cn(
                         'flex h-full w-full flex-col justify-center gap-0.5 rounded-lg border px-2.5 text-left transition-colors cursor-pointer',
                         isSelected
-                          ? 'border-indigo-500/50 bg-indigo-50/70 dark:bg-indigo-500/15'
+                          ? 'border-sky-500/50 bg-sky-50/70 dark:bg-sky-500/15'
                           : 'border-transparent hover:bg-[var(--bg-muted)]/70',
                         dec === 'drop' && 'opacity-50',
                       )}

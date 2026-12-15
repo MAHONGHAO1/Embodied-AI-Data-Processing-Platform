@@ -230,8 +230,8 @@ export function StepInspectOverview({
   const deepScan = session.deep_scan;
 
   return (
-    <main className="flex-1 overflow-y-auto px-3 py-4 sm:px-6 sm:py-6">
-      <div className="mx-auto max-w-6xl space-y-4">
+    <main className="flex-1 overflow-y-auto px-3 py-3 sm:px-5 sm:py-4">
+      <div className="mx-auto max-w-7xl space-y-3">
         <StepInspectStatusBanners
           deepScan={deepScan}
           stats={stats}
@@ -273,7 +273,7 @@ export function StepInspectOverview({
                       type="checkbox"
                       checked={trimIdle}
                       onChange={(e) => setTrimIdle(e.target.checked)}
-                      className="h-4 w-4 rounded accent-indigo-700 cursor-pointer"
+                      className="h-4 w-4 rounded accent-sky-600 cursor-pointer"
                     />
                     <span>{t(`裁剪发呆 (${stats.trimUnappliedCount})`, `Trim Idle (${stats.trimUnappliedCount})`)}</span>
                   </label>
@@ -286,7 +286,7 @@ export function StepInspectOverview({
                       type="checkbox"
                       checked={repairSpikes}
                       onChange={(e) => setRepairSpikes(e.target.checked)}
-                      className="h-4 w-4 rounded accent-indigo-700 cursor-pointer"
+                      className="h-4 w-4 rounded accent-sky-600 cursor-pointer"
                     />
                     <span>{t(`修复飞点 (${stats.spikeRepairUnappliedCount})`, `Repair Spikes (${stats.spikeRepairUnappliedCount})`)}</span>
                   </label>
@@ -300,7 +300,7 @@ export function StepInspectOverview({
                         type="checkbox"
                         checked={alignLag}
                         onChange={(e) => setAlignLag(e.target.checked)}
-                        className="h-4 w-4 rounded accent-indigo-700 cursor-pointer"
+                        className="h-4 w-4 rounded accent-sky-600 cursor-pointer"
                       />
                       <span>{t(`对齐滞后 (${stats.lagUnappliedCount})`, `Align Lag (${stats.lagUnappliedCount})`)}</span>
                     </label>
@@ -315,7 +315,7 @@ export function StepInspectOverview({
                         type="checkbox"
                         checked={smoothJerk}
                         onChange={(e) => setSmoothJerk(e.target.checked)}
-                        className="h-4 w-4 rounded accent-indigo-700 cursor-pointer"
+                        className="h-4 w-4 rounded accent-sky-600 cursor-pointer"
                       />
                       <span>{t(`几何平滑 (${stats.smoothUnappliedCount})`, `Smooth Jerk (${stats.smoothUnappliedCount})`)}</span>
                     </label>

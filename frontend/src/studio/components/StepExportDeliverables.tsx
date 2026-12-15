@@ -93,7 +93,7 @@ export function StepExportPipelineBar({ summary: s, exportResult }: StepExportPi
             className={cn(
               'flex items-center justify-between rounded-lg border px-3 py-2',
               node.done
-                ? 'border-indigo-200/80 bg-indigo-50/40 dark:border-indigo-500/30 dark:bg-indigo-500/10'
+                ? 'border-sky-200/80 bg-sky-50/40 dark:border-sky-500/30 dark:bg-sky-500/10'
                 : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)]',
             )}
           >
@@ -186,7 +186,7 @@ export function StepExportDeliverables({
           <span className="text-xs font-medium text-[var(--fg-secondary)]">{t('保留条数', 'Kept Episodes')}</span>
           <div className="font-mono text-lg font-bold text-[var(--fg-primary)]">
             <span className="text-[var(--fg-muted)] font-normal">{s.episodes_before} → </span>
-            <span className="text-indigo-700 dark:text-indigo-400">{plannedEpisodes}</span>
+            <span className="text-sky-600 dark:text-sky-400">{plannedEpisodes}</span>
           </div>
         </div>
 
@@ -222,7 +222,7 @@ export function StepExportDeliverables({
       )}
 
       {hasSegments && (
-        <div className="rounded-lg border border-indigo-200/70 bg-indigo-50/40 px-3 py-2 text-xs text-indigo-800 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-200">
+        <div className="rounded-lg border border-sky-200/70 bg-sky-50/40 px-3 py-2 text-xs text-sky-800 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-200">
           {t(`含 ${s.subtask_segments_total} 段子任务切分`, `Includes ${s.subtask_segments_total} subtask segments`)}
         </div>
       )}

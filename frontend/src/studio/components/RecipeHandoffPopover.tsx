@@ -131,7 +131,7 @@ export function RecipeHandoffButton({
         className="gap-1.5"
         title={t('保存或传给同事接着标数据（默认绝不自动改动原数据目录）', 'Save or share curation progress with teammates')}
       >
-        <Share2 className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+        <Share2 className="h-3.5 w-3.5 text-sky-500 dark:text-sky-400" />
         <span className="hidden sm:inline">{t('保存/接力进度', 'Share Progress')}</span>
         {hasSidecar && <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />}
       </Button>
@@ -161,7 +161,7 @@ export function RecipeHandoffButton({
             }}
             className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-[var(--bg-muted)] cursor-pointer"
           >
-            <Download className="h-4 w-4 shrink-0 text-indigo-600 dark:text-indigo-400" />
+            <Download className="h-4 w-4 shrink-0 text-sky-500 dark:text-sky-400" />
             <div>
               <div className="font-medium text-[var(--fg-primary)]">{t('下载进度小文件（微信发同事）', 'Download Progress File (.json)')}</div>
               <div className="text-[11px] text-[var(--fg-muted)]">{t('仅几 KB，发给同事导入即可接着标', 'Send to teammates to continue reviewing')}</div>
@@ -310,10 +310,10 @@ export function StudioGlobalNoticeBar({
       {activeCustomRulesCount > 0 && (
         <div
           data-testid="active-custom-rules-banner"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-indigo-500/35 bg-indigo-500/10 px-3 py-1.5"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-500/35 bg-sky-500/10 px-3 py-1.5"
         >
           <div className="flex items-center gap-2 text-[var(--fg-primary)]">
-            <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-indigo-600 dark:text-indigo-400" />
+            <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-sky-500 dark:text-sky-400" />
             <span>
               {t(
                 `当前已启用 ${activeCustomRulesCount} 条自定义检查规矩（换其他型号机械臂时若不适用可随时一键关闭）`,

@@ -49,7 +49,7 @@ function StudioWorkbench() {
   const tr = useCallback((zh: string, en: string) => (langRef.current === 'en' ? en : zh), []);
 
   const [theme, setTheme] = useState<'dark' | 'light'>(() =>
-    safeGetStorage('robodata-studio-theme') === 'dark' ? 'dark' : 'light',
+    safeGetStorage('robodata-studio-theme') === 'light' ? 'light' : 'dark',
   );
   const [uiMode, setUiMode] = useState<StudioUiMode>(() =>
     safeGetStorage('robodata-studio-ui-mode') === 'pro' ? 'pro' : 'simple',
@@ -96,6 +96,7 @@ function StudioWorkbench() {
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
+    document.documentElement.classList.toggle('light', theme === 'light');
     safeSetStorage('robodata-studio-theme', theme);
   }, [theme]);
 

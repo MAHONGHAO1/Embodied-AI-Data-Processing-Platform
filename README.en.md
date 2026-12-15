@@ -11,14 +11,14 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Interactive Showcase](https://img.shields.io/badge/interactive-mahonghao1.github.io%2Frobodata-c43c1c.svg)](https://mahonghao1.github.io/robodata/)
 
-I built RoboData (`v2.5.0`) after losing too many imitation-learning runs to quiet teleoperation data bugs.
+I built RoboData (`v2.6.0`) after losing too many imitation-learning runs to quiet teleoperation data bugs.
 
 When you finish recording a few hundred real-robot episodes, a handful almost always hide frozen cameras, blurry frames, 1-frame sensor spikes, state–action lag, or half a minute of dead air before the arm moves. And when you merge two days of LeRobot logs, MP4 timestamp seams love to blow up training.
 
 RoboData runs locally and **never modifies your source files**—it surfaces the worst episodes first, repairs what can be safely saved using physical/geometric math, lets you review at 4×/5× across cameras, and exports clean datasets via zero-copy hardlinks. Want to see how the scorer behaves before installing? Try the [interactive showcase](https://mahonghao1.github.io/robodata/) right in your browser.
 
-![RoboData Studio 15-second live workflow](docs/assets/robodata-studio-demo.gif)
-*15-second clip: open a folder read-only → 23 checks float bad episodes to the top → patch spikes with before/after curve overlay → zero-copy export.*
+![RoboData Studio v2.6.0 dark workstation and Three.js 3D trajectory workflow](docs/assets/robodata-studio-demo.gif)
+*12-second clip: dark obsidian 4-step wizard opens bundled real SO-101 dual-cam data → 23 checks float bad episodes first → switch to resizable 3-pane Pro Workbench → click the glowing crimson `#101` anomaly sphere inside the Three.js WebGL2 3D trajectory to jump straight to the spike frame → sync video/waveforms & apply auto-trim.*
 
 ![3D Bimanual ALOHA 2x2 closed-loop rollout comparison (v2.4.4, pose #1034)](docs/assets/aloha-3d-2x2-v244.gif)
 *Same held-out scene (`#1034`, official LeRobot `ACTPolicy` @ 20k): top row raw dirty and the old 17-rule baseline both fail (`r=1`); bottom row RoboData `v2.4.4` zero-label rescue and the clean oracle both complete the bimanual handover (`r=4`).*
@@ -88,7 +88,7 @@ If you train ACT, Diffusion Policy, or VLA models, you have probably hit these f
 
 ---
 
-## 2. What `v2.4.4` actually does for you
+## 2. What `v2.6.0` actually does for you
 
 1. **Read 6 formats in pure Python + `1.94 s` 5,000-episode open**
    - Open RLDS without TensorFlow and ROS 1 `.bag` without ROS 1 (including sequential recovery of crashed unindexed bags). Dual-arm multi-topic ROS 2 `.mcap` aligns automatically to the primary camera clock.
@@ -99,7 +99,7 @@ If you train ACT, Diffusion Policy, or VLA models, you have probably hit these f
    - Peer k-NN triage floats likely failed grasps and early aborts to the top—**never auto-deleting a single episode without your say.**
 3. **Reversible repairs, curve overlays & lightweight team handoff**
    - Every trim and fix lives in a tiny `recipe.json` while originals stay read-only. Spike repair respects channel math: hemisphere-aligned SLERP for quaternions, shortest-arc unwrapping for Euler angles, and zero fake `0.5` states on binary grippers—with a toggleable Before/After overlay on the 60 fps waveform.
-   - Includes one-click lag alignment, geometry-preserving smoothing, smooth 4×/5× multi-cam playback, a lightweight 3D trajectory widget, optional VLM helper (falls back offline with zero API keys), and conflict-protected recipe download/sidecar handoff between teammates.
+   - Includes one-click lag alignment, geometry-preserving smoothing, smooth 4×/5× multi-cam playback, a resizable 3-pane Pro Workbench with an interactive **Three.js WebGL2 3D spatial trajectory** (orbit/zoom + clickable crimson anomaly spheres synced to frames), optional VLM helper (offline fallback with zero API keys), conflict-protected team recipe handoff, and a unified dark workstation design language shared with our upstream collector **[RoboCollect Station v0.4.0](https://github.com/MAHONGHAO1/RoboCollect-Station)**.
 4. **Zero-copy `~0.2 s` export & crash-free multi-day merges**
    - Logical LeRobot v3.0 export finishes in `~0.2 s` via video hardlinks (even when Parquet is rewritten for lag alignment or smoothing).
    - Multi-core parallel export to **LeRobot v3.0, v2.1, ALOHA HDF5, and Parquet** (`3.12×` faster HDF5 and `2.22×` faster v2.1 on 16 cores); `robodata merge` defaults to `safe_sharded` hardlinked shards with camera remapping and fresh `meta/stats.json`.
@@ -164,18 +164,18 @@ Reproduce the 6 new QC detectors locally in 12 s: `uv run --locked python script
 
 ## 4. What the app looks like
 
-**1. Overview Dashboard — 23 live rules, multi-modal action conflicts & 8×8 workspace coverage heatmap**
-![RoboData overview dashboard](docs/assets/studio-v220-overview.png)
+**1. 4-Step Guided Overview (Default Entry) — Obsidian dark workstation, 23 live rules, multi-modal action conflicts & 8×8 workspace coverage**
+![RoboData v2.6.0 overview dashboard](docs/assets/studio-v260-overview.png)
 
-**2. Pro Mode — 4×/5× synced multi-cam, Before/After curve overlay, 3D PCA trajectory & depth colormap**
-![RoboData Pro Mode with 3D trajectory and Turbo depth colormap](docs/assets/studio-v201-pro-3d.png)
+**2. Resizable 3-Pane Pro Workbench — Synced multi-cam, 60 fps uPlot waveforms & Three.js WebGL2 3D trajectory with clickable anomaly spheres**
+![RoboData v2.6.0 Pro Workbench with Three.js 3D trajectory](docs/assets/studio-v260-pro-3d.png)
 
 ---
 
 ## 5. When not to use RoboData
 
 - **You need a multi-user cloud annotation SaaS:** RoboData is a single-machine / workstation local tool. Teams share lightweight `recipe.json` files, HTML reports, or standard exported datasets—no accounts, no cloud upload, no lock-in.
-- **You need a hardware teleop recording driver:** RoboData covers everything between finished recordings and training ingestion, not live arm control.
+- **You need a hardware teleop recording driver:** RoboData covers everything between finished recordings and training ingestion; for isolated edge recording, chaos recovery, and 3-robot MuJoCo simulation, pair it with our upstream sister project **[RoboCollect Station](https://github.com/MAHONGHAO1/RoboCollect-Station)** (native LeRobot v2.1 output + dual-MCP orchestration).
 - **Requirements:** Python `3.10–3.12`, CI tested on Windows, macOS (Apple Silicon), and Ubuntu.
 
 ---

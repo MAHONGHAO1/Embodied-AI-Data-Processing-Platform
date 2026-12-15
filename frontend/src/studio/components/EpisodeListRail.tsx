@@ -124,7 +124,7 @@ export function EpisodeListRail({
   );
 
   return (
-    <aside className="flex h-full w-[280px] shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-panel)]">
+    <aside className="flex h-full w-full flex-col bg-[var(--bg-panel)]">
       {/* Filter & Sort Controls */}
       <div className="space-y-2 border-b border-[var(--border-subtle)] p-2.5">
         <div className="flex items-center justify-between">

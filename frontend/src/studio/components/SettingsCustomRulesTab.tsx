@@ -264,10 +264,10 @@ export function SettingsCustomRulesTab({
 
   return (
     <div className="space-y-4 text-xs">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-indigo-500/35 bg-indigo-500/10 p-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-500/35 bg-sky-500/10 p-3.5">
         <div className="space-y-0.5">
           <div className="flex items-center gap-1.5 font-semibold text-[var(--fg-primary)]">
-            <ShieldCheck className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+            <ShieldCheck className="h-4 w-4 text-sky-500 dark:text-sky-400" />
             <span>{t('启用自家检查规矩（零代码填数字 · 100% 防木马安全配置）', 'Enable Custom Team Rules (Zero-Code Safe JSON)')}</span>
           </div>
           <p className="text-[11px] text-[var(--fg-muted)]">
@@ -283,7 +283,7 @@ export function SettingsCustomRulesTab({
             data-testid="custom-rules-enabled-checkbox"
             checked={Boolean(rules.enabled)}
             onChange={(e) => updateRules({ enabled: e.target.checked })}
-            className="h-4 w-4 accent-indigo-600"
+            className="h-4 w-4 accent-sky-500"
           />
           <span>{rules.enabled ? t('已开启', 'Enabled') : t('未开启', 'Disabled')}</span>
         </label>

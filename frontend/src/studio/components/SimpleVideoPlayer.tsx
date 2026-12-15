@@ -198,7 +198,7 @@ export function SimpleVideoPlayer({
             {/* Smooth Loading Overlay while buffering first frame */}
             {!isReady && (
               <div className="pointer-events-none absolute inset-0 flex items-center justify-center gap-1.5 bg-slate-950/70 text-xs text-slate-300 backdrop-blur-[1px]">
-                <Loader2 className="h-4 w-4 animate-spin text-indigo-400" />
+                <Loader2 className="h-4 w-4 animate-spin text-sky-400" />
                 <span>{t('加载中…', 'Loading…')}</span>
               </div>
             )}

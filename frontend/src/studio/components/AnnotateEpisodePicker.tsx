@@ -45,13 +45,13 @@ export function AnnotateMobileStrip({
             className={cn(
               'inline-flex shrink-0 items-center gap-1 rounded-md border px-2.5 py-1 font-mono text-xs cursor-pointer',
               isSel
-                ? 'border-indigo-600 bg-indigo-50 text-indigo-800 font-semibold dark:bg-indigo-500/20 dark:text-indigo-200'
+                ? 'border-sky-500 bg-sky-50 text-sky-800 font-semibold dark:bg-sky-500/20 dark:text-sky-200'
                 : 'border-[var(--border-subtle)] bg-[var(--bg-panel)] text-[var(--fg-secondary)]',
             )}
           >
             <span>#{ep.episode_index}</span>
             {segs && segs.length > 0 && (
-              <span className="text-[10px] text-indigo-600 dark:text-indigo-400">
+              <span className="text-[10px] text-sky-500 dark:text-sky-400">
                 {t(`·${segs.length}段`, `·${segs.length} segs`)}
               </span>
             )}
@@ -123,7 +123,7 @@ export function AnnotateDesktopPicker({
                   className={cn(
                     'flex h-full w-full flex-col justify-center rounded-lg border px-2.5 py-1.5 text-left transition-colors cursor-pointer',
                     isSelected
-                      ? 'border-indigo-500/50 bg-indigo-50/70 dark:bg-indigo-500/15'
+                      ? 'border-sky-500/50 bg-sky-50/70 dark:bg-sky-500/15'
                       : 'border-transparent hover:bg-[var(--bg-muted)]/70',
                   )}
                 >
@@ -139,7 +139,7 @@ export function AnnotateDesktopPicker({
                         />
                       )}
                       {segs && segs.length > 0 && (
-                        <span className="font-mono text-[10px] font-semibold text-indigo-700 dark:text-indigo-300">
+                        <span className="font-mono text-[10px] font-semibold text-sky-600 dark:text-sky-300">
                           {t(`${segs.length}段`, `${segs.length}s`)}
                         </span>
                       )}

@@ -1,53 +1,64 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 @import "uplot/dist/uPlot.min.css";
 
+/* Unified RoboStack Workstation Tokens — grounded in Rerun re_ui, Foxglove Studio, and Linear */
 @layer base {
-  :root {
-    --bg-canvas: #f8fafc;
-    --bg-panel: #ffffff;
+  :root,
+  html.dark {
+    color-scheme: dark;
+    --bg-canvas: #0b0d10;
+    --bg-panel: #111419;
+    --bg-elevated: #171b22;
+    --bg-muted: #1c212b;
+    --bg-viewport: #080a0d;
+    --border-subtle: #222731;
+    --border-strong: #343d4c;
+    --fg-primary: #e6eaf0;
+    --fg-secondary: #98a2b3;
+    --fg-muted: #667085;
+    --accent: #38bdf8;
+    --accent-strong: #0ea5e9;
+    --accent-ink: #04131c;
+    --accent-soft: rgba(56, 189, 248, 0.13);
+    --auto-blue: #38bdf8;
+    --auto-blue-soft: rgba(56, 189, 248, 0.14);
+    --human-orange: #f59e0b;
+    --human-orange-soft: rgba(245, 158, 11, 0.14);
+    --danger: #f43f5e;
+    --danger-soft: rgba(244, 63, 94, 0.15);
+    --warn: #f59e0b;
+    --warn-soft: rgba(245, 158, 11, 0.14);
+    --ok: #10b981;
+    --ok-soft: rgba(16, 185, 129, 0.14);
+  }
+
+  html.light {
+    color-scheme: light;
+    --bg-canvas: #eef1f5;
+    --bg-panel: #f8f9fb;
     --bg-elevated: #ffffff;
-    --bg-muted: #f1f5f9;
-    --border-subtle: #e2e8f0;
-    --border-strong: #cbd5e1;
+    --bg-muted: #e5e9f0;
+    --bg-viewport: #10141b;
+    --border-subtle: #d3d9e3;
+    --border-strong: #aeb8c7;
     --fg-primary: #0f172a;
     --fg-secondary: #475569;
     --fg-muted: #64748b;
-    --accent: #4338ca;
-    --accent-soft: rgba(67, 56, 202, 0.08);
-    --auto-blue: #4338ca;
-    --auto-blue-soft: rgba(67, 56, 202, 0.08);
-    --human-orange: #b45309;
-    --human-orange-soft: rgba(180, 83, 9, 0.09);
-    --danger: #be123c;
-    --danger-soft: rgba(190, 18, 60, 0.08);
-    --warn: #b45309;
-    --warn-soft: rgba(180, 83, 9, 0.09);
-    --ok: #15803d;
-    --ok-soft: rgba(21, 128, 61, 0.08);
-  }
-
-  html.dark {
-    --bg-canvas: #0b0f17;
-    --bg-panel: #111827;
-    --bg-elevated: #172033;
-    --bg-muted: #1e293b;
-    --border-subtle: rgba(148, 163, 184, 0.14);
-    --border-strong: rgba(148, 163, 184, 0.24);
-    --fg-primary: #f8fafc;
-    --fg-secondary: #94a3b8;
-    --fg-muted: #64748b;
-    --accent: #818cf8;
-    --accent-soft: rgba(129, 140, 248, 0.14);
-    --auto-blue: #818cf8;
-    --auto-blue-soft: rgba(129, 140, 248, 0.15);
-    --human-orange: #fbbf24;
-    --human-orange-soft: rgba(251, 191, 36, 0.14);
-    --danger: #fb7185;
-    --danger-soft: rgba(251, 113, 133, 0.14);
-    --warn: #fbbf24;
-    --warn-soft: rgba(251, 191, 36, 0.13);
-    --ok: #34d399;
-    --ok-soft: rgba(52, 211, 153, 0.13);
+    --accent: #0284c7;
+    --accent-strong: #0369a1;
+    --accent-ink: #ffffff;
+    --accent-soft: rgba(2, 132, 199, 0.1);
+    --auto-blue: #0284c7;
+    --auto-blue-soft: rgba(2, 132, 199, 0.1);
+    --human-orange: #d97706;
+    --human-orange-soft: rgba(217, 119, 6, 0.1);
+    --danger: #e11d48;
+    --danger-soft: rgba(225, 29, 72, 0.1);
+    --warn: #d97706;
+    --warn-soft: rgba(217, 119, 6, 0.11);
+    --ok: #059669;
+    --ok-soft: rgba(5, 150, 105, 0.1);
   }
 
   * {
@@ -60,36 +71,59 @@
     height: 100%;
     margin: 0;
     overflow: hidden;
-    font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--bg-canvas);
+    color: var(--fg-primary);
+    font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button:focus-visible,
+  select:focus-visible,
+  input:focus-visible {
+    outline: 1.5px solid var(--accent);
+    outline-offset: 1px;
   }
 }
 
-/* Crisp Studio scrollbars */
+.font-mono {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.dock-separator-h {
+  width: 4px;
+  background: var(--bg-canvas);
+  border-left: 1px solid var(--border-subtle);
+  cursor: col-resize;
+  transition: background-color 120ms ease;
+}
+.dock-separator-h:hover,
+.dock-separator-h[data-separator="active"],
+.dock-separator-h[data-separator="hover"] {
+  background: var(--accent);
+}
+
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
   background: var(--border-strong);
-  border-radius: 9999px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: var(--fg-muted);
+  border-radius: 3px;
 }
 
-/* uPlot clean integration */
 .uplot {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
   color: var(--fg-secondary);
 }
 .u-legend {
   display: none !important;
 }
 .u-cursor-x {
-  border-right: 1.5px solid var(--accent) !important;
+  border-right: 1px solid var(--accent) !important;
 }
 .u-cursor-y {
   border-bottom: 1px dashed var(--border-strong) !important;

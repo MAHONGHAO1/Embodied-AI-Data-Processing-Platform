@@ -157,7 +157,7 @@ export function AssetLibraryModal({
         <DialogContent className="max-w-4xl max-h-[88vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-base">
-              <Database className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+              <Database className="h-4 w-4 text-sky-500 dark:text-sky-400" />
               <span>{t('多数据集资产库 & 数据血缘追踪', 'Dataset Asset Library & Data Lineage')}</span>
             </DialogTitle>
             <DialogDescription className="sr-only">
@@ -233,7 +233,7 @@ export function AssetLibraryModal({
                     className={cn(
                       'rounded-md border px-2.5 py-1 text-[11px] font-medium cursor-pointer',
                       kindFilter === val
-                        ? 'border-indigo-500 bg-indigo-50/70 text-indigo-800 dark:bg-indigo-500/20 dark:text-indigo-200'
+                        ? 'border-sky-500 bg-sky-50/70 text-sky-800 dark:bg-sky-500/20 dark:text-sky-200'
                         : 'border-[var(--border-subtle)] bg-[var(--bg-panel)]',
                     )}
                   >
@@ -298,7 +298,7 @@ export function AssetLibraryModal({
                       <div className="flex flex-wrap items-center gap-2 text-[10px] text-[var(--fg-secondary)]">
                         <span>{asset.episodes} eps · {asset.frames}f · {asset.disk_mb_truncated ? '≥' : ''}{asset.disk_mb} MB</span>
                         {asset.parent_name && (
-                          <span className="inline-flex items-center gap-1 text-indigo-600 dark:text-indigo-400">
+                          <span className="inline-flex items-center gap-1 text-sky-500 dark:text-sky-400">
                             <GitBranch className="h-3 w-3" />
                             <span>{t(`源自：${asset.parent_name}`, `From: ${asset.parent_name}`)}</span>
                           </span>
@@ -364,7 +364,7 @@ export function AssetLibraryModal({
                               setEditingTagAssetId(asset.asset_id);
                               setNewTagText('');
                             }}
-                            className="inline-flex items-center gap-0.5 rounded-full border border-dashed border-[var(--border-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--fg-muted)] hover:border-indigo-400 hover:text-[var(--fg-primary)] cursor-pointer"
+                            className="inline-flex items-center gap-0.5 rounded-full border border-dashed border-[var(--border-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--fg-muted)] hover:border-sky-400 hover:text-[var(--fg-primary)] cursor-pointer"
                           >
                             <Plus className="h-2.5 w-2.5" />
                             <span>{t('标签', 'Tag')}</span>

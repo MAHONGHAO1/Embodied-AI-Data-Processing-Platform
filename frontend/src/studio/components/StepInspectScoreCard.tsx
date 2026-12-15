@@ -24,7 +24,7 @@ export function StepInspectScoreCard({
   const scoreImproved = s.score_delta > 0.4;
   const ringStroke =
     scoreDisplay >= 85
-      ? 'stroke-indigo-700 dark:stroke-indigo-400'
+      ? 'stroke-sky-600 dark:stroke-sky-400'
       : scoreDisplay >= 70
         ? 'stroke-amber-600 dark:stroke-amber-400'
         : 'stroke-rose-700 dark:stroke-rose-400';
@@ -88,7 +88,7 @@ export function StepInspectScoreCard({
         {dimensions.map((dim) => {
           const barColor =
             dim.after >= 85
-              ? 'bg-indigo-700 dark:bg-indigo-400'
+              ? 'bg-sky-600 dark:bg-sky-400'
               : dim.after >= 70
                 ? 'bg-amber-600 dark:bg-amber-400'
                 : 'bg-rose-700 dark:bg-rose-400';
@@ -164,13 +164,13 @@ export function StepInspectStatusBanners({
   return (
     <>
       {deepScan.status === 'running' && (
-        <div className="flex items-center justify-between gap-3 rounded-lg border border-indigo-200 bg-indigo-50/70 px-3.5 py-2 text-xs text-indigo-800 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-200">
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-sky-200 bg-sky-50/70 px-3.5 py-2 text-xs text-sky-800 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-200">
           <div className="flex items-center gap-2 font-medium">
             <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
             <span>{t(`视频深度扫描 ${deepScan.completed}/${deepScan.total}`, `Deep Video Scan ${deepScan.completed}/${deepScan.total}`)}</span>
           </div>
-          <div className="h-1.5 w-28 sm:w-40 overflow-hidden rounded-full bg-indigo-200/70 dark:bg-indigo-950">
-            <div className="h-full rounded-full bg-indigo-700 dark:bg-indigo-400 transition-all" style={{ width: `${Math.round((deepScan.completed / Math.max(1, deepScan.total)) * 100)}%` }} />
+          <div className="h-1.5 w-28 sm:w-40 overflow-hidden rounded-full bg-sky-200/70 dark:bg-sky-950">
+            <div className="h-full rounded-full bg-sky-600 dark:bg-sky-400 transition-all" style={{ width: `${Math.round((deepScan.completed / Math.max(1, deepScan.total)) * 100)}%` }} />
           </div>
         </div>
       )}

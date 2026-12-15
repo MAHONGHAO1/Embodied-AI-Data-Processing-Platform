@@ -152,7 +152,7 @@ export function VlmAssistantModal({
       <DialogContent className="max-w-3xl max-h-[88vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-base">
-            <Bot className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+            <Bot className="h-4 w-4 text-sky-500 dark:text-sky-400" />
             <span>{t('VLM 多模态 AI 数据助手', 'Pluggable VLM AI Assistant')}</span>
           </DialogTitle>
           <DialogDescription className="sr-only">
@@ -221,7 +221,7 @@ export function VlmAssistantModal({
                       type="button"
                       disabled={searching}
                       onClick={() => void handleSearch(lang === 'en' ? chip.en : chip.zh)}
-                      className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2.5 py-0.5 text-[11px] hover:border-indigo-400 cursor-pointer disabled:opacity-50"
+                      className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2.5 py-0.5 text-[11px] hover:border-sky-400 cursor-pointer disabled:opacity-50"
                     >
                       {lang === 'en' ? chip.en : chip.zh}
                     </button>
@@ -248,10 +248,10 @@ export function VlmAssistantModal({
                               onOpenChange(false);
                               onJumpToEpisodeFrame(hit.episode_index, hit.frame_index);
                             }}
-                            className="flex w-full items-center justify-between gap-2 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2.5 py-1.5 text-left hover:border-indigo-400 cursor-pointer"
+                            className="flex w-full items-center justify-between gap-2 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2.5 py-1.5 text-left hover:border-sky-400 cursor-pointer"
                           >
                             <div className="min-w-0">
-                              <span className="font-mono font-semibold text-indigo-600 dark:text-indigo-400 mr-2">
+                              <span className="font-mono font-semibold text-sky-500 dark:text-sky-400 mr-2">
                                 ep#{hit.episode_index} @ f#{hit.frame_index}
                               </span>
                               {hit.decision === 'drop' && (
@@ -306,7 +306,7 @@ export function VlmAssistantModal({
                           className={cn(
                             'rounded px-1.5 py-0.5 font-mono text-[10px]',
                             triageRes.mode === 'vlm'
-                              ? 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300'
+                              ? 'bg-sky-500/15 text-sky-600 dark:text-sky-300'
                               : 'bg-slate-500/15 text-[var(--fg-muted)]',
                           )}
                         >
@@ -347,7 +347,7 @@ export function VlmAssistantModal({
                           className={cn(
                             'rounded px-1.5 py-0.5 font-mono',
                             segRes.mode === 'vlm'
-                              ? 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300'
+                              ? 'bg-sky-500/15 text-sky-600 dark:text-sky-300'
                               : 'bg-slate-500/15 text-[var(--fg-muted)]',
                           )}
                         >
@@ -366,7 +366,7 @@ export function VlmAssistantModal({
                       )}
                       {(segRes.segments ?? []).map((seg, i) => (
                         <div key={i} className="rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 py-1 text-[11px] flex justify-between gap-2">
-                          <span className="font-mono text-indigo-600 dark:text-indigo-400 shrink-0">[{seg.start}..{seg.end}]</span>
+                          <span className="font-mono text-sky-500 dark:text-sky-400 shrink-0">[{seg.start}..{seg.end}]</span>
                           <span className="truncate text-[var(--fg-primary)]">{seg.task}</span>
                         </div>
                       ))}

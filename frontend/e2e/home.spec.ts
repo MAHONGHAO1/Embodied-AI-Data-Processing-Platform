@@ -681,7 +681,7 @@ test('Studio v1.1 supports C-key subtask split, inline task relabel, dual-mode e
   await expect(page.getByText(/相机映射对齐/)).toBeVisible();
 });
 
-test('Studio v1.3 defaults to light 4-step guided pipeline with 17-rule board, smart scrubber & deliverable checklist', async ({ page }) => {
+test('Studio v2.6 defaults to dark 4-step guided pipeline with 23-rule board, smart scrubber & deliverable checklist', async ({ page }) => {
   await page.route('**/api/studio/health', (route) =>
     route.fulfill({
       json: {
@@ -781,7 +781,7 @@ test('Studio v1.3 defaults to light 4-step guided pipeline with 17-rule board, s
   });
 
   await page.goto('/');
-  await expect(page.locator('html')).not.toHaveClass(/dark/);
+  await expect(page.locator('html')).toHaveClass(/dark/);
   await page.getByRole('button', { name: /一键体验演示数据/ }).click();
 
   // Step 2: Health Overview with 3 dimensions + 17-rule board + histogram + Layer-4 insights

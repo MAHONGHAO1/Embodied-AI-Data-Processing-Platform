@@ -222,7 +222,7 @@ export function BatchPipelineModal({
         <DialogContent className="max-w-3xl max-h-[88vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-base">
-              <Layers className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+              <Layers className="h-4 w-4 text-sky-500 dark:text-sky-400" />
               <span>{t('多目录批处理队列 & 共享清洗模板', 'Batch Queue Pipeline & Shareable Templates')}</span>
             </DialogTitle>
             <DialogDescription className="sr-only">
@@ -289,7 +289,7 @@ export function BatchPipelineModal({
                     {t('2. 清洗规则与导出模板（支持团队导入/导出 JSON）', '2. Curation & Export Recipe Template')}
                   </span>
                   <div className="flex items-center gap-1.5">
-                    <label className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 py-1 text-[11px] cursor-pointer hover:border-indigo-400">
+                    <label className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 py-1 text-[11px] cursor-pointer hover:border-sky-400">
                       <Upload className="h-3 w-3" />
                       <span>{t('导入模板', 'Import JSON')}</span>
                       <input
@@ -327,7 +327,7 @@ export function BatchPipelineModal({
                             auto_clean: { ...template.auto_clean, [key]: e.target.checked },
                           })
                         }
-                        className="accent-indigo-600"
+                        className="accent-sky-500"
                       />
                       <span>{label}</span>
                     </label>
@@ -492,7 +492,7 @@ export function BatchPipelineModal({
                       <div className="flex items-center gap-2 min-w-0">
                         {it.status === 'done' && <CheckCircle2 className="h-3.5 w-3.5 text-[var(--ok)] shrink-0" />}
                         {it.status === 'failed' && <XCircle className="h-3.5 w-3.5 text-[var(--danger)] shrink-0" />}
-                        {it.status === 'running' && <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-500 shrink-0" />}
+                        {it.status === 'running' && <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-500 shrink-0" />}
                         <span className="font-medium truncate">{it.name}</span>
                       </div>
                       <div className="font-mono text-[11px] text-[var(--fg-muted)]">

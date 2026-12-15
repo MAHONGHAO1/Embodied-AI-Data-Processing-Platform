@@ -13,7 +13,7 @@ interface SmartVideoScrubberProps {
 }
 
 const SEG_BAR_COLORS = [
-  'bg-indigo-600/75 dark:bg-indigo-400/75',
+  'bg-sky-500/75 dark:bg-sky-400/75',
   'bg-teal-600/75 dark:bg-teal-400/75',
   'bg-slate-600/70 dark:bg-slate-400/70',
   'bg-amber-600/75 dark:bg-amber-400/75',
@@ -116,7 +116,7 @@ export function SmartVideoScrubber({
               left: pct(activeIn),
               width: `${Math.max(1, ((activeOut - activeIn) / maxFrame) * 100)}%`,
             }}
-            className="absolute inset-y-0 bg-indigo-600/70 dark:bg-indigo-400/70 transition-all"
+            className="absolute inset-y-0 bg-sky-500/70 dark:bg-sky-400/70 transition-all"
           />
         )}
 
@@ -197,8 +197,8 @@ export function SmartVideoScrubber({
         style={{ left: pct(currentFrame) }}
         className="pointer-events-none absolute top-0 bottom-0 z-20 -translate-x-1/2 flex flex-col items-center"
       >
-        <div className="h-2.5 w-2.5 -mt-0.5 rounded-full bg-indigo-700 ring-2 ring-white shadow-xs dark:bg-indigo-400 dark:ring-slate-900" />
-        <div className="w-0.5 flex-1 bg-indigo-700 dark:bg-indigo-400" />
+        <div className="h-2.5 w-2.5 -mt-0.5 rounded-full bg-sky-600 ring-2 ring-white shadow-xs dark:bg-sky-400 dark:ring-slate-900" />
+        <div className="w-0.5 flex-1 bg-sky-600 dark:bg-sky-400" />
       </div>
     </div>
   );

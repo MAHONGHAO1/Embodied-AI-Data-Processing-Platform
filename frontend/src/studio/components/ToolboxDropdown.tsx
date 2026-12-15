@@ -82,7 +82,7 @@ export function ToolboxDropdown({
 
   if (items.length === 0) return null;
 
-  const iconColor = accent === 'sky' ? 'text-sky-500 dark:text-sky-400' : 'text-indigo-600 dark:text-indigo-400';
+  const iconColor = accent === 'sky' ? 'text-sky-500 dark:text-sky-400' : 'text-sky-500 dark:text-sky-400';
 
   return (
     <div ref={rootRef} className="relative">

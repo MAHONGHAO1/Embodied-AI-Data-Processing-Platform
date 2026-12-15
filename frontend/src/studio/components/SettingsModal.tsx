@@ -339,7 +339,7 @@ export function SettingsModal({
           <DialogHeader className="border-b border-[var(--border-subtle)] px-5 py-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2 pr-6">
               <DialogTitle className="flex items-center gap-2 text-base">
-                <Zap className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+                <Zap className="h-4 w-4 text-sky-500 dark:text-sky-400" />
                 <span>{t('RoboData Studio 全局设置', 'RoboData Studio Settings')}</span>
               </DialogTitle>
               <DialogDescription className="sr-only">
@@ -353,7 +353,7 @@ export function SettingsModal({
                   className={cn(
                     'flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition-colors cursor-pointer',
                     tab === 'general'
-                      ? 'bg-indigo-600 text-white dark:bg-indigo-500'
+                      ? 'bg-sky-500 text-white dark:bg-sky-500'
                       : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]',
                   )}
                 >
@@ -367,7 +367,7 @@ export function SettingsModal({
                   className={cn(
                     'flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition-colors cursor-pointer',
                     tab === 'custom_rules'
-                      ? 'bg-indigo-600 text-white dark:bg-indigo-500'
+                      ? 'bg-sky-500 text-white dark:bg-sky-500'
                       : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]',
                   )}
                 >
@@ -381,7 +381,7 @@ export function SettingsModal({
                   className={cn(
                     'flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition-colors cursor-pointer',
                     tab === 'advanced'
-                      ? 'bg-indigo-600 text-white dark:bg-indigo-500'
+                      ? 'bg-sky-500 text-white dark:bg-sky-500'
                       : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]',
                   )}
                 >

@@ -86,7 +86,7 @@ export function StepExportAdvancedOptions({
                 'flex items-center gap-1.5 rounded-lg border px-3 py-2 text-left font-medium',
                 requiresPhysical ? 'opacity-45 cursor-not-allowed' : 'cursor-pointer',
                 !requiresPhysical && mode === 'logical'
-                  ? 'border-indigo-500 bg-indigo-50/70 text-indigo-800 dark:bg-indigo-500/15 dark:text-indigo-200'
+                  ? 'border-sky-500 bg-sky-50/70 text-sky-800 dark:bg-sky-500/15 dark:text-sky-200'
                   : 'border-[var(--border-subtle)] bg-[var(--bg-panel)]',
               )}
             >
@@ -100,7 +100,7 @@ export function StepExportAdvancedOptions({
               className={cn(
                 'flex items-center gap-1.5 rounded-lg border px-3 py-2 text-left font-medium cursor-pointer',
                 requiresPhysical || mode === 'physical'
-                  ? 'border-indigo-500 bg-indigo-50/70 text-indigo-800 dark:bg-indigo-500/15 dark:text-indigo-200'
+                  ? 'border-sky-500 bg-sky-50/70 text-sky-800 dark:bg-sky-500/15 dark:text-sky-200'
                   : 'border-[var(--border-subtle)] bg-[var(--bg-panel)]',
               )}
             >
@@ -125,7 +125,7 @@ export function StepExportAdvancedOptions({
                   <button
                     type="button"
                     onClick={onOpenSettingsClick}
-                    className="text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                    className="text-sky-500 dark:text-sky-400 hover:underline cursor-pointer"
                   >
                     {t('查看硬件自检 / 全局设置', 'Hardware check & global settings')}
                   </button>
@@ -147,7 +147,7 @@ export function StepExportAdvancedOptions({
                       className={cn(
                         'rounded-lg border px-2 py-1.5 text-center font-medium cursor-pointer text-[11px]',
                         active
-                          ? 'border-indigo-500 bg-indigo-50/70 text-indigo-800 dark:bg-indigo-500/15 dark:text-indigo-200'
+                          ? 'border-sky-500 bg-sky-50/70 text-sky-800 dark:bg-sky-500/15 dark:text-sky-200'
                           : 'border-[var(--border-subtle)] bg-[var(--bg-panel)]',
                       )}
                     >

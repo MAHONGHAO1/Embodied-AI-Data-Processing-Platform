@@ -53,7 +53,7 @@ export function InspectorRail({
   onDeepVisualScan,
 }: InspectorRailProps) {
   const { lang, t } = useI18n();
-  const [show3D, setShow3D] = useState(false);
+  const [show3D, setShow3D] = useState(true);
   const [scanningEp, setScanningEp] = useState<number | null>(null);
   const scanningVisual = scanningEp === episode.episode_index;
   const m = episode.metrics;
@@ -81,7 +81,7 @@ export function InspectorRail({
         : 'text-[var(--ok)]';
 
   return (
-    <aside className="flex h-full w-[300px] shrink-0 flex-col overflow-y-auto border-l border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3 space-y-4">
+    <aside className="flex h-full w-full flex-col overflow-y-auto bg-[var(--bg-panel)] p-2.5 space-y-3">
       {/* Optional 3D Trajectory & Depth Colormap Drawer */}
       {sessionId && (
         <div className="space-y-2">

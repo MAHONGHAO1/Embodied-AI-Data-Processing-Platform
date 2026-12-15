@@ -59,7 +59,7 @@ export function SettingsAdvancedTab({
                   className={cn(
                     'rounded-md border py-1.5 font-medium cursor-pointer text-[11px]',
                     draft.inspect_profile === item.id
-                      ? 'border-indigo-500 bg-indigo-50/70 text-indigo-800 dark:bg-indigo-500/20 dark:text-indigo-200'
+                      ? 'border-sky-500 bg-sky-50/70 text-sky-800 dark:bg-sky-500/20 dark:text-sky-200'
                       : 'border-[var(--border-subtle)] bg-[var(--bg-panel)]',
                   )}
                 >
@@ -98,7 +98,7 @@ export function SettingsAdvancedTab({
                   className={cn(
                     'rounded-md border py-1.5 font-mono text-[11px] cursor-pointer',
                     draft.video_preset === p
-                      ? 'border-indigo-500 bg-indigo-50/70 text-indigo-800 dark:bg-indigo-500/20 dark:text-indigo-200 font-semibold'
+                      ? 'border-sky-500 bg-sky-50/70 text-sky-800 dark:bg-sky-500/20 dark:text-sky-200 font-semibold'
                       : 'border-[var(--border-subtle)] bg-[var(--bg-panel)]',
                   )}
                 >
@@ -118,7 +118,7 @@ export function SettingsAdvancedTab({
               max={28}
               value={draft.video_crf}
               onChange={(e) => setDraft({ ...draft, video_crf: Number(e.target.value) })}
-              className="w-full accent-indigo-600"
+              className="w-full accent-sky-500"
             />
           </div>
         </div>
@@ -137,7 +137,7 @@ export function SettingsAdvancedTab({
             type="checkbox"
             checked={Boolean(draft.vlm_enabled)}
             onChange={(e) => setDraft({ ...draft, vlm_enabled: e.target.checked })}
-            className="accent-indigo-600 ml-3"
+            className="accent-sky-500 ml-3"
           />
         </label>
 

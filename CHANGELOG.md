@@ -1,5 +1,15 @@
 # 变更记录
 
+## v2.6.0（2026-12-16）· 统一旗舰暗黑工作站 UI、可拖拽三栏 Pro 工作台与 Three.js WebGL2 3D 空间轨迹
+
+- **全栈设计体系升级（对齐 Rerun.io `re_ui` + Foxglove Studio + Linear）**：
+  - 全站切换至默认 Obsidian 暗黑工作站色板（`#0b0d10` 画布、`#111419` 面板、1px 细线边框与 `#38bdf8` 电光青强调色，一键仍可切回浅色主题），与上游采集端 `RoboCollect Station v0.4.0` 共享同一套视觉语法；
+  - 保留 4 步向导（导入对齐 → 体检洗片 → 标注切段 → 终检导出）作为新手默认首屏入口，并修复 Tailwind v4 类控暗黑模式在状态标签与健康矩阵上的对比度细节。
+- **Pro 专业工作台可拖拽三栏停靠（`react-resizable-panels`）与 Three.js WebGL2 交互式 3D 轨迹**：
+  - 专业模式升级为可自由拖动宽度的三栏停靠工作台（左轨迹列表 / 中多摄视频与 uPlot 波形 / 右检查器）；
+  - 原 2D Canvas 伪 3D 轨迹全面升级为真正的 **Three.js WebGL2 交互式 3D 空间轨迹**（支持 OrbitControls 拖拽旋转/滚轮缩放、感知色带渐变、实时联动视频播放头与落地投影线、以及**可点击高亮的绯红异常球体**一键跳转到突变帧），并在检查器中默认展开；
+  - 新增跨平台 CI 路径与固定单摄样本修复（修复非 Windows 上 `W:\` 映射盘路径校验与 `fetch-sample` 单摄清单校验）。
+
 ## v2.5.0（2026-12-15）· 官方 MCP Server（`robodata[mcp]` / `robodata mcp`）
 
 - **新增官方 MCP Server 可选扩展（`pip install "robodata-workbench[mcp]"` / `[all]`，核心 CLI 保持零侵入）**：

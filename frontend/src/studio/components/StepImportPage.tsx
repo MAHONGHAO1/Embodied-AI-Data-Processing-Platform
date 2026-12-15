@@ -116,7 +116,7 @@ export function StepImportPage({
                 className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 py-0.5 text-[11px] font-medium text-[var(--fg-secondary)]"
                 title={t('源文件夹 100% 只读，任何清洗与导出都不会修改原文件', 'Source directory is 100% read-only; originals are never modified')}
               >
-                <ShieldCheck className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+                <ShieldCheck className="h-3.5 w-3.5 text-sky-500 dark:text-sky-400" />
                 <span>{t('原文件只读', 'Read-Only Source')}</span>
               </span>
             </div>
@@ -124,7 +124,7 @@ export function StepImportPage({
             {session && (
               <Button variant="outline" size="md" onClick={onContinueCurrent} className="gap-1.5">
                 <span className="max-w-[180px] truncate">{formatSessionLabel(session, lang)}</span>
-                <ArrowRight className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+                <ArrowRight className="h-3.5 w-3.5 text-sky-500 dark:text-sky-400" />
               </Button>
             )}
           </div>
@@ -143,7 +143,7 @@ export function StepImportPage({
           {loading && openProg && openProg.active && openProg.total > 0 && (
             <div
               role="status"
-              className="rounded-xl border border-indigo-200 bg-indigo-50/75 px-4 py-3 text-xs text-indigo-900 dark:border-indigo-500/35 dark:bg-indigo-500/10 dark:text-indigo-200 space-y-1.5"
+              className="rounded-xl border border-sky-200 bg-sky-50/75 px-4 py-3 text-xs text-sky-900 dark:border-sky-500/35 dark:bg-sky-500/10 dark:text-sky-200 space-y-1.5"
             >
               <div className="flex items-center justify-between gap-2 font-medium">
                 <div className="flex items-center gap-2 min-w-0">
@@ -166,9 +166,9 @@ export function StepImportPage({
                   {Math.min(100, Math.round((openProg.completed / Math.max(1, openProg.total)) * 100))}%
                 </span>
               </div>
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-indigo-200/80 dark:bg-indigo-950">
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-sky-200/80 dark:bg-sky-950">
                 <div
-                  className="h-full rounded-full bg-indigo-700 dark:bg-indigo-400 transition-all duration-200"
+                  className="h-full rounded-full bg-sky-600 dark:bg-sky-400 transition-all duration-200"
                   style={{
                     width: `${Math.min(100, Math.max(4, Math.round((openProg.completed / Math.max(1, openProg.total)) * 100)))}%`,
                   }}
@@ -183,7 +183,7 @@ export function StepImportPage({
             <div className="lg:col-span-7 flex flex-col justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-5 shadow-2xs">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5">
-                  <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
+                  <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-sky-50 text-sky-600 dark:bg-sky-500/15 dark:text-sky-300">
                     <FolderOpen className="h-4 w-4" />
                   </span>
                   <h2 className="text-base font-bold text-[var(--fg-primary)]">{t('本地数据集', 'Local Dataset')}</h2>
@@ -228,7 +228,7 @@ export function StepImportPage({
                     className="h-10 shrink-0 px-3 text-sm"
                     title={browseEnabled ? t('打开目录选择窗口', 'Open directory picker') : t('远程监听默认关闭目录浏览', 'Directory browsing disabled in remote mode')}
                   >
-                    <FolderOpen className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+                    <FolderOpen className="h-4 w-4 text-sky-500 dark:text-sky-400" />
                     <span>{t('浏览…', 'Browse…')}</span>
                   </Button>
                   <Button
@@ -286,11 +286,11 @@ export function StepImportPage({
             </div>
 
             {/* Real Open-Source SO-101 Demo Card */}
-            <div className="lg:col-span-5 flex flex-col justify-between rounded-xl border border-indigo-200/80 bg-[var(--bg-panel)] p-5 shadow-2xs dark:border-indigo-500/30">
+            <div className="lg:col-span-5 flex flex-col justify-between rounded-xl border border-sky-200/80 bg-[var(--bg-panel)] p-5 shadow-2xs dark:border-sky-500/30">
               <div className="space-y-4">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5">
-                    <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-700 text-white dark:bg-indigo-500">
+                    <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-sky-600 text-white dark:bg-sky-500">
                       <Sparkles className="h-4 w-4" />
                     </span>
                     <h2 className="text-base font-bold text-[var(--fg-primary)]">{t('开源真机演示集', 'Built-in Real Demo')}</h2>
@@ -305,7 +305,7 @@ export function StepImportPage({
                   </div>
                   <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-2 text-center">
                     <div className="flex items-center justify-center gap-1 text-base font-bold text-[var(--fg-primary)]">
-                      <Video className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+                      <Video className="h-3.5 w-3.5 text-sky-500 dark:text-sky-400" />
                       <span>2</span>
                     </div>
                     <div className="text-[11px] text-[var(--fg-muted)]">{t('路 4:3', 'Cams 4:3')}</div>
@@ -341,11 +341,11 @@ export function StepImportPage({
             <button
               type="button"
               onClick={onOpenMergeClick}
-              className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-4 py-3 text-left transition-colors hover:border-indigo-300 dark:hover:border-indigo-500/40 cursor-pointer"
+              className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-4 py-3 text-left transition-colors hover:border-sky-300 dark:hover:border-sky-500/40 cursor-pointer"
               title={t('将多个批次的 LeRobot 数据集合并为一套', 'Safely merge multiple LeRobot dataset batches')}
             >
               <div className="flex items-center gap-2.5">
-                <FolderGit2 className="h-4 w-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                <FolderGit2 className="h-4 w-4 text-sky-500 dark:text-sky-400 shrink-0" />
                 <span className="text-sm font-semibold text-[var(--fg-primary)]">{t('合并多批次数据', 'Merge Multiple Batches')}</span>
               </div>
               <ArrowRight className="h-4 w-4 text-[var(--fg-muted)] shrink-0" />
@@ -360,7 +360,7 @@ export function StepImportPage({
                   title={t('直接在线拉取 HuggingFace 数据集', 'Fetch dataset directly from HuggingFace Hub')}
                 >
                   <div className="flex items-center gap-2.5">
-                    <CloudDownload className="h-4 w-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                    <CloudDownload className="h-4 w-4 text-sky-500 dark:text-sky-400 shrink-0" />
                     <span className="text-sm font-semibold text-[var(--fg-primary)]">{t('HuggingFace 在线拉取', 'Open from HuggingFace Hub')}</span>
                   </div>
                   <ArrowRight className="h-4 w-4 text-[var(--fg-muted)] shrink-0" />
@@ -422,7 +422,7 @@ export function StepImportPage({
                         onOpenDataset({ kind: 'local', path: item.target });
                       }
                     }}
-                    className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-left transition-colors hover:border-indigo-300 hover:bg-[var(--bg-panel)] dark:hover:border-indigo-500/40 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-left transition-colors hover:border-sky-300 hover:bg-[var(--bg-panel)] dark:hover:border-sky-500/40 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <span className="truncate text-xs font-medium text-[var(--fg-primary)]">{item.label}</span>
                     <div className="flex shrink-0 items-center gap-1">

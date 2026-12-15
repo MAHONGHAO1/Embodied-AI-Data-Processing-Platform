@@ -1,10 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { Box, Eye, RotateCcw } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { studioApi } from '../api';
 import { useI18n } from '../i18n';
 import type { Trajectory3DResponse } from '../types';
 import { LatestFrameImage } from './LatestFrameImage';
+import {
+  buildTrajectorySceneRig,
+  syncTrajectoryPlayhead,
+  type TrajectorySceneRig,
+} from './trajectory3dScene';
 
 interface SpatialTrajectory3DProps {
   sessionId: string;
@@ -22,12 +29,15 @@ export function SpatialTrajectory3D({
   onJumpToFrame,
 }: SpatialTrajectory3DProps) {
   const { t } = useI18n();
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const controlsRef = useRef<{ cam: THREE.PerspectiveCamera; ctrl: OrbitControls } | null>(null);
+  const rigRef = useRef<TrajectorySceneRig | null>(null);
+  const onJumpRef = useRef(onJumpToFrame);
+  onJumpRef.current = onJumpToFrame;
+
   const [source, setSource] = useState<'state' | 'action'>('state');
   const [data, setData] = useState<Trajectory3DResponse | null>(null);
-  const [yaw, setYaw] = useState(0.65);
-  const [pitch, setPitch] = useState(0.45);
-  const [zoom, setZoom] = useState(1.0);
+  const [webglReady, setWebglReady] = useState(true);
   const [depthCam, setDepthCam] = useState<string>('');
   const [colormap, setColormap] = useState<'turbo' | 'inferno'>('turbo');
   const [throttledFrame, setThrottledFrame] = useState<number>(currentFrame);
@@ -36,7 +46,6 @@ export function SpatialTrajectory3D({
   const [trajError, setTrajError] = useState<string>('');
   const [depthError, setDepthError] = useState<boolean>(false);
 
-  // Synchronously align depth frame & clear stale error on context switch before child LatestFrameImage mounts
   if (prevDepthContextKey !== depthContextKey) {
     setPrevDepthContextKey(depthContextKey);
     setDepthError(false);
@@ -44,28 +53,15 @@ export function SpatialTrajectory3D({
   }
 
   const lastDepthTickRef = useRef<number>(0);
-  const dragRef = useRef<{ x: number; y: number; yaw: number; pitch: number } | null>(null);
-  const backdropRef = useRef<{
-    canvas: HTMLCanvasElement;
-    projected: Array<[number, number, number]>;
-    w: number;
-    h: number;
-  } | null>(null);
 
   useEffect(() => {
-    if (depthCam && !cameras.includes(depthCam)) {
-      setDepthCam('');
-    }
+    if (depthCam && !cameras.includes(depthCam)) setDepthCam('');
   }, [cameras, depthCam]);
 
-  // Reset throttle timestamp whenever depth stream context changes
   useEffect(() => {
-    if (depthCam) {
-      lastDepthTickRef.current = Date.now();
-    }
+    if (depthCam) lastDepthTickRef.current = Date.now();
   }, [depthContextKey, depthCam]);
 
-  // Throttle depth colormap requests to ~6-7 fps during playback to avoid connection/thread starvation
   useEffect(() => {
     if (!depthCam) return;
     const now = Date.now();
@@ -81,18 +77,6 @@ export function SpatialTrajectory3D({
     }, 150 - elapsed);
     return () => window.clearTimeout(timer);
   }, [currentFrame, depthCam]);
-
-  // Non-passive native wheel listener so zoom blocks InspectorRail scrolling cleanly
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const onWheel = (e: WheelEvent) => {
-      e.preventDefault();
-      setZoom((z) => Math.max(0.5, Math.min(2.4, z * (e.deltaY > 0 ? 0.92 : 1.08))));
-    };
-    canvas.addEventListener('wheel', onWheel, { passive: false });
-    return () => canvas.removeEventListener('wheel', onWheel);
-  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -113,145 +97,117 @@ export function SpatialTrajectory3D({
     };
   }, [sessionId, episodeIndex, source, t]);
 
-  // Pre-render static 3D axes + trajectory polyline into an offscreen canvas only when view/data changes
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas || typeof document === 'undefined') return;
-    const dpr = typeof window !== 'undefined' ? Math.min(2, window.devicePixelRatio || 1) : 1;
-    const w = canvas.clientWidth || 260;
-    const h = canvas.clientHeight || 190;
-    const off = document.createElement('canvas');
-    off.width = Math.round(w * dpr);
-    off.height = Math.round(h * dpr);
-    const ctx = off.getContext('2d');
-    if (!ctx) return;
-
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = '#0b1220';
-    ctx.fillRect(0, 0, w, h);
-
-    if (!data || data.points.length === 0) {
-      ctx.fillStyle = '#94a3b8';
-      ctx.font = '11px sans-serif';
-      ctx.fillText(trajError || t('暂无 3D 轨迹点', 'No 3D trajectory points'), 14, h * 0.5);
-      backdropRef.current = { canvas: off, projected: [], w, h };
+    const el = hostRef.current;
+    if (!el) return;
+    const probe = document.createElement('canvas');
+    const glProbe = probe.getContext?.('webgl2') || probe.getContext?.('webgl');
+    if (!glProbe || typeof (glProbe as WebGLRenderingContext).getExtension !== 'function') {
+      setWebglReady(false);
       return;
     }
-
-    const cy = Math.cos(yaw);
-    const sy = Math.sin(yaw);
-    const cp = Math.cos(pitch);
-    const sp = Math.sin(pitch);
-    const scale = Math.min(w, h) * 0.38 * zoom;
-
-    const project = (pt: [number, number, number]): [number, number, number] => {
-      const x1 = pt[0] * cy - pt[2] * sy;
-      const z1 = pt[0] * sy + pt[2] * cy;
-      const y2 = pt[1] * cp - z1 * sp;
-      const z2 = pt[1] * sp + z1 * cp;
-      const persp = 3.2 / Math.max(1.2, 3.2 - z2 * 0.6);
-      return [w * 0.5 + x1 * scale * persp, h * 0.52 - y2 * scale * persp, z2];
-    };
-
-    const origin = project([0, 0, 0]);
-    const axes: Array<[[number, number, number], string, string]> = [
-      [[0.9, 0, 0], '#f87171', 'X'],
-      [[0, 0.9, 0], '#4ade80', 'Y'],
-      [[0, 0, 0.9], '#60a5fa', 'Z'],
-    ];
-    ctx.lineWidth = 1;
-    ctx.font = '10px ui-monospace, monospace';
-    for (const [vec, color, label] of axes) {
-      const end = project(vec);
-      ctx.strokeStyle = color + '77';
-      ctx.beginPath();
-      ctx.moveTo(origin[0], origin[1]);
-      ctx.lineTo(end[0], end[1]);
-      ctx.stroke();
-      ctx.fillStyle = color;
-      ctx.fillText(label, end[0] + 2, end[1] - 2);
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'high-performance' });
+    } catch {
+      setWebglReady(false);
+      return;
     }
+    setWebglReady(true);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setClearColor(0x080a0d, 1);
+    el.innerHTML = '';
+    el.appendChild(renderer.domElement);
+    renderer.domElement.style.width = '100%';
+    renderer.domElement.style.height = '100%';
+    renderer.domElement.style.display = 'block';
 
-    const projected = data.points.map(project);
-    const grip = data.gripper;
-    ctx.lineWidth = 2;
-    for (let i = 1; i < projected.length; i++) {
-      const g = grip[i] ?? 0.5;
-      const r = Math.round(56 + g * 195);
-      const gr = Math.round(189 - g * 60);
-      const b = Math.round(248 - g * 200);
-      ctx.strokeStyle = `rgb(${r},${gr},${b})`;
-      ctx.beginPath();
-      ctx.moveTo(projected[i - 1][0], projected[i - 1][1]);
-      ctx.lineTo(projected[i][0], projected[i][1]);
-      ctx.stroke();
-    }
+    const scene = new THREE.Scene();
+    const cam = new THREE.PerspectiveCamera(44, 1.35, 0.02, 30);
+    cam.position.set(1.65, 1.35, 1.85);
+    const controls = new OrbitControls(cam, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.08;
+    controls.target.set(0, 0, 0);
+    controls.update();
+    controlsRef.current = { cam, ctrl: controls };
 
-    const jumpSet = new Set(data.jump_frames);
-    ctx.fillStyle = '#ef4444';
-    for (let i = 0; i < data.frame_indices.length; i++) {
-      if (jumpSet.has(data.frame_indices[i])) {
-        const [px, py] = projected[i];
-        ctx.beginPath();
-        ctx.arc(px, py, 3.2, 0, Math.PI * 2);
-        ctx.fill();
+    scene.add(new THREE.AmbientLight(0xdbeafe, 0.9));
+    const dirLight = new THREE.DirectionalLight(0xffffff, 1.1);
+    dirLight.position.set(2, 3, 2);
+    scene.add(dirLight);
+
+    const rig = buildTrajectorySceneRig(data);
+    scene.add(rig.group);
+    rigRef.current = rig;
+
+    const raycaster = new THREE.Raycaster();
+    const onPointerClick = (ev: MouseEvent) => {
+      if (rig.anomalyMeshes.length === 0 || !onJumpRef.current) return;
+      const rect = renderer.domElement.getBoundingClientRect();
+      const ndc = new THREE.Vector2(
+        ((ev.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1,
+        -((ev.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1,
+      );
+      raycaster.setFromCamera(ndc, cam);
+      const hits = raycaster.intersectObjects(rig.anomalyMeshes, false);
+      if (hits.length > 0) {
+        const fIdx = hits[0].object.userData.frameIndex as number | undefined;
+        if (typeof fIdx === 'number') onJumpRef.current(fIdx);
       }
-    }
+    };
+    renderer.domElement.addEventListener('click', onPointerClick);
 
-    backdropRef.current = { canvas: off, projected, w, h };
-  }, [data, yaw, pitch, zoom, trajError, t]);
+    const resize = () => {
+      const w = Math.max(200, el.clientWidth);
+      const h = Math.max(170, el.clientHeight);
+      cam.aspect = w / h;
+      cam.updateProjectionMatrix();
+      renderer.setSize(w, h, false);
+    };
+    resize();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(resize) : null;
+    ro?.observe(el);
 
-  // Fast O(log N) playhead overlay blit on every currentFrame tick (avoids O(N) trig/stroke redraws)
+    let rafId = 0;
+    const loop = () => {
+      controls.update();
+      renderer.render(scene, cam);
+      rafId = window.requestAnimationFrame(loop);
+    };
+    rafId = window.requestAnimationFrame(loop);
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      ro?.disconnect();
+      renderer.domElement.removeEventListener('click', onPointerClick);
+      controls.dispose();
+      renderer.dispose();
+      controlsRef.current = null;
+      rigRef.current = null;
+    };
+  }, [data]);
+
   useEffect(() => {
-    const canvas = canvasRef.current;
-    const cached = backdropRef.current;
-    if (!canvas || !cached) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+    if (rigRef.current) syncTrajectoryPlayhead(rigRef.current, data, currentFrame);
+  }, [data, currentFrame]);
 
-    const dpr = typeof window !== 'undefined' ? Math.min(2, window.devicePixelRatio || 1) : 1;
-    const { w, h, projected } = cached;
-    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
-      canvas.width = Math.round(w * dpr);
-      canvas.height = Math.round(h * dpr);
-    }
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.drawImage(cached.canvas, 0, 0, w, h);
-
-    if (!data || projected.length === 0 || data.frame_indices.length === 0) return;
-
-    const indices = data.frame_indices;
-    const maxIdx = Math.min(indices.length, projected.length) - 1;
-    let lo = 0;
-    let hi = maxIdx;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (indices[mid] < currentFrame) lo = mid + 1;
-      else hi = mid;
-    }
-    let nearestIdx = lo;
-    if (lo > 0 && Math.abs(indices[lo - 1] - currentFrame) < Math.abs(indices[lo] - currentFrame)) {
-      nearestIdx = lo - 1;
-    }
-    const [hx, hy] = projected[Math.min(nearestIdx, projected.length - 1)];
-    ctx.fillStyle = '#22d3ee';
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 1.8;
-    ctx.beginPath();
-    ctx.arc(hx, hy, 5.2, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-  }, [data, yaw, pitch, zoom, currentFrame, trajError, t]);
+  const safePts = Array.isArray(data?.points) ? data.points : [];
+  const safeJumps = Array.isArray(data?.jump_frames) ? data.jump_frames : [];
+  const safeMode = typeof data?.mode === 'string' && data.mode ? data.mode.toUpperCase() : 'PCA';
 
   return (
-    <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-2.5 space-y-2 text-xs">
+    <div
+      data-testid="spatial-trajectory-3d"
+      className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-2 space-y-2 text-xs"
+    >
       <div className="flex items-center justify-between gap-1.5">
         <div className="flex items-center gap-1.5 font-semibold text-[var(--fg-primary)]">
           <Box className="h-3.5 w-3.5 text-sky-400" />
           <span>{t('3D 空间轨迹', '3D Trajectory')}</span>
-          {data && (
+          {data && data.mode && (
             <span className="rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] text-sky-400">
-              {data.mode.toUpperCase()}
+              {safeMode}
             </span>
           )}
         </div>
@@ -259,7 +215,7 @@ export function SpatialTrajectory3D({
           <button
             type="button"
             onClick={() => setSource((s) => (s === 'state' ? 'action' : 'state'))}
-            className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5 font-mono text-[10px] hover:border-sky-400 cursor-pointer"
+            className="rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 font-mono text-[10px] hover:border-sky-400 cursor-pointer"
           >
             {source}
           </button>
@@ -268,9 +224,11 @@ export function SpatialTrajectory3D({
             variant="ghost"
             size="xs"
             onClick={() => {
-              setYaw(0.65);
-              setPitch(0.45);
-              setZoom(1.0);
+              if (controlsRef.current) {
+                controlsRef.current.cam.position.set(1.65, 1.35, 1.85);
+                controlsRef.current.ctrl.target.set(0, 0, 0);
+                controlsRef.current.ctrl.update();
+              }
             }}
             title={t('重置视角', 'Reset 3D view')}
           >
@@ -279,47 +237,36 @@ export function SpatialTrajectory3D({
         </div>
       </div>
 
-      <canvas
-        ref={canvasRef}
-        className="h-[180px] w-full rounded-md border border-[var(--border-subtle)] cursor-grab active:cursor-grabbing"
-        onPointerDown={(e) => {
-          dragRef.current = { x: e.clientX, y: e.clientY, yaw, pitch };
-          (e.currentTarget as HTMLCanvasElement).setPointerCapture(e.pointerId);
-        }}
-        onPointerMove={(e) => {
-          if (!dragRef.current) return;
-          const dx = e.clientX - dragRef.current.x;
-          const dy = e.clientY - dragRef.current.y;
-          setYaw(dragRef.current.yaw + dx * 0.01);
-          setPitch(Math.max(-1.4, Math.min(1.4, dragRef.current.pitch + dy * 0.01)));
-        }}
-        onPointerUp={() => {
-          dragRef.current = null;
-        }}
-        onPointerCancel={() => {
-          dragRef.current = null;
-        }}
-      />
+      <div className="relative h-[200px] w-full rounded border border-[var(--border-subtle)] overflow-hidden bg-[#080a0d]">
+        <div ref={hostRef} className="h-full w-full cursor-grab active:cursor-grabbing" />
+        {(!webglReady || safePts.length === 0) && (
+          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-3 text-center font-mono text-[11px] text-slate-400">
+            <span>
+              {trajError ||
+                (safePts.length ? `3D ${safeMode} (${safePts.length} pts)` : t('暂无 3D 轨迹点', 'No 3D trajectory points'))}
+            </span>
+          </div>
+        )}
+      </div>
 
       <div className="flex items-center justify-between text-[10px] text-[var(--fg-muted)]">
-        <span>{t('拖拽旋转 · 滚轮缩放 · 蓝→橙=夹爪开合', 'Drag orbit · Wheel zoom · Blue→Orange=Gripper')}</span>
-        {data && data.jump_frames.length > 0 && onJumpToFrame && (
+        <span>{t('拖拽旋转 · 滚轮缩放 · 点击红球跳异常帧', 'Orbit · Zoom · Click red pin to jump')}</span>
+        {safeJumps.length > 0 && onJumpToFrame && (
           <button
             type="button"
-            onClick={() => onJumpToFrame(data.jump_frames[0])}
-            className="text-[var(--danger)] hover:underline cursor-pointer"
+            onClick={() => onJumpToFrame(safeJumps[0])}
+            className="font-mono text-[var(--danger)] hover:underline cursor-pointer"
           >
-            {t(`跳至跳变帧 #${data.jump_frames[0]}`, `Jump #${data.jump_frames[0]}`)}
+            {t(`跳至跳变帧 #${safeJumps[0]}`, `Jump #${safeJumps[0]}`)}
           </button>
         )}
       </div>
 
-      {/* Optional Depth / Grayscale Pseudo-Color LUT Preview */}
       {cameras.length > 0 && (
         <div className="border-t border-[var(--border-subtle)] pt-2 space-y-1.5">
           <div className="flex items-center justify-between gap-1.5">
             <span className="inline-flex items-center gap-1 text-[11px] text-[var(--fg-secondary)]">
-              <Eye className="h-3 w-3 text-indigo-400" />
+              <Eye className="h-3 w-3 text-sky-400" />
               <span>{t('伪彩透视 (Turbo/Inferno)', 'Depth Colormap')}</span>
             </span>
             <div className="flex items-center gap-1">
@@ -346,8 +293,8 @@ export function SpatialTrajectory3D({
               )}
             </div>
           </div>
-          {depthCam && (
-            depthError ? (
+          {depthCam &&
+            (depthError ? (
               <div className="rounded border border-[var(--danger)]/35 bg-[var(--danger-soft)] px-2.5 py-2 text-[11px] text-[var(--danger)]">
                 {t('伪彩深度帧渲染失败，该相机流可能缺失或无法解码', 'Failed to render colormap frame for this camera')}
               </div>
@@ -359,8 +306,7 @@ export function SpatialTrajectory3D({
                 onErrorUrl={() => setDepthError(true)}
                 className="w-full rounded border border-[var(--border-subtle)] object-contain max-h-36 bg-black"
               />
-            )
-          )}
+            ))}
         </div>
       )}
     </div>

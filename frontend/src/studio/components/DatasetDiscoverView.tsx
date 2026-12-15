@@ -91,13 +91,13 @@ export function DatasetDiscoverView({
         className={cn(
           'flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors',
           allowed ? 'cursor-pointer hover:bg-[var(--bg-elevated)]' : 'cursor-not-allowed opacity-55',
-          checked && 'bg-indigo-500/10 ring-1 ring-inset ring-indigo-500/35',
+          checked && 'bg-sky-500/10 ring-1 ring-inset ring-sky-500/35',
         )}
       >
         <div className="flex min-w-0 flex-1 items-center gap-2">
           {multiSelect ? (
             checked ? (
-              <CheckSquare className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
+              <CheckSquare className="h-3.5 w-3.5 shrink-0 text-sky-500" />
             ) : (
               <Square className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
             )
@@ -174,7 +174,7 @@ export function DatasetDiscoverView({
           className={cn(
             'rounded-md border px-2 py-0.5 text-[11px] transition-colors cursor-pointer',
             formatFilter === 'all'
-              ? 'border-indigo-500/60 bg-indigo-500/15 font-medium text-[var(--fg-primary)]'
+              ? 'border-sky-500/60 bg-sky-500/15 font-medium text-[var(--fg-primary)]'
               : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--fg-muted)] hover:text-[var(--fg-primary)]',
           )}
         >
@@ -191,7 +191,7 @@ export function DatasetDiscoverView({
               className={cn(
                 'rounded-md border px-2 py-0.5 text-[11px] transition-colors cursor-pointer',
                 formatFilter === fmt
-                  ? 'border-indigo-500/60 bg-indigo-500/15 font-medium text-[var(--fg-primary)]'
+                  ? 'border-sky-500/60 bg-sky-500/15 font-medium text-[var(--fg-primary)]'
                   : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--fg-muted)] hover:text-[var(--fg-primary)]',
               )}
             >

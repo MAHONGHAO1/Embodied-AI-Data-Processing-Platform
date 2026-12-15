@@ -15,9 +15,9 @@ describe('RoboData Studio Core Pipeline & Bilingual UX', () => {
     stubDefaultStudioFetch(mockSession);
   });
 
-  it('defaults to light Simple 4-step pipeline: opens demo, auto-cleans, reviews video, skips annotate, and exports with report/reopen', async () => {
+  it('defaults to dark Simple 4-step pipeline: opens demo, auto-cleans, reviews video, skips annotate, and exports with report/reopen', async () => {
     render(<App />);
-    expect(document.documentElement.classList.contains('dark')).toBe(false);
+    expect(document.documentElement.classList.contains('dark')).toBe(true);
 
     fireEvent.click(await screen.findByRole('button', { name: /一键体验演示数据/ }));
 
@@ -79,14 +79,14 @@ describe('RoboData Studio Core Pipeline & Bilingual UX', () => {
     expect(screen.getByText('/tmp/exports/clean_v3')).toBeInTheDocument();
   });
 
-  it('switches light and dark themes cleanly (defaults to light)', async () => {
+  it('switches dark and light themes cleanly (defaults to dark)', async () => {
     render(<App />);
     const themeBtn = await screen.findByRole('button', { name: '切换主题' });
-    expect(document.documentElement.classList.contains('dark')).toBe(false);
-    fireEvent.click(themeBtn);
     expect(document.documentElement.classList.contains('dark')).toBe(true);
     fireEvent.click(themeBtn);
     expect(document.documentElement.classList.contains('dark')).toBe(false);
+    fireEvent.click(themeBtn);
+    expect(document.documentElement.classList.contains('dark')).toBe(true);
   });
 
   it('opens 3-second MappingModal when opening custom HDF5/MCAP and renders lazy frame stream', async () => {

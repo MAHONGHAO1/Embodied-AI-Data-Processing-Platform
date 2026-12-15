@@ -11,14 +11,14 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![互动展示页](https://img.shields.io/badge/interactive-mahonghao1.github.io%2Frobodata-c43c1c.svg)](https://mahonghao1.github.io/robodata/)
 
-这是我被机器人遥操数据坑多了以后写的一个本地开源工具（当前版本 **`v2.5.0`**）。
+这是我被机器人遥操数据坑多了以后写的一个本地开源工具（当前版本 **`v2.6.0`**）。
 
 平时录完几百条真机轨迹，最怕里面偷偷混着几条相机冻帧、镜头糊片、传感器突然抽一下、状态和动作对不齐、或者开头结尾几十秒没动弹的废片；也怕把不同天采的 LeRobot 数据合到一起，一进训练就报时间戳错误。
 
 RoboData 跑在你自己电脑上，**默认只读、绝不动源文件**——先把有毛病的轨迹顶到最前面，能修好的按物理规矩尽量救回来，顺手多机位 4×/5× 回放、掐头去尾、零拷贝导出干净训练集。不想装软件，也可以先去 [互动展示页](https://mahonghao1.github.io/robodata/) 直接点波形体验。
 
-![RoboData Studio 15 秒实操演示](docs/assets/robodata-studio-demo.gif)
-*15 秒实录：只读秒开目录 → 23 项体检把坏片排最前面 → 修毛刺并叠出前后波形对比 → 硬链接零拷贝导出。*
+![RoboData Studio v2.6.0 暗黑工作站与 3D 轨迹实操演示](docs/assets/robodata-studio-demo.gif)
+*12 秒实录：暗黑工作站 4 步向导秒开真机 SO-101 样本 → 23 项体检置顶坏片 → 一键切换可拖拽三栏 Pro 工作台 → Three.js WebGL2 3D 空间轨迹点击绯红异常球体直跳 `#101` 飞点帧 → 多摄波形联动回放并采纳裁剪。*
 
 ![3D 双臂 ALOHA 同场景 2×2 闭环对比（v2.4.4 保留位姿 #1034）](docs/assets/aloha-3d-2x2-v244.gif)
 *同一个保留场景（`#1034`，官方 `ACTPolicy` 2 万步）四组同台对比：上面两格，脏数据硬训和「旧版 17 规则」都没把方块交接过去（`r=1` 失败）；下面两格，RoboData `v2.4.4` 零标注自动洗完的模型和全纯净上限一样，稳稳完成了双臂交接（`r=4`）。*
@@ -88,7 +88,7 @@ robodata merge ./day1_am ./day2_pm -o ./merged_v3 \
 
 ---
 
-## 二、现在版本（`v2.4.4`）到底能帮你干什么？
+## 二、现在版本（`v2.6.0`）到底能帮你干什么？
 
 不堆大词，按你平时打开数据到导出的顺序讲清 5 件实事：
 
@@ -101,7 +101,7 @@ robodata merge ./day1_am ./day2_pm -o ./merged_v3 \
    - 同类轨迹比对（k-NN 近邻）会把疑似抓空、中途放弃、末尾疯狂重抓的轨迹顶到最前面——**只置顶让你花 2 秒拍板，绝不偷偷帮你删。**
 3. **可逆修片 + 波形叠图对比 + 团队轻量接力**
    - 所有裁剪和修复只记在几 KB 的 `recipe.json` 里，原文件一字节不动。修单帧毛刺会先看通道语义：四元数走半球对齐 SLERP、欧拉角走最短弧防卷绕、开关型夹爪绝不瞎插出“半开合 `0.5`”，曲线上能一键叠出修前修后对比。
-   - 支持一键控制滞后对齐、几何保真平滑、4×/5× 不卡顿双摄回放、轻量 3D 轨迹和可选 VLM 视觉助手（不填任何 API Key 断网照常用）。
+   - 支持一键控制滞后对齐、几何保真平滑、4×/5× 不卡顿双摄回放、可拖拽三栏 Pro 工作台 + **Three.js WebGL2 交互式 3D 空间轨迹**（支持拖拽旋转、落地投影与点击绯红异常球体直跳突变帧）、可选 VLM 视觉助手（不填任何 API Key 断网照常用），并与上游开源采集工作台 **[RoboCollect Station v0.4.0](https://github.com/MAHONGHAO1/RoboCollect-Station)** 共享统一暗黑视觉体系与双 MCP 串联。
    - 顶栏点一下就能把当前筛选进度保存下来微信发给同事，或者存到数据盘旁边拔硬盘换电脑接着标；两份进度撞车时会弹出二选一保护，防止手滑覆盖。
 4. **硬链接 `0.2 s` 导出 + 绕开 LeRobot 合并时间戳报错**
    - 逻辑硬链接导出 LeRobot v3.0 约 `0.2 s` 出盘（就算应用了 Lag 对齐或平滑重写了 Parquet，视频依然保持硬链接零拷贝）。
@@ -167,11 +167,11 @@ robodata merge ./day1_am ./day2_pm -o ./merged_v3 \
 
 ## 四、打开软件实际长这样
 
-**1. 体检总览看板 — 23 项实时规则、多模态动作冲突与 8×8 工作空间覆盖热力图**
-![RoboData 四维体检总览看板](docs/assets/studio-v220-overview.png)
+**1. 4 步向导体检总览（默认入口）— 暗黑工作站视觉、23 项实时规则、多模态动作冲突与 8×8 工作空间覆盖**
+![RoboData v2.6.0 四维体检总览看板](docs/assets/studio-v260-overview.png)
 
-**2. 专业模式 — 多摄 4×/5× 同步回放、波形前后修复叠图、3D 轨迹与深度伪彩**
-![RoboData 专业模式、3D PCA 轨迹与 Turbo 伪彩](docs/assets/studio-v201-pro-3d.png)
+**2. 可拖拽三栏 Pro 工作台 — 多摄同步回放、60 fps 波形对比与 Three.js WebGL2 交互式 3D 轨迹（点击红球直跳突变帧）**
+![RoboData v2.6.0 Pro 三栏工作台与 Three.js 3D 轨迹](docs/assets/studio-v260-pro-3d.png)
 
 <details>
 <summary>展开：底层 5 个关键工程取舍源码索引 & GitHub Action CI 配置</summary>
@@ -202,7 +202,7 @@ robodata merge ./day1_am ./day2_pm -o ./merged_v3 \
 ## 五、坦诚说清：什么时候别用它
 
 - **如果你要多人在线协同标注的云端 SaaS**：这不是它的定位。它就是个跑在单机或数采工作站上的本地工具，团队之间靠 `recipe.json` 配方、HTML 报告或共享目录交接，不建账号体系、不收云端月费。
-- **如果你要硬件遥操作录制驱动**：它只管「录完之后 → 开训之前」的体检、修片、合并和转格式，不管底盘/机械臂实时控制。
+- **如果你要硬件遥操作录制驱动**：它只管「录完之后 → 开训之前」的体检、修片、合并和转格式；需要边缘隔离落盘与 MuJoCo 多臂仿真采集，请配合我的上游开源姐妹项目 **[RoboCollect Station](https://github.com/MAHONGHAO1/RoboCollect-Station)**（原生输出 LeRobot v2.1 并支持双 MCP 联动）。
 - **运行要求**：Python `3.10–3.12`，CI 在 Windows、macOS（Apple Silicon）与 Ubuntu 三端全绿验证。
 
 ---

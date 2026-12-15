@@ -1,7 +1,7 @@
 # 验收判据（RoboData Rules）
 
 这份表是质检引擎实际执行的判据，不是口头建议。每条明确写清楚判什么、默认阈值是多少、不通过时报告里怎么记录。
-规则版本 `RULE_VERSION = 2.5.0`（共 **23 项内置单条质检规则** + **零代码声明式自定义厂规 `custom_team_rule`** + **第 3 层运动学成败初筛** + **第 4 层数据集级训练毒性诊断**）。阈值或判据语义变更会同步升级 `RULE_VERSION`，旧报告带各自版本号留档。
+规则版本 `RULE_VERSION = 2.6.0`（共 **23 项内置单条质检规则** + **零代码声明式自定义厂规 `custom_team_rule`** + **第 3 层运动学成败初筛** + **第 4 层数据集级训练毒性诊断**）。阈值或判据语义变更会同步升级 `RULE_VERSION`，旧报告带各自版本号留档。
 
 判据实现同源位置：`robodata/quality.py`、`robodata/studio/metrics.py`、`robodata/studio/visual_qc.py`、`robodata/studio/custom_rules.py`、`robodata/studio/outcome_triage.py` 与 `robodata/studio/dataset_toxicity.py`。`v2.4.0` 起 CLI `robodata check` 与 Studio 工作台共享同一套多格式规则引擎（覆盖 LeRobot v2.0/v2.1/v3.0、HDF5、ROS 2 `.mcap`、ROS 1 `.bag`、RLDS `.tfrecord`）。
 

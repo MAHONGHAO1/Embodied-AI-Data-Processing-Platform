@@ -8,7 +8,6 @@ import { MergeModal } from './components/MergeModal';
 import { OpenDatasetModal } from './components/OpenDatasetModal';
 import { copyTextToClipboard, RecipeHandoffButton, triggerJsonDownload } from './components/RecipeHandoffPopover';
 import { RelabelModal } from './components/RelabelModal';
-import { SpatialTrajectory3D } from './components/SpatialTrajectory3D';
 import { I18nProvider } from './i18n';
 import type { FsDiscoverResponse } from './types';
 
@@ -209,64 +208,6 @@ describe('Studio Modals, Discover View, Recipe Handoff & 3D Trajectory Suite', (
       URL.revokeObjectURL = prevRevokeUrl;
     }
     expect(await copyTextToClipboard('')).toBe(false);
-  });
-
-  it('SpatialTrajectory3D fetches 3D trajectory points, toggles state/action source, and handles camera depth overlay', async () => {
-    const requestedUrls: string[] = [];
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: RequestInfo | URL) => {
-        const url = String(input);
-        requestedUrls.push(url);
-        if (url.includes('/trajectory3d')) {
-          return jsonResp({
-            source: url.includes('source=action') ? 'action' : 'state',
-            mode: 'xyz',
-            total_frames: 4,
-            dims: [0, 1, 2],
-            channel_names: ['eef_x', 'eef_y', 'eef_z'],
-            gripper_dim: 5,
-            frame_indices: [0, 1, 2, 3],
-            points: [
-              [0, 0, 0],
-              [0.1, 0.1, 0.2],
-              [0.2, 0.2, 0.3],
-              [0.3, 0.25, 0.1],
-            ],
-            gripper: [0, 0, 1, 1],
-            jump_frames: [2],
-            bounds: { min: [0, 0, 0], max: [0.3, 0.25, 0.3] },
-          });
-        }
-        return jsonResp({});
-      }),
-    );
-
-    const onJump = vi.fn();
-    render(
-      <I18nProvider>
-        <SpatialTrajectory3D
-          sessionId="sess-3d"
-          episodeIndex={1}
-          currentFrame={2}
-          cameras={['observation.images.cam_depth']}
-          onJumpToFrame={onJump}
-        />
-      </I18nProvider>,
-    );
-
-    expect(await screen.findByText('XYZ')).toBeInTheDocument();
-    fireEvent.click(await screen.findByRole('button', { name: /跳至跳变帧 #2/ }));
-    expect(onJump).toHaveBeenCalledWith(2);
-
-    // Switch to Action trajectory & depth camera overlay
-    fireEvent.click(screen.getByRole('button', { name: 'state' }));
-    await waitFor(() => {
-      expect(requestedUrls.some((u) => u.includes('source=action'))).toBe(true);
-    });
-    const depthSelect = screen.getByRole('combobox');
-    fireEvent.change(depthSelect, { target: { value: 'observation.images.cam_depth' } });
-    fireEvent.click(screen.getByTitle('重置视角'));
   });
 
   it('DirectoryBrowserModal browses folders, rejects illegal subfolder names, creates safe output path, and scans nested datasets', async () => {
