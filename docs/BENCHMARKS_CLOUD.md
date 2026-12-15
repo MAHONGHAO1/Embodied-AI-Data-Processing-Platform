@@ -9,10 +9,10 @@ Every track enforces strict **single-version provenance (`robodata-workbench==2.
 | Track | Policy / Hardware | Status | Notebook |
 | :--- | :--- | :---: | :---: |
 | 1. 3D Bimanual ALOHA 5-Arm × 3-Seed + 4-Format Export | Official `ACTPolicy` (`480×640`, A100 `bf16` + T4 NVENC) | Complete (`15/15`) | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/blob/main/notebooks/colab_01_aloha_and_export_bench.ipynb) |
-| 2. 2D PushT 5-Arm × 3-Seed Closed-Loop | Official `DiffusionPolicy` (L4 `bf16`) | Curation done (`99.2% F1`); 3-seed L4 running | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/blob/main/notebooks/colab_02_pusht_diffusion.ipynb) |
+| 2. 2D PushT 5-Arm × 3-Seed Closed-Loop | Official `DiffusionPolicy` (L4 `bf16`) | Complete (`15/15`) | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/blob/main/notebooks/colab_02_pusht_diffusion.ipynb) |
 | 3. Real 6-DoF SO-101 Mixed Faults 5-Arm × 3-Seed | Official `ACTPolicy` (`480×640`, Blackwell G4 `bf16`) | Complete (`15/15`) | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/blob/main/notebooks/colab_03_so101_real_vla.ipynb) |
 | 4. Real 6-DoF SO-101 **Zero-Injection Native** 2-Arm × 3-Seed | Official `ACTPolicy` (`480×640`, Blackwell G4 `bf16`) | Complete (`6/6`) | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/blob/main/notebooks/colab_04_so101_native_real.ipynb) |
-| 5. Real Haptic Dexterous `TAPTIC` **Zero-Injection Native** 2-Arm × 3-Seed | Official `ACTPolicy` (`480×640` dual-cam, T4 `fp16`) | Complete (`6/6`) | Track 6 script & manifest archived |
+| 5. Real Haptic Dexterous `TAPTIC` **Zero-Injection Native** 2-Arm × 3-Seed | Official `ACTPolicy` (`480×640` dual-cam, T4 `fp16`) | Complete (`6/6`) | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/blob/main/notebooks/colab_05_taptic_native_real.ipynb) |
 
 ---
 
@@ -100,9 +100,29 @@ Measured identically (`4` episodes × `100` frames = `400` frames, `LeRobotDatas
 
 ---
 
-## 6. Track 3 · 2D PushT (`gym_pusht/PushT-v0`, 5 Arms × 3 Seeds — Finishing on L4)
+## 6. Track 3 · 2D PushT (`gym_pusht/PushT-v0`, 5 Arms × 3 Seeds = 3,000 Rollouts)
 
-- **Zero-label curation (`v2.4.4`, `12.0 s`, score `67.4 → 90.0`)**: **`99.22% F1`** (`TP=64/64, FP=1, FN=0`), kept `159/160` valid eps (`24/24` lag aligned, `24/24` tremor smoothed, `24/24` spikes repaired, `16/16` tails, `32/32` idle). Full 5-arm × 3-seed L4 `DiffusionPolicy` table & chart will be filled in as soon as the final L4 runs complete.
+- **Setup**: 224-episode mixed-fault pool (`160` valid base eps: `40` clean, `24` spikes, `16` tail shortfalls, `32` idle-padded, `24` control lags, `24` alternating-frame hand tremors + `64` unrecoverable eps: `16` frozen, `16` blackout, `16` optical blur + flash occlusion, `16` stall + joint-limit saturation). Official `DiffusionPolicy` (`batch_size=64`, `20,000` steps, NVIDIA L4 `bf16`), evaluated at `5k, 10k, 15k, 20k` on **50 fixed scenes (`1000..1049`)** = `150` rollouts per arm at `@20k` (`600` across `5k–20k`).
+- **Zero-label curation (`v2.4.4`, `12.0 s`, `Stage-1 565.5 ms`, score `67.4 → 90.0`)**:
+  - **`RoboData v2.4.4`**: **`99.2% F1`** (`TP=64, FP=1, FN=0`), kept **`159/160`** valid eps (`24/24` spikes repaired, `16/16` tails aligned, `58` trimmed, `24/24` lags aligned, `24/24` tremors smoothed; `1` spike ep triggered `gripper_chatter` and was conservatively dropped).
+  - **`Old 17-Rule Baseline`**: dropped `56` eps (`168` kept; missed all `32` `blur_occlude` + `stall_clip` failures and falsely dropped all `24` fixable tremor eps, **`53.3% F1`**).
+  - **`Fair Drop-Only`**: dropped `152` eps, leaving only `72` demos (`45%` of valid data).
+
+| Arm | Unrecoverable F1 | Kept Eps | `@10k` IoU | `@15k` IoU | `@20k` IoU (`N=150`) | Seeds (`42 / 102 / 202`) | `@20k ≥80%` | `@20k ≥95%` | `@20k` Accel RMS ↓ |
+| :--- | ---: | ---: | ---: | ---: | ---: | :---: | ---: | ---: | ---: |
+| **A · Raw dirty** | — | 224 | 60.2% | 64.7% | 64.5% ± 2.9% | `63.7 / 67.7 / 62.0%` | 46.7% | 32.7% | 884.4 |
+| **D · Fair drop-only** | — | 72 | 52.6% | 61.1% | 57.1% ± 5.5% | `59.5 / 50.8 / 60.9%` | 31.3% | 18.7% | 674.9 |
+| **V1 · Old 17-rule baseline** | 53.3% | 168 | 69.8% | 74.0% | 77.9% ± 3.6% | `75.3 / 76.4 / 81.9%` | 62.0% | 46.0% | 684.9 |
+| **B · RoboData `v2.4.4`** | **99.2%** | **159** | **71.3%** | **73.2%** | **71.5% ± 4.6%** | **`66.3 / 74.7 / 73.6%`** | **56.7%** | **39.3%** | **1,045.5** |
+| **C · Clean oracle** | — | 160 | 73.4% | 71.4% | 79.1% ± 7.9% | `88.0 / 73.2 / 75.9%` | 66.7% | 48.7% | 590.6 |
+
+- **Paired tests (`N=600` all-checkpoint rollouts `5k–20k` & `N=150` final `@20k`)**:
+  - `v2.4.4` vs. `Raw Dirty`: **`+11.03 pp` IoU** across `5k–20k` (`95% CI [+7.88, +14.19]`, **`p = 1.30e-11`**; `@20k`: `+7.05 pp`, `p = 0.0605`; `@20k ≥80%`: **`+10.00 pp`**, **`p = 0.0400`**).
+  - `v2.4.4` vs. `Drop-Only`: **`+12.61 pp` IoU** across `5k–20k` (`95% CI [+9.40, +15.88]`, **`p = 2.40e-13`**; `@20k`: **`+14.45 pp`**, **`p = 1.66e-5`**; `@20k ≥80%`: **`+25.33 pp`**, **`p = 1.38e-7`**; `@20k ≥95%`: **`+20.67 pp`**, **`p = 3.35e-7`**).
+  - `v2.4.4` vs. `Clean Oracle` (`5k–20k` pooled `N=600`): `-2.61 pp` IoU (`p = 0.128` NS), `-1.83 pp` `≥80%` (`p = 0.481` NS); at `@20k`, `-7.53 pp` IoU (`p = 0.0256`).
+  - **Honest root-cause double-confirmation (`v2.4.4` vs. `Old 17-Rule` at `@20k`: `-6.34 pp`, `p = 0.0158`; pooled `5k–20k`: `-1.57 pp`, `p = 0.265` NS)**: Look at the last column — `v2.4.4`'s rollout acceleration jumped to **`1,045.5`** vs. `Old 17-Rule`'s **`684.9`** and `Clean`'s **`590.6`**. Why? `Old 17-Rule` *dropped* all `24` alternating-frame `(-1)^t` tremor episodes (and 2D `DiffusionPolicy` is less sensitive to the 32 visual blur/stall clips it leaked), whereas `v2.4.4` *kept and smoothed* all `24` tremor episodes using default `Savitzky-Golay (window=5, polyorder=2)` — which mathematically passes **`37.1%`** of Nyquist alternating oscillation (`H(π) = -13/35`). Both Track 1 (ALOHA `ACTPolicy`) and Track 3 (PushT `DiffusionPolicy`) independently caught this exact solver defect, making post-smoothing residual jerk re-checking + a zero-Nyquist low-pass filter (`v2.4.5`) our #1 highest-leverage fix.
+
+![2D PushT v2.4.4 5-arm 3-seed benchmark](assets/pusht-2d-benchmark.png)
 
 ---
 

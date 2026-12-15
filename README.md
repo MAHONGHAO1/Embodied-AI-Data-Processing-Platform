@@ -122,16 +122,18 @@ robodata merge ./day1_am ./day2_pm -o ./merged_v3 \
 
 ![3D 双臂 ALOHA v2.4.4 五组三种子实测图](docs/assets/aloha-3d-3seed-benchmark.png)
 
-### 2. 另外 4 组 `v2.4.4` 实测（导出吞吐、真机 SO-101 与真机触觉灵巧手 `TAPTIC`，正反面都摆出来）
+### 2. 另外 5 组 `v2.4.4` 实测（2D PushT、导出吞吐、真机 SO-101 与触觉灵巧手 `TAPTIC`，正反面都摆出来）
 
+- **2D PushT 5 组 × 3 种子（`DiffusionPolicy`，L4 `bf16`，共 3,000 次仿真回放）**：`v2.4.4` 在 `12.0 秒` 内零标注做到 **`99.2% F1`**（`TP=64/FP=1/FN=0`，保住 `159/160` 有效轨）。全程 `5k–20k`（600 次回放/组）下，`v2.4.4` 大幅赢过脏数据（**`+11.0 pp` IoU，`p = 1.30e-11`**）与直接全删（**`+12.6 pp` IoU，`p = 2.40e-13`**），且与纯净上限统计打平（`-2.6 pp`，`p = 0.13` NS）；`@20k` 达 **`71.5%` IoU**（`≥80%` 成功率 `56.7%`，比直接全删高 **`+14.5 pp` / `+25.3 pp`，`p < 2e-5`**）。同时它再次印证了 ALOHA 抓出的同一个真问题：`@20k` 时旧 17 规则靠丢掉全部 24 条手抖轨反而拿到 `77.9%`（抖动 `685`），而 `v2.4.4` 保留并平滑的 24 条极高频反相抖动轨因默认 `SG(w=5,p=2)` 留下 `37.1%` 残余震荡导致抖动升到 `1,046`——**双赛道实锤，直接锁定 `v2.4.5` 升级零奈奎斯特低通平滑与平滑后二次复核**。
 - **4 种格式 `640×480` 物理导出（`v2.4.4` 并行管线，T4 NVENC）**：HDF5 **`98.8 img/s`**、RLDS **`104.0 img/s`**、ROS 2 MCAP **`92.4 img/s`**、ROS 1 `.bag` **`111.9 img/s`**，比 `v1.6.1` 快 **`1.7×–2.1×`**，PTS 漂移全为 `0.000 s`，官方 `LeRobotDataset` 全通。
 - **注噪真机 6-DoF SO-101 五组 3 种子（Blackwell RTX PRO 6000 `bf16`）**：`5.48 秒` 完成清洗（均分 `55.3 → 97.8`，不可恢复故障 **`100.0% F1`**）；全段误差 `full_span` 下 **`v2.4.4`（`5.23°`，抖动 `2,710`）明显赢过旧 17 规则（`5.74°`，`3,130`，`-0.52°` / 平稳 `+13.4%`）和直接全删（`5.35°`，`3,106`）**。注：开启全批 `adopt_lag_alignments` 会把训练集动作相对未对齐的离线测试标签前移 ~3 帧（真机 Feetech 舵机固有硬件延迟），所以 `v2.3+` 默认对整批均匀微延迟只挂蓝标提示、不强制移位。
 - **零注噪原生真机 SO-101（`lerobot/svla_so101_pickplace`，Blackwell 3 种子，`v2.4.4` 同批次标定模式）**：`4.84 秒` 把 40 条全保留并从 `89.8` 修到 `100.0`（修 3 处真实毛刺、裁 `-13.7%` 头尾空转）。有效动作段 `@4k` 步提前收敛且**抖动显著降低 `12.3%`（`1,912 vs 2,179°/s²`，`p = 0.0020`）**、`p99` 降 `1.5°`；训到 `@8k` 步原盘追平微胜（`4.55° vs 4.70°`，`p=0.37` NS），且包含静止头尾的全段评测原盘更贴静止边界（`4.49° vs 5.07°`）——如果真机需要静止等指令，裁剪时留 ~5 帧缓冲边。
 - **零注噪真实触觉灵巧手 `TAPTIC`（Franka + 12-DoF xHand + 15 维触觉力，T4 3 种子）**：`27.7 秒` 零标注找出并修掉 `22/24` 条里的 **`87` 处真实触觉力尖峰**（均分 **`53.9 → 88.1`**，硬错 `22 → 4`）。`@6k` 步 3 种子均值统计持平（6 轴机械臂末端完全持平 `0.0287 vs 0.0286`，18 维总误差 `0.0581 vs 0.0572`，Seed 202 `v2.4.4` 反超）——说明修尖峰零副作用，但在 10 Hz 高频捏合灵巧手上批量平滑会把指尖快动作轻微磨圆，更适合在工作台里按条开关。
-- **2D PushT 5 组 3 种子（`DiffusionPolicy`，L4 `bf16`）**：`v2.4.4` 零标注清洗已实测 **`99.2% F1`**（`TP=64/FP=1/FN=0`），3 种子全套 15 跑正在云端 L4 跑最后几组，跑完立刻回填完整统计表。
 
 <details>
-<summary>展开：真机 SO-101 / 触觉灵巧手 TAPTIC 实测图 & 本地 12 秒自复现质检精度表</summary>
+<summary>展开：2D PushT / 真机 SO-101 / 触觉灵巧手 TAPTIC 实测图 & 本地 12 秒自复现质检精度表</summary>
+
+![2D PushT v2.4.4 五组三种子对比图](docs/assets/pusht-2d-benchmark.png)
 
 ![注噪真机 SO-101 v2.4.4 五组三种子对比图](docs/assets/so101-mixed-3seed-benchmark.png)
 
@@ -146,7 +148,7 @@ robodata merge ./day1_am ./day2_pm -o ./merged_v3 \
 | **6 项新质检器**（滞后/卡停/限位/模糊/曝光/遮挡） | **`100.0%` 精确率 / 召回率 / F1（`0` 误报）** | 含正常 0–1 帧伺服与 Delta 负对照；`20/20` 滞后一键对齐回 `0` |
 | **几何保真平滑（SPARC 改善）** | **`-3.151` → `-2.439`（`+0.713`）** | 四元数模长严格保持 `1.0 ± 1e-4`，二值夹爪逐字节不动 |
 | **8 套真实真机数据误报审计** | **健康双臂 MCAP 与实采样本 `0` 误报** | 准确区分真机 SO-101 固有的 ~3 帧伺服滞后 |
-| **4 份可点开复现的 Colab** | [ALOHA](https://colab.research.google.com/github/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/blob/main/notebooks/colab_01_aloha_and_export_bench.ipynb) · [PushT](https://colab.research.google.com/github/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/blob/main/notebooks/colab_02_pusht_diffusion.ipynb) · [SO-101 注噪](https://colab.research.google.com/github/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/blob/main/notebooks/colab_03_so101_real_vla.ipynb) · [SO-101 零注噪](https://colab.research.google.com/github/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/blob/main/notebooks/colab_04_so101_native_real.ipynb) | [完整统计表](docs/BENCHMARKS_CLOUD.md) |
+| **5 份可点开复现的 Colab** | [ALOHA](https://colab.research.google.com/github/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/blob/main/notebooks/colab_01_aloha_and_export_bench.ipynb) · [PushT](https://colab.research.google.com/github/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/blob/main/notebooks/colab_02_pusht_diffusion.ipynb) · [SO-101 注噪](https://colab.research.google.com/github/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/blob/main/notebooks/colab_03_so101_real_vla.ipynb) · [SO-101 零注噪](https://colab.research.google.com/github/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/blob/main/notebooks/colab_04_so101_native_real.ipynb) · [TAPTIC 触觉](https://colab.research.google.com/github/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/blob/main/notebooks/colab_05_taptic_native_real.ipynb) | [完整统计表](docs/BENCHMARKS_CLOUD.md) |
 
 </details>
 

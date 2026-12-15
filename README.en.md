@@ -119,16 +119,18 @@ Both the win and the honest gap matter here:
 
 ![3D Bimanual ALOHA v2.4.4 5-arm 3-seed benchmark](docs/assets/aloha-3d-3seed-benchmark.png)
 
-### 2. Four more `v2.4.4` checks (export throughput, real SO-101, and real haptic `TAPTIC`)
+### 2. Five more `v2.4.4` checks (2D PushT, export throughput, real SO-101, and real haptic `TAPTIC`)
 
+- **2D PushT 5-arm × 3-seed (`DiffusionPolicy`, L4 `bf16`, 3,000 rollouts):** `v2.4.4` hit **`99.2% F1`** (`TP=64/FP=1/FN=0`, `159/160` valid kept) in `12.0 s`. Across all `5k–20k` rollouts (`N=600`/arm), `v2.4.4` decisively beat raw dirty (**`+11.0 pp` IoU, `p = 1.30e-11`**) and drop-only (**`+12.6 pp` IoU, `p = 2.40e-13`**) while tying clean statistically (`-2.6 pp`, `p = 0.13` NS); at `@20k`, `v2.4.4` reached **`71.5%` IoU** (`56.7% ≥80%`, **`+14.5 pp` / `+25.3 pp` over drop-only, `p < 2e-5`**). Crucially, it independently confirmed the exact ALOHA smoother bug: at `@20k`, old 17 rules scored `77.9%` (`acc 685`) by dropping all 24 tremor eps, whereas `v2.4.4`'s kept tremors retained `37.1%` SG(`w=5,p=2`) Nyquist ripple (`acc 1,046`)—pinpointing our #1 `v2.4.5` fix.
 - **4-format `640×480` physical export (`v2.4.4`, T4 NVENC):** HDF5 **`98.8 img/s`**, RLDS **`104.0 img/s`**, ROS 2 MCAP **`92.4 img/s`**, ROS 1 `.bag` **`111.9 img/s`** (`1.7×–2.1×` faster than `v1.6.1`, `0.000 s` PTS drift, `LeRobotDataset len=400` pass).
 - **Fault-injected Real 6-DoF SO-101 5-arm × 3-seed (Blackwell RTX PRO 6000 `bf16`):** **`100.0% F1`** in `5.48 s` (score `55.3 → 97.8`). On `full_span @8k`, **`v2.4.4` (`5.23°`, accel `2,710`) beats both the old 17-rule baseline (`5.74°`, `3,130`, `-0.52°` / `-13.4%` smoother) and drop-only (`5.35°`, `3,106`)**. Note: running batch `adopt_lag_alignments` shifts training actions ahead of the native `~3`-frame Feetech hardware lag present in un-shifted offline test labels, which is why `v2.3+` cohort calibration marks uniform hardware lag as an info badge by default.
 - **Zero-injection native real SO-101 (Blackwell `bf16`, 3 seeds, `v2.4.4` cohort-calibrated):** `40/40` demos kept in `4.84 s` (`89.8 → 100.0`, 3 real spikes patched, `-13.7%` idle trimmed). At `@4k` active-span, `v2.4.4` converges faster and **significantly cuts jerk (`-12.3%`, `1,912 vs. 2,179°/s²`, `p = 0.0020`)** and `p99` (`-1.5°`); by `@8k`, raw catches up (`4.55° vs. 4.70°`, `p = 0.37` NS) and fits untrimmed idle borders tighter (`full_span 4.49° vs. 5.07°`).
 - **Zero-injection real haptic dexterous `TAPTIC` (Franka + 12-DoF xHand + 15-axis tactile force, T4, 3 seeds):** Isolated and patched **`87` real tactile force spikes across `22/24` episodes** in `27.7 s` (`53.9 → 88.1`, hard errors `22 → 4`). At `@6k` across 3 seeds, policies are statistically tied (6-DoF Franka EE `0.0287 vs. 0.0286`, all 18-DoF `0.0581 vs. 0.0572`, Seed 202 `v2.4.4` edges raw)—confirming spike repair is zero-cost while indiscriminate batch smoothing slightly softens crisp 10 Hz finger pinches (use the per-episode toggle on dexterous hands).
-- **2D PushT 5-arm × 3-seed (`DiffusionPolicy`, L4 `bf16`):** `v2.4.4` zero-label curation verified **`99.2% F1`** (`TP=64/FP=1/FN=0`); final 3-seed L4 runs are finishing now and will be added to the table next.
 
 <details>
-<summary>Expand: Real SO-101 & TAPTIC charts, 12-second local QC benchmark & Colab notebooks</summary>
+<summary>Expand: 2D PushT, Real SO-101 & TAPTIC charts, 12-second local QC benchmark & Colab notebooks</summary>
+
+![2D PushT v2.4.4 5-arm 3-seed benchmark](docs/assets/pusht-2d-benchmark.png)
 
 ![Real SO-101 Mixed v2.4.4 5-arm 3-seed benchmark](docs/assets/so101-mixed-3seed-benchmark.png)
 
@@ -143,7 +145,7 @@ Reproduce the 6 new QC detectors locally in 12 s: `uv run --locked python script
 | **6 new QC detectors** (lag / stall / limit / blur / exposure / occlusion) | **`100.0%` Precision / Recall / F1 (`0` FP)** | Includes 0–1 frame servo & Delta-action negative controls; `20/20` lags realigned to `0` |
 | **Geometry-preserving smoothing (SPARC)** | **`-3.151` → `-2.439` (`+0.713`)** | Quaternions stay unit-norm `1.0 ± 1e-4`; binary grippers untouched byte-for-byte |
 | **8 real-robot datasets false-positive audit** | **`0` FP on healthy bimanual MCAP & real captures** | Separates inherent ~3-frame SO-101 servo lag without false blocks |
-| **4 Colab notebooks** | [ALOHA](https://colab.research.google.com/github/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/blob/main/notebooks/colab_01_aloha_and_export_bench.ipynb) · [PushT](https://colab.research.google.com/github/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/blob/main/notebooks/colab_02_pusht_diffusion.ipynb) · [SO-101 Injected](https://colab.research.google.com/github/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/blob/main/notebooks/colab_03_so101_real_vla.ipynb) · [SO-101 Native](https://colab.research.google.com/github/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/blob/main/notebooks/colab_04_so101_native_real.ipynb) | [Full stats table](docs/BENCHMARKS_CLOUD.md) |
+| **5 Colab notebooks** | [ALOHA](https://colab.research.google.com/github/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/blob/main/notebooks/colab_01_aloha_and_export_bench.ipynb) · [PushT](https://colab.research.google.com/github/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/blob/main/notebooks/colab_02_pusht_diffusion.ipynb) · [SO-101 Injected](https://colab.research.google.com/github/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/blob/main/notebooks/colab_03_so101_real_vla.ipynb) · [SO-101 Native](https://colab.research.google.com/github/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/blob/main/notebooks/colab_04_so101_native_real.ipynb) · [TAPTIC Haptic](https://colab.research.google.com/github/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/blob/main/notebooks/colab_05_taptic_native_real.ipynb) | [Full stats table](docs/BENCHMARKS_CLOUD.md) |
 
 </details>
 
