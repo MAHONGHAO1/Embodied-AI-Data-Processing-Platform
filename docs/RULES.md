@@ -1,7 +1,7 @@
 # 验收判据（RoboData Rules）
 
 这份表是质检引擎实际执行的判据，不是口头建议。每条明确写清楚判什么、默认阈值是多少、不通过时报告里怎么记录。
-规则版本 `RULE_VERSION = 2.4.4`（共 **23 项内置单条质检规则** + **零代码声明式自定义厂规 `custom_team_rule`** + **第 3 层运动学成败初筛** + **第 4 层数据集级训练毒性诊断**）。阈值或判据语义变更会同步升级 `RULE_VERSION`，旧报告带各自版本号留档。
+规则版本 `RULE_VERSION = 2.4.5`（共 **23 项内置单条质检规则** + **零代码声明式自定义厂规 `custom_team_rule`** + **第 3 层运动学成败初筛** + **第 4 层数据集级训练毒性诊断**）。阈值或判据语义变更会同步升级 `RULE_VERSION`，旧报告带各自版本号留档。
 
 判据实现同源位置：`robodata/quality.py`、`robodata/studio/metrics.py`、`robodata/studio/visual_qc.py`、`robodata/studio/custom_rules.py`、`robodata/studio/outcome_triage.py` 与 `robodata/studio/dataset_toxicity.py`。`v2.4.0` 起 CLI `robodata check` 与 Studio 工作台共享同一套多格式规则引擎（覆盖 LeRobot v2.0/v2.1/v3.0、HDF5、ROS 2 `.mcap`、ROS 1 `.bag`、RLDS `.tfrecord`）。
 
@@ -94,7 +94,7 @@
 判据：检测轨迹开头发呆与结尾未及时停录的静止区间，自动给出安全裁剪建议 `[suggested_trim_in, suggested_trim_out]`。
 
 ### `high_action_jerk` 动作高频抖动 + SPARC / LDJ
-判据：检测遥操持续高频反向抖动；同步计算时长无关的 **SPARC（频谱弧长，纯 `np.fft.rfft`）** 与 **LDJ（对数无量纲加加速度）**。支持一键几何保真 Savitzky-Golay 平滑（保持单位四元数模长与离散夹爪跳变）。
+判据：检测遥操持续高频反向抖动；同步计算时长无关的 **SPARC（频谱弧长，纯 `np.fft.rfft`）** 与 **LDJ（对数无量纲加加速度）**。`v2.4.5` 起一键几何保真平滑采用**自适应零奈奎斯特升级**（先尝试 `Savitzky-Golay (w=5, p=2)`，随后强制复跑 `_detect_action_jerk` 核验残余抖动；若仍超标则自动升档零奈奎斯特二项低通 `binomial w=5 → w=7` 精确归零 `H(π)=0`，保持单位四元数模长、欧拉角最短弧与离散夹爪跳变）；若平滑后仍未消除抖动则标记 `resolved=false` 且**不退还健康分扣分**。
 
 ### `gripper_chatter` 夹爪反复犹豫抽搐
 判据：基于迟滞阈值检测 2 秒滑动窗内夹爪高频反复开合。

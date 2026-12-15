@@ -205,7 +205,8 @@ export function getEffectiveEpisodeStatus(
   const spikesResolved = isEpisodeSpikesResolved(ep, recipe);
   const tailResolved = isEpisodeTailMismatchResolvedWithBounds(ep, effTrim);
   const lagAligned = (recipe?.lag_shifts?.[key] ?? 0) !== 0;
-  const smoothed = Boolean(recipe?.smooth_configs?.[key]);
+  const smoothCfg = recipe?.smooth_configs?.[key];
+  const smoothed = Boolean(smoothCfg) && smoothCfg?.resolved !== false;
   let score = ep.score;
 
   if (cut > 0 && nFrames > 0 && m?.head_tail_idle_flagged) {

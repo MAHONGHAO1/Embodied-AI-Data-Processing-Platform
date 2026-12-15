@@ -181,7 +181,12 @@ export function useCurationBatchActions({
           lagAdded += 1;
         }
         if (smoothJerk && !existingSmooth[key] && ep.metrics.high_action_jerk_flagged) {
-          smoothPatch[key] = { window: 5, polyorder: 2, columns: ['action'] };
+          smoothPatch[key] = ep.metrics.recommended_smooth_config ?? {
+            method: 'savgol',
+            window: 5,
+            polyorder: 2,
+            columns: ['action'],
+          };
           smoothAdded += 1;
         }
         if (

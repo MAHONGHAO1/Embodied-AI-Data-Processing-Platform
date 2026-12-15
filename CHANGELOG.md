@@ -1,5 +1,17 @@
 # 变更记录
 
+## v2.4.5（2026-12-15）· 自适应零奈奎斯特几何平滑、平滑后残余复核与云端消融验证
+
+- **纯 NumPy 自适应零奈奎斯特平滑升级（`signal_remedies.py`）**：
+  - 针对 `v2.4.4` 云端双赛道（ALOHA + PushT）实测暴露的默认 `Savitzky-Golay (window=5, polyorder=2)` 对逐帧反相 `(-1)^t` 奈奎斯特抖动保留 `37.1%` 残余通带（`H(π) = -13/35`）的问题，新增纯 NumPy 零相移**二项式低通核**（`method="binomial"`，`w=5/7/9` 均满足严格奈奎斯特零点 `H(π) == 0.0`、零负旁瓣、保持四元数单位模长 / 欧拉角展开 / 二值夹爪逐字节不变）；
+  - 新增 `select_adaptive_smooth_config`：先用 `SG(w=5, p=2)` 保留正常人类操作尖峰，随后立刻重算 `_detect_action_jerk`，仅在残余抖动仍超标时自动升级至 `binomial(w=5 → w=7)`；100% 向后兼容旧版 `recipe.json`（省略 `method`/`resolved` 时沿用历史行为）。
+- **平滑后残余抖动诚实复核（`metrics.py` / `mutations.py` / `spike_repair.py` / 前端同步）**：
+  - Stage-1 仅对命中 `high_action_jerk` 的轨迹预计算 `recommended_smooth_config`（健康轨迹 0 ms 额外开销），批处理 `smooth_high_jerk` 与前端单条平滑开关自动采纳；
+  - 若平滑后残余抖动仍未达标则显式标记 `resolved=False`，`effective_episode_score_and_grade` 与前端四维看板不再虚假退还 `jerk_pen` 或消除警告。
+- **云端同硬件单变量对照实测（L4 PushT & A100 ALOHA，3 种子 `42/102/202`）**：
+  - **2D PushT（`DiffusionPolicy`, L4 `bf16`）**：Parquet 残余抖动告警清零（`0/159`），`@20k` 较 `v2.4.4` **IoU 显著提升 `+4.88 pp`（`71.5% → 76.4%`, `p=0.0251`）**、`≥80%` 升至 `64.7%`（超越旧 17 规则）、**`≥95%` 达 `48.7%` 精确追平 Clean 上限**，且动作抖动从 `1,045.5` 暴降 **`-47.8%` 至 `546.1`（全场最稳，优于 Clean `590.6`）**；
+  - **3D ALOHA（`ACTPolicy`, A100 `bf16`）**：Parquet 最差残余加速度暴降 **57 倍（`0.185 → 0.00324`，`0/40` 告警）**，下游 600 次全节点均值与 `v2.4.4` 统计打平（`40.8% vs 40.0%`，证明 `ACTPolicy` 100 步动作块对高频手抖钝感，剩余差距由 4/8 未对齐控制滞后主导）。
+
 ## v2.4.4（2026-12-14）· NAS 与非本地挂载全面兼容、异步打开/导出根治 `Failed to fetch`、导出取消与目录浏览加速
 
 - **NAS 映射盘、挂载点与本机局域网 UNC 全面兼容**：

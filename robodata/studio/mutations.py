@@ -140,6 +140,15 @@ def _apply_smooth_configs_patch(
             continue
         norm = normalize_smooth_entry(raw_cfg)
         if norm is not None:
+            if "resolved" not in norm:
+                rec = (episodes[ep_idx].get("metrics") or {}).get("recommended_smooth_config")
+                if isinstance(rec, dict):
+                    if rec.get("resolved") is False:
+                        norm["resolved"] = False
+                    elif norm["method"] == "savgol" and norm["window"] == 5 and rec.get("method") == "binomial":
+                        norm["resolved"] = False
+                    elif norm["method"] == rec.get("method") and norm["window"] >= int(rec.get("window") or 5):
+                        norm["resolved"] = True
             cur_smooth[str(ep_str)] = norm
         else:
             cur_smooth.pop(str(ep_str), None)
@@ -394,8 +403,16 @@ def _batch_smooth_high_jerk(
         key = str(ep_idx)
         if decisions.get(key) == "drop":
             continue
-        if (ep.get("metrics") or {}).get("high_action_jerk_flagged"):
-            smooth_configs[key] = {"window": 5, "polyorder": 2, "columns": ["action"]}
+        metrics = ep.get("metrics") or {}
+        if metrics.get("high_action_jerk_flagged"):
+            rec = metrics.get("recommended_smooth_config")
+            norm = normalize_smooth_entry(rec) if isinstance(rec, dict) else None
+            smooth_configs[key] = norm or {
+                "method": "savgol",
+                "window": 5,
+                "polyorder": 2,
+                "columns": ["action"],
+            }
             affected += 1
     return affected
 

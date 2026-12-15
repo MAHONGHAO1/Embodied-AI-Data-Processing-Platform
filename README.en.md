@@ -11,7 +11,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Interactive Showcase](https://img.shields.io/badge/interactive-mahonghao1.github.io%2Frobodata-c43c1c.svg)](https://mahonghao1.github.io/robodata/)
 
-I built RoboData (`v2.4.4`) after losing too many imitation-learning runs to quiet teleoperation data bugs.
+I built RoboData (`v2.4.5`) after losing too many imitation-learning runs to quiet teleoperation data bugs.
 
 When you finish recording a few hundred real-robot episodes, a handful almost always hide frozen cameras, blurry frames, 1-frame sensor spikes, state–action lag, or half a minute of dead air before the arm moves. And when you merge two days of LeRobot logs, MP4 timestamp seams love to blow up training.
 
@@ -115,13 +115,13 @@ This `v2.4.4` suite mixes the harder `v2.2+` failure modes—**optical blur + fl
 
 Both the win and the honest gap matter here:
 - **Where `v2.4.4` wins:** In **`22.3 s`** with zero ground-truth labels, `v2.4.4` hits **`100.0% F1`** on unrecoverable faults (the old 17 rules leaked all 12 blur/occlusion/stall failures for `50.0% F1`) and preserves all `40/40` valid demos. Downstream `@20k` transfer beats raw dirty by **`+9.3 pp`** (`p = 0.076`) and drop-only by **`+8.0 pp`**, while cutting rollout joint acceleration by **`-22.8%`** vs. the old 17 rules (`31.7` vs. `41.1 rad/s²`, near the clean oracle's `29.4`).
-- **Why there is still an `-11.3 pp` gap to Clean Oracle:** Direct parquet inspection showed `32/40` episodes returned to clean acceleration (`0.002–0.003`), while the 8 alternating-frame Nyquist tremors (`±0.55σ`) retained `37%` residual ripple under `v2.4.4`'s default Savitzky-Golay (`w=5, p=2`) filter plus 4 unaligned lag runs. Finding real solver limits on real GPUs is why I run these—post-smooth residual checks and a wider low-pass window are next on my list.
+- **Root-cause diagnosis & controlled `v2.4.5` rerun:** Direct parquet inspection of `v2.4.4` showed 8 alternating-frame Nyquist tremors kept `37.1%` residual ripple (`max_acc=0.185`) under default `Savitzky-Golay (w=5, p=2)`. Upgrading to **`v2.4.5`'s adaptive zero-Nyquist binomial smoother + post-smooth residual check** cut ALOHA's worst-case parquet acceleration **57× (`0.185 → 0.00324`, `0/40` flagged)**, sped up early convergence (`@5k: 40.7%`, `@10k: 39.3%`, pooled `5k–20k` `40.8%`, `+5.7 pp` vs. dirty `p = 0.035`), and tied `v2.4.4` at `@20k` (`40.0%`)—cleanly isolating that `ACTPolicy`'s 100-step chunking already absorbs Nyquist shake while the 4/8 unaligned lags dominate the residual ALOHA gap. On PushT `DiffusionPolicy` below, the exact same `v2.4.5` fix delivered a decisive leap!
 
 ![3D Bimanual ALOHA v2.4.4 5-arm 3-seed benchmark](docs/assets/aloha-3d-3seed-benchmark.png)
 
-### 2. Five more `v2.4.4` checks (2D PushT, export throughput, real SO-101, and real haptic `TAPTIC`)
+### 2. Five more cloud checks (`v2.4.5` 2D PushT ablation leap, export throughput, real SO-101 & real haptic `TAPTIC`)
 
-- **2D PushT 5-arm × 3-seed (`DiffusionPolicy`, L4 `bf16`, 3,000 rollouts):** `v2.4.4` hit **`99.2% F1`** (`TP=64/FP=1/FN=0`, `159/160` valid kept) in `12.0 s`. Across all `5k–20k` rollouts (`N=600`/arm), `v2.4.4` decisively beat raw dirty (**`+11.0 pp` IoU, `p = 1.30e-11`**) and drop-only (**`+12.6 pp` IoU, `p = 2.40e-13`**) while tying clean statistically (`-2.6 pp`, `p = 0.13` NS); at `@20k`, `v2.4.4` reached **`71.5%` IoU** (`56.7% ≥80%`, **`+14.5 pp` / `+25.3 pp` over drop-only, `p < 2e-5`**). Crucially, it independently confirmed the exact ALOHA smoother bug: at `@20k`, old 17 rules scored `77.9%` (`acc 685`) by dropping all 24 tremor eps, whereas `v2.4.4`'s kept tremors retained `37.1%` SG(`w=5,p=2`) Nyquist ripple (`acc 1,046`)—pinpointing our #1 `v2.4.5` fix.
+- **2D PushT 5-arm × 3-seed + controlled `v2.4.5` ablation (`DiffusionPolicy`, L4 `bf16`):** While `v2.4.4` hit **`99.2% F1`** (`159/160` valid kept), its default `SG(w=5,p=2)` left Nyquist ripple (`accel 1,046`, `@20k` `71.5%`). **Swapping only to `v2.4.5`'s adaptive zero-Nyquist smoother (same L4 hardware, 3 seeds, deterministic `v2.4.4` baselines reused)** cleared `0/159` jerk warnings, **significantly lifted `@20k` IoU by `+4.9 pp` to `76.4%` (`p = 0.0251`, recovering `96.6%` of Clean `p = 0.25` NS)** (`+11.9 pp` vs. dirty `p = 3.8e-5`; `+19.3 pp` vs. drop-only `p = 1.5e-7`), raised `≥80%` to **`64.7%`** (beating old 17 rules `62.0%`), **tied Clean Oracle exactly on `≥95%` (`48.7% vs. 48.7%`, `p = 1.00`)**, and **slashed rollout acceleration `-47.8%` to `546.1` (smoothest overall, `-7.5%` smoother than Clean's `590.6`!)**.
 - **4-format `640×480` physical export (`v2.4.4`, T4 NVENC):** HDF5 **`98.8 img/s`**, RLDS **`104.0 img/s`**, ROS 2 MCAP **`92.4 img/s`**, ROS 1 `.bag` **`111.9 img/s`** (`1.7×–2.1×` faster than `v1.6.1`, `0.000 s` PTS drift, `LeRobotDataset len=400` pass).
 - **Fault-injected Real 6-DoF SO-101 5-arm × 3-seed (Blackwell RTX PRO 6000 `bf16`):** **`100.0% F1`** in `5.48 s` (score `55.3 → 97.8`). On `full_span @8k`, **`v2.4.4` (`5.23°`, accel `2,710`) beats both the old 17-rule baseline (`5.74°`, `3,130`, `-0.52°` / `-13.4%` smoother) and drop-only (`5.35°`, `3,106`)**. Note: running batch `adopt_lag_alignments` shifts training actions ahead of the native `~3`-frame Feetech hardware lag present in un-shifted offline test labels, which is why `v2.3+` cohort calibration marks uniform hardware lag as an info badge by default.
 - **Zero-injection native real SO-101 (Blackwell `bf16`, 3 seeds, `v2.4.4` cohort-calibrated):** `40/40` demos kept in `4.84 s` (`89.8 → 100.0`, 3 real spikes patched, `-13.7%` idle trimmed). At `@4k` active-span, `v2.4.4` converges faster and **significantly cuts jerk (`-12.3%`, `1,912 vs. 2,179°/s²`, `p = 0.0020`)** and `p99` (`-1.5°`); by `@8k`, raw catches up (`4.55° vs. 4.70°`, `p = 0.37` NS) and fits untrimmed idle borders tighter (`full_span 4.49° vs. 5.07°`).
@@ -130,7 +130,7 @@ Both the win and the honest gap matter here:
 <details>
 <summary>Expand: 2D PushT, Real SO-101 & TAPTIC charts, 12-second local QC benchmark & Colab notebooks</summary>
 
-![2D PushT v2.4.4 5-arm 3-seed benchmark](docs/assets/pusht-2d-benchmark.png)
+![2D PushT v2.4.5 adaptive smoother ablation benchmark](docs/assets/pusht-2d-benchmark.png)
 
 ![Real SO-101 Mixed v2.4.4 5-arm 3-seed benchmark](docs/assets/so101-mixed-3seed-benchmark.png)
 

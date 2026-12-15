@@ -139,7 +139,7 @@ export function computeDimensionScores(
         const spikesFixed = isEpisodeSpikesResolved(ep, recipe);
         const tailFixed = isEpisodeTailMismatchResolvedWithBounds(ep, effTrim);
         const lagFixed = Boolean(lagShifts[k]);
-        const isSmoothed = Boolean(smoothConfigs[k]);
+        const isSmoothed = Boolean(smoothConfigs[k]) && smoothConfigs[k]?.resolved !== false;
         const r = scoreSingleEpisodeDimension(ep, def.rules, isTrimmed, spikesFixed, tailFixed, lagFixed, isSmoothed);
         sumAfter += r.score;
         if (r.affected) affectedAfter += 1;
@@ -237,7 +237,7 @@ export function computeRuleBoard(
       if (def.rule === 'signal_step_spike' && isEpisodeSpikesResolved(ep, recipe)) continue;
       if (def.rule === 'video_frame_count' && isEpisodeTailMismatchResolvedWithBounds(ep, effTrim)) continue;
       if (def.rule === 'state_action_lag' && recipe.lag_shifts?.[key]) continue;
-      if (def.rule === 'high_action_jerk' && recipe.smooth_configs?.[key]) continue;
+      if (def.rule === 'high_action_jerk' && recipe.smooth_configs?.[key] && recipe.smooth_configs[key]?.resolved !== false) continue;
       hitAfter += 1;
     }
 

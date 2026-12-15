@@ -314,8 +314,11 @@ def effective_episode_score_and_grade(
         lag_pen = int(round(min(16.0, 8.0 + abs(int(metrics.get("lag_frames") or 0)) * 2.0)))
         ep_score = min(100, ep_score + lag_pen)
 
-    smoothed = bool(smooth_configs_map.get(key))
-    if smoothed and metrics.get("high_action_jerk_flagged"):
+    smooth_cfg = smooth_configs_map.get(key)
+    smooth_resolved = bool(smooth_cfg) and (
+        not isinstance(smooth_cfg, dict) or smooth_cfg.get("resolved") is not False
+    )
+    if smooth_resolved and metrics.get("high_action_jerk_flagged"):
         jerk_pen = int(round(min(25.0, max(10.0, float(metrics.get("jerk_index", 0.0)) * 6.0))))
         ep_score = min(100, ep_score + jerk_pen)
 
@@ -343,7 +346,7 @@ def effective_episode_score_and_grade(
             it.get("severity") == "warning"
             and not (it.get("rule") == "head_tail_idle" and cut > 0)
             and not (it.get("rule") == "state_action_lag" and lag_aligned)
-            and not (it.get("rule") == "high_action_jerk" and smoothed)
+            and not (it.get("rule") == "high_action_jerk" and smooth_resolved)
             for it in (ep.get("issues") or [])
         )
         grade = "warn" if (remaining_warn or ep_score < 80) else "good"

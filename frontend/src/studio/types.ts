@@ -45,6 +45,7 @@ export interface StudioMetrics {
   jerk_reversal_rate: number;
   jerk_peak_frames: number[];
   high_action_jerk_flagged: boolean;
+  recommended_smooth_config?: SmoothConfig | null;
   gripper_reversals: number;
   gripper_window_reversals: number;
   gripper_chatter_flagged: boolean;
@@ -79,9 +80,12 @@ export interface StudioMetrics {
 }
 
 export interface SmoothConfig {
+  method?: 'savgol' | 'binomial';
   window: 5 | 7 | 9;
   polyorder: number;
   columns: Array<'action' | 'observation.state'>;
+  resolved?: boolean;
+  residual_jerk_index?: number;
 }
 
 export interface RobotProfileItem {

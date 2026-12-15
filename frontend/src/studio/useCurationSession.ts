@@ -368,11 +368,19 @@ export function useCurationSession({
       if (!session) return;
       const key = String(episodeIndex);
       const cur = session.recipe.smooth_configs?.[key];
-      const nextCfg: SmoothConfig | null = cur ? null : { window: 5, polyorder: 2, columns: ['action'] };
+      const ep = session.episodes.find((e) => e.episode_index === episodeIndex);
+      const nextCfg: SmoothConfig | null = cur
+        ? null
+        : (ep?.metrics?.recommended_smooth_config ?? { method: 'savgol', window: 5, polyorder: 2, columns: ['action'] });
       void applyCurationPatch({ smooth_configs: { [key]: nextCfg } }, true);
       showToast(
         nextCfg
-          ? tr('已启用几何保真平滑 (Savitzky-Golay 5f)', 'Applied geometry-safe smoothing (5f)')
+          ? nextCfg.method === 'binomial'
+            ? tr(
+                `已启用零奈奎斯特二项式平滑 (${nextCfg.window}f)`,
+                `Applied zero-Nyquist binomial smoothing (${nextCfg.window}f)`,
+              )
+            : tr(`已启用几何保真平滑 (Savitzky-Golay ${nextCfg.window}f)`, `Applied geometry-safe smoothing (${nextCfg.window}f)`)
           : tr('已还原几何保真平滑', 'Cleared smoothing'),
       );
     },

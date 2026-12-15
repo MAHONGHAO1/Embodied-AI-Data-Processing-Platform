@@ -29,6 +29,7 @@ from .metrics_rules import (
     _validate_vector_columns,
 )
 from .physics_qc import analyze_episode_physics_qc
+from .signal_remedies import select_adaptive_smooth_config
 from .spike_repair import (
     _detect_signal_spikes,
     apply_spike_repairs_to_matrices,
@@ -147,6 +148,7 @@ def _empty_metrics() -> dict[str, Any]:
         "jerk_reversal_rate": 0.0,
         "jerk_peak_frames": [],
         "high_action_jerk_flagged": False,
+        "recommended_smooth_config": None,
         "gripper_reversals": 0,
         "gripper_window_reversals": 0,
         "gripper_chatter_flagged": False,
@@ -380,7 +382,11 @@ def analyze_episode_table(
         )
 
     jerk = _detect_action_jerk(action_mat, state_mat, profile=inspect_prof)
+    recommended_smooth_config: dict[str, Any] | None = None
     if jerk["flagged"]:
+        recommended_smooth_config = select_adaptive_smooth_config(
+            action_mat, state_mat, feature_names=feature_names, profile=inspect_prof
+        )
         first_peak = jerk["peak_frames"][0] if jerk["peak_frames"] else 0
         add_issue(
             "high_action_jerk",
@@ -437,6 +443,7 @@ def analyze_episode_table(
         "jerk_reversal_rate": jerk["reversal_rate"],
         "jerk_peak_frames": jerk["peak_frames"],
         "high_action_jerk_flagged": jerk["flagged"],
+        "recommended_smooth_config": recommended_smooth_config,
         "gripper_reversals": chatter["reversals"],
         "gripper_window_reversals": chatter["window_max_reversals"],
         "gripper_chatter_flagged": chatter["flagged"],

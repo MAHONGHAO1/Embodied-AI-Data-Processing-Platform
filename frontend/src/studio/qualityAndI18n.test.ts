@@ -190,6 +190,18 @@ describe('Bilingual Diagnostics, 23+1 Rule Scoring & Effective Remedies', () => 
     expect(eff.score).toBe(99);
     expect(eff.grade).toBe('good');
 
+    // v2.4.5: unresolved residual smoothing must NOT fake-refund jerk penalty or clear warning
+    const unresolvedRecipe = {
+      ...base.recipe,
+      lag_shifts: { '9': 4 },
+      smooth_configs: {
+        '9': { method: 'savgol' as const, window: 5 as const, polyorder: 2 as const, columns: ['action' as const], resolved: false },
+      },
+    };
+    const effUnresolved = getEffectiveEpisodeStatus(lagJerkEp, unresolvedRecipe);
+    expect(effUnresolved.score).toBe(84);
+    expect(effUnresolved.grade).toBe('warn');
+
     const dimsEn = computeDimensionScores([lagJerkEp], repairedRecipe, 'en');
     const physDim = dimsEn.find((d) => d.key === 'action_quality')!;
     expect(physDim.after).toBeGreaterThan(physDim.before);

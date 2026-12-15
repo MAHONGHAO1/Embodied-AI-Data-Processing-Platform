@@ -38,9 +38,12 @@ class SpikeRepairPayload(BaseModel):
 
 
 class SmoothConfigPayload(BaseModel):
+    method: Literal["savgol", "binomial"] = "savgol"
     window: Literal[5, 7, 9] = 5
     polyorder: int = Field(default=2, ge=1, le=2)
     columns: list[Literal["action", "observation.state"]] = Field(default_factory=lambda: ["action"])
+    resolved: bool | None = None
+    residual_jerk_index: float | None = None
 
 
 class CurationPatchRequest(BaseModel):
