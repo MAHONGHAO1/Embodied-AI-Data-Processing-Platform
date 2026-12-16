@@ -287,53 +287,89 @@ def calibrate_cohort_servo_lag(
     fps: float,
     score_fn: Any,
 ) -> None:
-    """Downgrade uniform 2-4 frame cohort follower servo lag from yellow warning to blue info."""
+    """Downgrade uniform 2-4f cohort servo lag to info and calibrate excess lag shift on anomalous outliers."""
     eps = list(episodes_summary.values())
     if len(eps) < 3:
         return
-    min_ratio = 1.0 if len(eps) == 3 else (0.75 if len(eps) == 4 else 0.60)
+    # Exclude unrepaired spike-error episodes and any corrupted episode whose velocity cross-correlation collapsed to 0,
+    # while keeping clean 0-lag episodes and intact-correlation episodes in the baseline servo-lag denominator.
+    _corrupted_lag_rules = {
+        "signal_non_static",
+        "camera_blackout_or_freeze",
+        "action_tracking_stall",
+        "joint_limit_saturation",
+        "high_action_jerk",
+        "visual_occlusion_or_flash",
+        "visual_blur",
+        "gripper_chatter",
+    }
+    active_eps = []
+    for ep in eps:
+        ep_rules = {iss.get("rule") for iss in (ep.get("issues") or [])}
+        if "signal_step_spike" in ep_rules:
+            continue
+        ep_lag_raw = int((ep.get("metrics") or {}).get("raw_best_lag") or (ep.get("metrics") or {}).get("lag_frames") or 0)
+        if ep_lag_raw == 0 and (ep_rules & _corrupted_lag_rules):
+            continue
+        active_eps.append(ep)
+    denom_eps = active_eps if len(active_eps) >= 3 else eps
+    min_ratio = 1.0 if len(denom_eps) == 3 else (0.75 if len(denom_eps) == 4 else 0.60)
     lags = [
         int((ep.get("metrics") or {}).get("raw_best_lag") or (ep.get("metrics") or {}).get("lag_frames") or 0)
-        for ep in eps
+        for ep in denom_eps
     ]
     gentle = [lg for lg in lags if 2 <= lg <= 4]
-    if len(gentle) / len(eps) < min_ratio:
+    if len(gentle) / len(denom_eps) < min_ratio:
         return
     med_lag = float(np.median(gentle))
     consistent = [lg for lg in gentle if abs(lg - med_lag) <= 1.0]
-    if len(consistent) / len(eps) < min_ratio:
+    if len(consistent) / len(denom_eps) < min_ratio:
         return
 
+    med_int = int(round(med_lag))
     safe_fps = max(1.0, float(fps or 30.0))
     for ep in eps:
         old_m = ep.get("metrics") or {}
         ep_lag = int(old_m.get("raw_best_lag") or old_m.get("lag_frames") or 0)
-        if not (2 <= ep_lag <= 4 and abs(ep_lag - med_lag) <= 1.0):
-            continue
-        lag_ms = old_m.get("lag_ms") or round((ep_lag / safe_fps) * 1000.0, 1)
-        new_metrics = {
-            **old_m,
-            "lag_frames": ep_lag,
-            "lag_ms": lag_ms,
-            "suggested_lag_shift": int(old_m.get("suggested_lag_shift") or ep_lag),
-            "lag_is_hardware_characteristic": True,
-            "lag_flagged": False,
-        }
-        new_issues: list[dict[str, Any]] = []
-        for iss in ep.get("issues") or []:
-            if iss.get("rule") == "state_action_lag":
-                new_issues.append({
-                    **iss,
-                    "severity": "info",
-                    "message": (
-                        f"检测到该机型固有 ~{ep_lag} 帧 ({lag_ms} ms) 马达跟随延迟（不扣健康分，训练前可一键对齐补偿）"
-                    ),
-                })
-            else:
-                new_issues.append(iss)
-        ep["metrics"] = new_metrics
-        ep["issues"] = new_issues
-        ep["score"], ep["grade"] = score_fn(new_issues, new_metrics)
+        if 2 <= ep_lag <= 4 and abs(ep_lag - med_lag) <= 1.0:
+            lag_ms = old_m.get("lag_ms") or round((ep_lag / safe_fps) * 1000.0, 1)
+            new_metrics = {
+                **old_m,
+                "cohort_servo_lag": med_int,
+                "lag_frames": ep_lag,
+                "lag_ms": lag_ms,
+                "suggested_lag_shift": int(old_m.get("suggested_lag_shift") or ep_lag),
+                "lag_is_hardware_characteristic": True,
+                "lag_flagged": False,
+            }
+            new_issues: list[dict[str, Any]] = []
+            for iss in ep.get("issues") or []:
+                if iss.get("rule") == "state_action_lag":
+                    new_issues.append({
+                        **iss,
+                        "severity": "info",
+                        "message": (
+                            f"检测到该机型固有 ~{ep_lag} 帧 ({lag_ms} ms) 马达跟随延迟（不扣健康分，训练前可一键对齐补偿）"
+                        ),
+                    })
+                else:
+                    new_issues.append(iss)
+            ep["metrics"] = new_metrics
+            ep["issues"] = new_issues
+            ep["score"], ep["grade"] = score_fn(new_issues, new_metrics)
+        elif old_m.get("lag_flagged") and ep_lag > med_int + 1:
+            excess_shift = int(ep_lag - med_int)
+            ep["metrics"] = {
+                **old_m,
+                "cohort_servo_lag": med_int,
+                "excess_lag_frames": excess_shift,
+                "suggested_lag_shift": excess_shift,
+            }
+        else:
+            ep["metrics"] = {
+                **old_m,
+                "cohort_servo_lag": med_int,
+            }
 
 
 def apply_custom_rules_to_episodes(

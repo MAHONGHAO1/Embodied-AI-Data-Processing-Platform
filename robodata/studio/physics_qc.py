@@ -18,12 +18,15 @@ from __future__ import annotations
 
 from functools import lru_cache
 import math
+import re
 from typing import Any
 
 import numpy as np
 
 from .channel_semantics import classify_channels, fast_percentile_single, fast_percentiles_pair
 from .robot_profiles import resolve_robot_profile
+
+_GRIPPER_LAG_SKIP_RE = re.compile(r"(?:gripper|jaw|claw)", re.IGNORECASE)
 
 
 def _select_continuous_dims(
@@ -84,8 +87,13 @@ def _classify_action_space(
     return "position"
 
 
-def _compute_lag_correlations(cmd: np.ndarray, meas: np.ndarray, lags: list[int]) -> dict[int, float]:
-    """Batched 2D cumulative-sum Pearson correlations across all candidate lags (mean-centered for float64 stability)."""
+def _compute_lag_correlations(
+    cmd: np.ndarray,
+    meas: np.ndarray,
+    lags: list[int],
+    weights: np.ndarray | None = None,
+) -> dict[int, float]:
+    """Batched 2D cumulative-sum Pearson correlations across all candidate lags (optionally motion-SNR weighted)."""
     cmd = cmd - cmd.mean(axis=0, keepdims=True)
     meas = meas - meas.mean(axis=0, keepdims=True)
     m, d = cmd.shape
@@ -130,8 +138,13 @@ def _compute_lag_correlations(cmd: np.ndarray, meas: np.ndarray, lags: list[int]
 
     valid = (denom > 1e-8) & (len_arr[:, None] > 0)
     ratios = np.where(valid, cov / np.where(valid, denom, 1.0), 0.0)
-    counts = valid.sum(axis=1)
-    means = np.where(counts > 0, ratios.sum(axis=1) / np.maximum(counts, 1), 0.0)
+    if weights is not None and weights.shape == (d,) and float(weights.sum()) > 1e-12:
+        w_mat = np.where(valid, weights[None, :], 0.0)
+        w_sum = w_mat.sum(axis=1)
+        means = np.where(w_sum > 1e-12, (ratios * w_mat).sum(axis=1) / np.where(w_sum > 1e-12, w_sum, 1.0), 0.0)
+    else:
+        counts = valid.sum(axis=1)
+        means = np.where(counts > 0, ratios.sum(axis=1) / np.maximum(counts, 1), 0.0)
     return {lag: float(means[idx_k]) for idx_k, lag in enumerate(lags)}
 
 
@@ -177,12 +190,50 @@ def detect_state_action_lag_and_stall(
     space = _classify_action_space(state[:n], action[:n], dims)
     s64 = state[:n, dims].astype(np.float64, copy=False)
     a64 = action[:n, dims].astype(np.float64, copy=False)
-    # Use velocity cross-correlation in position space so smooth low-frequency trajectories have sharp lag peaks
-    ds64 = s64[1:] - s64[:-1]
-    cmd, meas = (a64[:-1], ds64) if space == "delta" else (a64[1:] - a64[:-1], ds64)
+    safe_fps = max(1.0, float(fps or 30.0))
 
-    lags = list(range(-6, 9))
-    corrs = _compute_lag_correlations(cmd, meas, lags)
+    # Exclude parallel-jaw gripper channels from arm kinematic phase-lag estimation when >=2 non-gripper joints exist,
+    # because compliant object-contact closure stalls gripper state behind gripper command by 4-6 frames legitimately.
+    lag_dims = dims
+    if feature_names:
+        non_grip = [
+            d for d in dims
+            if not (d < len(feature_names) and feature_names[d] and _GRIPPER_LAG_SKIP_RE.search(str(feature_names[d])))
+        ]
+        if len(non_grip) >= 2:
+            lag_dims = non_grip
+
+    s_lag = state[:n, lag_dims].astype(np.float64, copy=False) if lag_dims != dims else s64
+    a_lag = action[:n, lag_dims].astype(np.float64, copy=False) if lag_dims != dims else a64
+
+    if space == "delta":
+        cmd, meas = a_lag[:-1], s_lag[1:] - s_lag[:-1]
+        chan_weights = None
+    else:
+        if safe_fps >= 40.0 and n >= 24:
+            # Zero-phase 3-tap Pascal pre-filter [1,2,1]/4 suppresses 62.5% white encoder quantization
+            # variance with identically zero phase shift before finite-difference velocity correlation.
+            s_pad = np.pad(s_lag, ((1, 1), (0, 0)), mode="edge")
+            a_pad = np.pad(a_lag, ((1, 1), (0, 0)), mode="edge")
+            s_filt = 0.25 * s_pad[:-2] + 0.5 * s_pad[1:-1] + 0.25 * s_pad[2:]
+            a_filt = 0.25 * a_pad[:-2] + 0.5 * a_pad[1:-1] + 0.25 * a_pad[2:]
+            cmd = a_filt[1:] - a_filt[:-1]
+            meas = s_filt[1:] - s_filt[:-1]
+        else:
+            cmd = a_lag[1:] - a_lag[:-1]
+            meas = s_lag[1:] - s_lag[:-1]
+
+        if s_lag.shape[1] > 1:
+            p5_l, p95_l = fast_percentiles_pair(s_lag, 5.0, 95.0)
+            spans_l = np.maximum(p95_l - p5_l, 0.0)
+            p75_span = float(fast_percentile_single(spans_l, 75.0))
+            w_raw = np.minimum(spans_l, 2.5 * max(p75_span, 1e-6))
+            chan_weights = w_raw if float(w_raw.sum()) > 1e-12 else None
+        else:
+            chan_weights = None
+
+    lags = list(range(-6, 10))
+    corrs = _compute_lag_correlations(cmd, meas, lags, weights=chan_weights)
     r0 = corrs[0]
     r1 = corrs[1]
     best_lag = max(lags, key=lambda k: (round(corrs[k], 6), -abs(k)))
@@ -205,7 +256,6 @@ def detect_state_action_lag_and_stall(
         and (res_best / res_base) <= min(0.75, max_err_ratio + 0.15)
     )
 
-    safe_fps = max(1.0, float(fps or 30.0))
     lag_ms = round((best_lag / safe_fps) * 1000.0, 1)
 
     # Position-space tracking NRMSE & sustained stall under command

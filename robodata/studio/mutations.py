@@ -381,14 +381,23 @@ def _batch_adopt_lag_alignments(
     decisions: dict[str, str],
     lag_shifts: dict[str, int],
 ) -> int:
+    kept_eps = [
+        (ep_idx, ep)
+        for ep_idx, ep in session.episodes.items()
+        if decisions.get(str(ep_idx)) != "drop"
+    ]
+    has_flagged_outliers = any(
+        bool((ep.get("metrics") or {}).get("lag_flagged"))
+        for _, ep in kept_eps
+    )
     affected = 0
-    for ep_idx, ep in session.episodes.items():
-        key = str(ep_idx)
-        if decisions.get(key) == "drop":
+    for ep_idx, ep in kept_eps:
+        metrics = ep.get("metrics") or {}
+        if has_flagged_outliers and not metrics.get("lag_flagged"):
             continue
-        sug = int((ep.get("metrics") or {}).get("suggested_lag_shift") or 0)
+        sug = int(metrics.get("suggested_lag_shift") or 0)
         if sug != 0:
-            lag_shifts[key] = max(-8, min(8, sug))
+            lag_shifts[str(ep_idx)] = max(-8, min(8, sug))
             affected += 1
     return affected
 

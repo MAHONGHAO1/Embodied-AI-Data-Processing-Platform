@@ -11,7 +11,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Interactive Showcase](https://img.shields.io/badge/interactive-mahonghao1.github.io%2Frobodata-c43c1c.svg)](https://mahonghao1.github.io/robodata/)
 
-I built RoboData (`v2.6.1`) after losing too many imitation-learning runs to quiet teleoperation data bugs—now with read-only `meta/calibration.json` & `meta/sync_audit.jsonl` inspection, Three.js 3D calibrated camera frustums, and sidecar preservation on export.
+I built RoboData (`v2.6.2`) after losing too many imitation-learning runs to quiet teleoperation data bugs—now with 50 Hz bimanual motion-weighted lag detection & cohort-relative excess-shift alignment, read-only `meta/calibration.json` & `meta/sync_audit.jsonl` inspection, and Three.js 3D calibrated camera frustums.
 
 When you finish recording a few hundred real-robot episodes, a handful almost always hide frozen cameras, blurry frames, 1-frame sensor spikes, state–action lag, or half a minute of dead air before the arm moves. And when you merge two days of LeRobot logs, MP4 timestamp seams love to blow up training.
 
@@ -128,11 +128,12 @@ This suite mixes **optical blur + flash occlusion**, **actuator stalls + joint-l
 | **D · Fair drop-only** | 50.0% | 14 | 32.7% ± 8.3% | `30% / 42% / 26%` | 35.8 rad/s² |
 | **V1 · Old 17-rule baseline** | 50.0% (leaked 12) | 44 | 40.0% ± 10.0% | `30% / 50% / 40%` | 41.1 rad/s² |
 | **B · RoboData `v2.4.4` (zero-label)** | **100.0% (0 FP / 0 FN)** | **40** | **40.7% ± 6.1%** | **`34% / 42% / 46%`** | **31.7 rad/s²** |
+| **B++ · RoboData `v2.6.2` (50Hz lag + excess shift)** | **100.0% (0 FP / 0 FN)** | **40** | **46.7% ± 11.5%** | **`40% / 60% / 40%`** | **30.9 rad/s²** |
 | **C · Clean oracle** | — | 40 | 52.0% ± 15.9% | `46% / 40% / 70%` | 29.4 rad/s² |
 
 - **`100.0% F1` on unrecoverable faults in `22.3 s` with zero labels**; the old 17 rules leaked all 12 blur/occlusion/stall failures (`50.0% F1`). All `40/40` valid demos are kept—nearly 3× what drop-only keeps.
-- Rollout acceleration falls to **`31.7 rad/s²`**, `22.8%` smoother than the old 17 rules and close to the clean oracle's `29.4`.
-- With `v2.4.5`'s adaptive zero-Nyquist smoother, worst-case exported acceleration drops another **57×** (`0/40` flagged), and the pooled `5k–20k` success rate (`40.8%`, 600 rollouts) beats raw dirty significantly (`p = 0.035`).
+- **`v2.6.2` lifts 50 Hz bimanual lag recall from `4/8` to `8/8` (100%)**: `@20k` full transfer reaches **`46.7%`**, **`+14.0 pp` over drop-only (95% CI `6.0–22.0`, `p = 0.0010`)** and **`+15.3 pp` over raw dirty (`p = 0.0016`)**, while rollout acceleration drops to **`30.9 rad/s²`** (`24.8%` smoother than the old 17 rules and close to the clean oracle's `29.4`).
+- Adaptive zero-Nyquist smoothing cuts worst-case exported acceleration by **57×** (`0/40` flagged).
 
 ![3D Bimanual ALOHA v2.4.4 5-arm 3-seed benchmark](docs/assets/aloha-3d-3seed-benchmark.png)
 

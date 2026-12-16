@@ -1,4 +1,4 @@
-# Cloud GPU Multi-Track Benchmarks — Unified `robodata-workbench==2.4.4 / 2.4.5` Suite
+# Cloud GPU Multi-Track Benchmarks — Unified `robodata-workbench==2.4.4 / 2.4.5 / 2.6.2` Suite
 
 Every table below comes from end-to-end NVIDIA cloud GPU runs (`A100-SXM4 40GB bf16`, `RTX PRO 6000 Blackwell 96GB bf16`, `L4 24GB bf16`, and `T4 15GB fp16`) using **unmodified official HuggingFace LeRobot policies** (`ACTPolicy` and `DiffusionPolicy`) and **zero ground-truth fault labels** during curation.
 
@@ -31,13 +31,17 @@ Tracks 1–6 were run end-to-end under `robodata-workbench==2.4.4` with **100% h
 | **V1 · Old 17-rule baseline** | 50.0% | 44 | 40.0% ± 10.0% | `30% / 50% / 40%` | 79.3% | 2.553 | 41.11 rad/s² |
 | **B · RoboData `v2.4.4`** | **100.0%** | **40** | **40.7% ± 6.1%** | **`34% / 42% / 46%`** | **77.3%** | **2.420** | **31.73 rad/s²** |
 | **B+ · RoboData `v2.4.5` (adaptive)** | **100.0%** | **40** | **40.0% ± 12.0%** | **`28% / 52% / 40%`** | **74.7%** | **2.393** | **32.66 rad/s²** |
+| **B++ · RoboData `v2.6.2` (50Hz lag + excess shift)** | **100.0%** | **40** | **46.7% ± 11.5%** | **`40% / 60% / 40%`** | **78.0%** | **2.587** | **30.93 rad/s²** |
 | **C · Clean oracle** | — | 40 | 52.0% ± 15.9% | `46% / 40% / 70%` | 86.7% | 2.833 | 29.37 rad/s² |
 
 - **Paired tests (`N=150` rollouts @ `20k`)**:
   - `v2.4.4` vs. `Raw Dirty`: **`+9.33 pp`** (`95% CI [+0.00, +18.67]`, `34` wins / `20` losses, exact two-sided McNemar `p = 0.0759`).
   - `v2.4.4` vs. `Drop-Only`: **`+8.00 pp`** (`95% CI [-0.67, +16.67]`, `29` wins / `17` losses, `p = 0.1038`).
   - `v2.4.4` vs. `Old 17-Rule`: `+0.67 pp` transfer (`p = 1.00`) with tighter seed variance (`±6.1%` vs. `±10.0%`) and **`-22.8%` lower rollout acceleration (`31.73` vs. `41.11 rad/s²`)**.
-  - **Controlled `v2.4.5` ablation on ALOHA (`arm_b_v245 × 3` on A100 `bf16`, deterministic baselines reused)**: Direct parquet audit confirmed `v2.4.5` cut worst-case tremor acceleration by **57× (`0.185 → 0.00324`, `0/40` episodes still flagged)**. Downstream, `v2.4.5` improved early convergence (`@5k: 38.0% → 40.7%`, `@10k: 36.7% → 39.3%`), achieved **`40.83%`** pooled `5k–20k` transfer (`+5.67 pp` vs. Raw Dirty, `p = 0.0352`; statistically tied with `v2.4.4` `+0.83 pp`, `p = 0.74`, and with Clean Oracle `-4.00 pp`, `p = 0.109` NS across 600 rollouts). This cleanly isolates the remaining `@20k` gap on ALOHA (`ACTPolicy`, `chunk_size=100`): 100-step chunking already absorbs Nyquist tremor, whereas the 4/8 unaligned 50 Hz dual-arm `control_lag` runs account for the residual gap—in sharp contrast to `DiffusionPolicy` on PushT below!
+  - **Controlled `v2.4.5` ablation on ALOHA (`arm_b_v245 × 3` on A100 `bf16`, deterministic baselines reused)**: Direct parquet audit confirmed `v2.4.5` cut worst-case tremor acceleration by **57× (`0.185 → 0.00324`, `0/40` episodes still flagged)** and achieved `40.83%` pooled `5k–20k` transfer (`+5.67 pp` vs. Raw Dirty, `p = 0.0352`), isolating the remaining `@20k` gap to the 4/8 unaligned 50 Hz dual-arm `control_lag` runs.
+  - **Controlled `v2.6.2` bimanual 50 Hz lag + cohort-relative excess-shift rerun on ALOHA (`arm_b_v251` codebase, now released as `v2.6.2`, A100 `bf16` × 3 seeds, deterministic baselines reused)**: Upgrading 50 Hz lag detection (`[1,2,1]/4` zero-phase pre-filter + motion-weighted correlation excluding compliant grippers) lifted 5-frame lag recall from `4/8 (50%)` to **`8/8 (100%)`** while preserving `0` FP on clean runs and applying only the cohort-relative excess shift (`+5` frames, keeping the 2-frame PD servo lead intact). Downstream `@20k` full transfer jumped to **`46.7% ± 11.5%`** (`40% / 60% / 40%`, Accel RMS **`30.93 rad/s²`**, close to clean oracle `29.37`):
+    - `@20k` (`N=150` paired): **`+14.00 pp`** vs. Drop-Only (`95% CI [+6.00, +22.00]`, `p = 0.0010`); **`+15.33 pp`** vs. Raw Dirty (`95% CI [+6.00, +24.67]`, `p = 0.0016`); significantly outperforms every single-component ablation (`+12.67 pp` vs. gate-only `34.0%`, `p = 0.0023`; `+15.33 pp` vs. lag-only `31.3%`, `p = 0.0001`; `+9.33 pp` vs. smooth-only `37.3%`, `p = 0.0164`); vs. Clean Oracle `-5.33 pp` (`p = 0.276` NS); vs. `v2.4.4` `+6.00 pp` (`p = 0.117` NS).
+    - Pooled `5k–20k` (`N=600` paired): `40.17%`, **`+5.00 pp`** vs. Raw Dirty (`95% CI [+0.17, +9.83]`, `p = 0.0441`); vs. Drop-Only `+1.83 pp` (`p = 0.449` NS); vs. Clean Oracle `-4.67 pp` (`p = 0.0488`).
 
 ![3D Bimanual ALOHA v2.4.4 5-arm 3-seed benchmark](assets/aloha-3d-3seed-benchmark.png)
 
