@@ -39,6 +39,35 @@ describe('Three.js WebGL2 SpatialTrajectory3D & Scene Rig', () => {
             gripper: [0, 0, 1, 1],
             jump_frames: [2],
             bounds: { min: [0, 0, 0], max: [0.3, 0.25, 0.3] },
+            camera_frustums: [
+              {
+                camera: 'observation.images.cam_front',
+                short_name: 'cam_front',
+                mount_type: 'eye_to_hand',
+                parent_frame: 'base',
+                reprojection_error_px: 0.0,
+                apex: [0.5, 0.4, 0.5],
+                corners: [[0.2, 0.2, 0.2], [0.4, 0.2, 0.2], [0.4, 0.4, 0.2], [0.2, 0.4, 0.2]],
+              },
+            ],
+            calibration_summary: {
+              has_calibration: true,
+              calibration_source: 'mujoco_ground_truth',
+              robot_type: 'franka_panda',
+              camera_count: 1,
+              cameras: [],
+              has_sync_audit: true,
+              sync_episodes_audited: 2,
+              max_skew_ms: 1.2,
+              degraded_episode_indices: [],
+              stale_episode_indices: [],
+            },
+            episode_sync_audit: {
+              episode_index: 1,
+              max_skew_ms: 1.2,
+              degraded_frames: 0,
+              stale_frames: 0,
+            },
           });
         }
         return jsonResp({});
@@ -59,6 +88,8 @@ describe('Three.js WebGL2 SpatialTrajectory3D & Scene Rig', () => {
     );
 
     expect(await screen.findByText('XYZ')).toBeInTheDocument();
+    expect(screen.getByTestId('calib-sync-strip')).toHaveTextContent('mujoco_ground_truth');
+    fireEvent.click(screen.getByTestId('toggle-3d-frustums'));
     fireEvent.click(await screen.findByRole('button', { name: /跳至跳变帧 #2/ }));
     expect(onJump).toHaveBeenCalledWith(2);
 
@@ -87,8 +118,25 @@ describe('Three.js WebGL2 SpatialTrajectory3D & Scene Rig', () => {
       gripper: [0, 0, 1, 1],
       jump_frames: [2],
       bounds: { min: [0, 0, 0] as [number, number, number], max: [0.3, 0.25, 0.3] as [number, number, number] },
+      camera_frustums: [
+        {
+          camera: 'observation.images.cam_front',
+          short_name: 'cam_front',
+          mount_type: 'eye_to_hand',
+          parent_frame: 'base',
+          reprojection_error_px: 0.0,
+          apex: [0.5, 0.4, 0.5] as [number, number, number],
+          corners: [
+            [0.2, 0.2, 0.2] as [number, number, number],
+            [0.4, 0.2, 0.2] as [number, number, number],
+            [0.4, 0.4, 0.2] as [number, number, number],
+            [0.2, 0.4, 0.2] as [number, number, number],
+          ],
+        },
+      ],
     };
     const rig = buildTrajectorySceneRig(trajPayload);
+    expect(rig.frustumGroup.children).toHaveLength(1);
     expect(rig.anomalyMeshes).toHaveLength(1);
     expect(rig.anomalyMeshes[0].userData.frameIndex).toBe(2);
     expect(findNearestFrameIndex([0, 10, 20], 14)).toBe(1);

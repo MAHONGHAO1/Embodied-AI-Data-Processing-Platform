@@ -3,6 +3,7 @@ import type { Trajectory3DResponse } from '../types';
 
 export interface TrajectorySceneRig {
   group: THREE.Group;
+  frustumGroup: THREE.Group;
   anomalyMeshes: THREE.Mesh[];
   headSphere: THREE.Mesh;
   dropLine: THREE.Line;
@@ -97,7 +98,35 @@ export function buildTrajectorySceneRig(data: Trajectory3DResponse | null): Traj
   dropLine.visible = pts.length > 0;
   group.add(headSphere, dropLine);
 
-  return { group, anomalyMeshes, headSphere, dropLine };
+  const frustumGroup = new THREE.Group();
+  const frustums = Array.isArray(data?.camera_frustums) ? data.camera_frustums : [];
+  for (const fr of frustums) {
+    if (!Array.isArray(fr.apex) || !Array.isArray(fr.corners) || fr.corners.length < 4) continue;
+    const isEih = fr.mount_type === 'eye_in_hand';
+    const colorHex = isEih ? 0xf59e0b : 0x38bdf8;
+    const apex = new THREE.Vector3(fr.apex[0], fr.apex[1], fr.apex[2]);
+    const corners = fr.corners.slice(0, 4).map((c) => new THREE.Vector3(c[0], c[1], c[2]));
+    const segPts: THREE.Vector3[] = [];
+    for (let i = 0; i < 4; i++) {
+      segPts.push(apex, corners[i]);
+      segPts.push(corners[i], corners[(i + 1) % 4]);
+    }
+    const lineGeo = new THREE.BufferGeometry().setFromPoints(segPts);
+    const lineMat = new THREE.LineBasicMaterial({ color: colorHex, transparent: true, opacity: 0.8 });
+    const camGroup = new THREE.Group();
+    camGroup.name = fr.short_name || fr.camera;
+    camGroup.add(new THREE.LineSegments(lineGeo, lineMat));
+    const sensor = new THREE.Mesh(
+      new THREE.BoxGeometry(0.06, 0.04, 0.045),
+      new THREE.MeshStandardMaterial({ color: colorHex, emissive: colorHex, emissiveIntensity: 0.45 }),
+    );
+    sensor.position.copy(apex);
+    camGroup.add(sensor);
+    frustumGroup.add(camGroup);
+  }
+  group.add(frustumGroup);
+
+  return { group, frustumGroup, anomalyMeshes, headSphere, dropLine };
 }
 
 export function syncTrajectoryPlayhead(

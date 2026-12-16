@@ -14,6 +14,7 @@ from typing import Any
 import numpy as np
 import pyarrow as pa
 
+from .calibration_sync import load_sync_audit_map, summarize_calibration_and_sync
 from .curation import compute_before_after_summary
 from .fs import is_network_path
 from .insights import compute_dataset_insights
@@ -245,6 +246,18 @@ class StudioSession:
     _subscribers: list[tuple[asyncio.AbstractEventLoop, asyncio.Queue]] = field(default_factory=list, repr=False)
     _cancelled: bool = False
     _insights_cache: tuple[str, dict[str, Any]] | None = field(default=None, repr=False)
+    _calib_sync_cache: dict[str, Any] | None = field(default=None, repr=False)
+    _sync_audit_cache: dict[int, dict[str, Any]] | None = field(default=None, repr=False)
+
+    def calibration_sync_summary(self) -> dict[str, Any]:
+        if self._calib_sync_cache is None:
+            self._calib_sync_cache = summarize_calibration_and_sync(self.root_path)
+        return self._calib_sync_cache
+
+    def episode_sync_audit(self, episode_index: int) -> dict[str, Any] | None:
+        if self._sync_audit_cache is None:
+            self._sync_audit_cache = load_sync_audit_map(self.root_path)
+        return self._sync_audit_cache.get(int(episode_index))
 
     def subscribe(self) -> tuple[asyncio.AbstractEventLoop, asyncio.Queue]:
         loop = asyncio.get_running_loop()
@@ -309,6 +322,7 @@ class StudioSession:
                 "episodes": ep_list,
                 "recipe": self.recipe,
                 "recipe_handoff": self.recipe_handoff,
+                "calibration_sync": self.calibration_sync_summary(),
                 "summary": summary,
             }
 
@@ -443,6 +457,7 @@ class StudioSession:
                 "lag_shift": ep_lag,
                 "smooth_config": ep_smooth,
                 "repair_overlay": repair_overlay,
+                "sync_audit": self.episode_sync_audit(episode_index),
                 "channel_names": channel_names,
                 "timestamps": ts_list,
                 "frame_indices": fi_list,

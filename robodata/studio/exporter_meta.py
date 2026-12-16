@@ -285,8 +285,10 @@ def write_v3_tables_and_reports(
     started: float,
     save_html: bool,
     emit_progress: Any,
+    kept_episode_pairs: list[tuple[int, int]] | None = None,
 ) -> dict[str, Any]:
     import time
+    from .calibration_sync import copy_calibration_sync_sidecars
     from .curation import compute_before_after_summary
 
     total_steps = len(new_episode_rows)
@@ -361,6 +363,7 @@ def write_v3_tables_and_reports(
     (target / "meta" / "stats.json").write_text(
         json.dumps(stats_payload, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8"
     )
+    copy_calibration_sync_sidecars(source_root, target, kept_episode_pairs)
 
     emit_progress("verifying", completed_eps=total_steps, completed_frames=global_frame, detail="PTS", force=True)
     ts_verify = verify_exported_timestamps(target, new_episode_rows, cameras, export_fps)

@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from ..errors import explain_error
 from .asset_catalog import delete_catalog_asset, list_catalog, scan_catalog_root, update_catalog_tags
+from .calibration_sync import build_camera_frustums_3d, load_calibration_json
 from .engine import get_studio_manager
 from .fs import is_remote_browse_allowed
 from .signal_remedies import apply_all_signal_remedies
@@ -109,6 +110,10 @@ def get_episode_trajectory_3d(
         if t_in > 0:
             res["frame_indices"] = [int(i) + t_in for i in res["frame_indices"]]
             res["jump_frames"] = [int(i) + t_in for i in res["jump_frames"]]
+        cal_dict = load_calibration_json(session.root_path)
+        res["camera_frustums"] = build_camera_frustums_3d(cal_dict)
+        res["calibration_summary"] = session.calibration_sync_summary()
+        res["episode_sync_audit"] = session.episode_sync_audit(episode_index)
         return res
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

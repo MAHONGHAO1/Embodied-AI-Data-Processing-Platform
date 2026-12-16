@@ -276,6 +276,49 @@ export interface BatchQueueJob {
   items: BatchQueueItem[];
 }
 
+export interface CameraFrustum3D {
+  camera: string;
+  short_name: string;
+  mount_type: 'eye_to_hand' | 'eye_in_hand' | string;
+  parent_frame: string;
+  reprojection_error_px: number;
+  apex: [number, number, number];
+  corners: Array<[number, number, number]>;
+}
+
+export interface CalibrationSyncSummary {
+  has_calibration: boolean;
+  calibration_source: string | null;
+  robot_type: string | null;
+  camera_count: number;
+  cameras: Array<{
+    camera: string;
+    short_name: string;
+    mount_type: string;
+    parent_frame: string;
+    width: number;
+    height: number;
+    reprojection_error_px: number;
+  }>;
+  has_sync_audit: boolean;
+  sync_episodes_audited: number;
+  max_skew_ms: number | null;
+  degraded_episode_indices: number[];
+  stale_episode_indices: number[];
+}
+
+export interface EpisodeSyncAudit {
+  episode_index: number;
+  source_episode_index?: number;
+  mode?: string;
+  max_skew_ms: number;
+  p95_skew_ms?: number;
+  mean_skew_ms?: number;
+  degraded_frames: number;
+  stale_frames: number;
+  total_frames?: number;
+}
+
 export interface Trajectory3DResponse {
   source: 'state' | 'action';
   mode: 'xyz' | 'pca' | 'custom' | 'empty';
@@ -288,6 +331,9 @@ export interface Trajectory3DResponse {
   gripper: number[];
   jump_frames: number[];
   bounds: { min: [number, number, number]; max: [number, number, number] };
+  camera_frustums?: CameraFrustum3D[];
+  calibration_summary?: CalibrationSyncSummary;
+  episode_sync_audit?: EpisodeSyncAudit | null;
 }
 
 export interface CatalogAsset {

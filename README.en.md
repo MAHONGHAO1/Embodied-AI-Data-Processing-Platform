@@ -11,7 +11,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Interactive Showcase](https://img.shields.io/badge/interactive-mahonghao1.github.io%2Frobodata-c43c1c.svg)](https://mahonghao1.github.io/robodata/)
 
-I built RoboData (`v2.6.0`) after losing too many imitation-learning runs to quiet teleoperation data bugs.
+I built RoboData (`v2.6.1`) after losing too many imitation-learning runs to quiet teleoperation data bugs—now with read-only `meta/calibration.json` & `meta/sync_audit.jsonl` inspection, Three.js 3D calibrated camera frustums, and sidecar preservation on export.
 
 When you finish recording a few hundred real-robot episodes, a handful almost always hide frozen cameras, blurry frames, 1-frame sensor spikes, state–action lag, or half a minute of dead air before the arm moves. And when you merge two days of LeRobot logs, MP4 timestamp seams love to blow up training.
 

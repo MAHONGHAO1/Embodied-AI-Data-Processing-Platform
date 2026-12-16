@@ -11,7 +11,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![互动展示页](https://img.shields.io/badge/interactive-mahonghao1.github.io%2Frobodata-c43c1c.svg)](https://mahonghao1.github.io/robodata/)
 
-这是我被机器人遥操数据坑多了以后写的一个本地开源工具（当前版本 **`v2.6.0`**）。
+这是我被机器人遥操数据坑多了以后写的一个本地开源工具（当前版本 **`v2.6.1`**，新增上游 `meta/calibration.json` + `meta/sync_audit.jsonl` 只读解析、Three.js 3D 标定相机视锥体与导出透传）。
 
 平时录完几百条真机轨迹，最怕里面偷偷混着几条相机冻帧、镜头糊片、传感器突然抽一下、状态和动作对不齐、或者开头结尾几十秒没动弹的废片；也怕把不同天采的 LeRobot 数据合到一起，一进训练就报时间戳错误。
 

@@ -16,6 +16,7 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from .calibration_sync import copy_calibration_sync_sidecars
 from .export_accel import build_lerobot_v3_features, open_h264_output_stream
 from .export_pipeline import OnlineRgbStatsAccumulator, numpy_2d_to_arrow_list
 from .formats_common import _get_h5py
@@ -481,6 +482,8 @@ def write_multiformat_v3_metadata(
         precomputed_camera_stats=pre_stats,
     )
     (target / "meta" / "stats.json").write_text(json.dumps(stats_payload, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
+    src_root = Path(str(session_meta["root_path"])) if session_meta.get("root_path") else None
+    copy_calibration_sync_sidecars(src_root, target)
     emit("verifying", eps_done=len(new_episode_rows), frames_done=global_frame, detail="PTS")
     ts_verify = verify_exported_timestamps(target, new_episode_rows, cameras, export_fps)
     return stats_warnings, ts_verify
@@ -537,3 +540,5 @@ def write_multiformat_v21_metadata(
         "\n".join(json.dumps(item, ensure_ascii=False, allow_nan=False) for item in v21_ep_stats) + "\n",
         encoding="utf-8",
     )
+    src_root = Path(str(session_meta["root_path"])) if session_meta.get("root_path") else None
+    copy_calibration_sync_sidecars(src_root, target)

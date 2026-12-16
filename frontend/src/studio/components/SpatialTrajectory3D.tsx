@@ -36,6 +36,7 @@ export function SpatialTrajectory3D({
   onJumpRef.current = onJumpToFrame;
 
   const [source, setSource] = useState<'state' | 'action'>('state');
+  const [showFrustums, setShowFrustums] = useState(true);
   const [data, setData] = useState<Trajectory3DResponse | null>(null);
   const [webglReady, setWebglReady] = useState(true);
   const [depthCam, setDepthCam] = useState<string>('');
@@ -138,6 +139,7 @@ export function SpatialTrajectory3D({
     scene.add(dirLight);
 
     const rig = buildTrajectorySceneRig(data);
+    rig.frustumGroup.visible = showFrustums;
     scene.add(rig.group);
     rigRef.current = rig;
 
@@ -192,9 +194,16 @@ export function SpatialTrajectory3D({
     if (rigRef.current) syncTrajectoryPlayhead(rigRef.current, data, currentFrame);
   }, [data, currentFrame]);
 
+  useEffect(() => {
+    if (rigRef.current) rigRef.current.frustumGroup.visible = showFrustums;
+  }, [showFrustums]);
+
   const safePts = Array.isArray(data?.points) ? data.points : [];
   const safeJumps = Array.isArray(data?.jump_frames) ? data.jump_frames : [];
   const safeMode = typeof data?.mode === 'string' && data.mode ? data.mode.toUpperCase() : 'PCA';
+  const safeFrustums = Array.isArray(data?.camera_frustums) ? data.camera_frustums : [];
+  const calibSum = data?.calibration_summary;
+  const syncAudit = data?.episode_sync_audit;
 
   return (
     <div
@@ -212,6 +221,21 @@ export function SpatialTrajectory3D({
           )}
         </div>
         <div className="flex items-center gap-1">
+          {safeFrustums.length > 0 && (
+            <button
+              type="button"
+              data-testid="toggle-3d-frustums"
+              onClick={() => setShowFrustums((v) => !v)}
+              className={`rounded border px-1.5 py-0.5 font-mono text-[10px] cursor-pointer ${
+                showFrustums
+                  ? 'border-sky-400/60 bg-sky-500/15 text-sky-400'
+                  : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--fg-muted)]'
+              }`}
+              title={t('显示/隐藏相机 3D 视锥体', 'Toggle calibrated camera frustums')}
+            >
+              CAM {safeFrustums.length}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setSource((s) => (s === 'state' ? 'action' : 'state'))}
@@ -261,6 +285,25 @@ export function SpatialTrajectory3D({
           </button>
         )}
       </div>
+
+      {(calibSum?.has_calibration || syncAudit) && (
+        <div
+          data-testid="calib-sync-strip"
+          className="flex flex-wrap items-center gap-1.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 font-mono text-[10px]"
+        >
+          {calibSum?.has_calibration && (
+            <span className="text-sky-400">
+              CALIB · {calibSum.camera_count} cams ({calibSum.calibration_source})
+            </span>
+          )}
+          {syncAudit && (
+            <span className={syncAudit.degraded_frames > 0 ? 'text-amber-400' : 'text-emerald-400'}>
+              · SYNC max={syncAudit.max_skew_ms.toFixed(1)}ms
+              {syncAudit.degraded_frames > 0 ? ` (${syncAudit.degraded_frames} degraded)` : ' (OK)'}
+            </span>
+          )}
+        </div>
+      )}
 
       {cameras.length > 0 && (
         <div className="border-t border-[var(--border-subtle)] pt-2 space-y-1.5">

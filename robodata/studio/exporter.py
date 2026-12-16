@@ -496,6 +496,7 @@ def export_clean_lerobot_v3(
             process_worker_count=rt.process_worker_count, runtime_fallback=rt.runtime_fallback,
         )
         rt.active_accel_zh, rt.active_accel_en = str(accel_summary["label_zh"]), str(accel_summary["label_en"])
+        kept_episode_pairs = [(int(item[0]), idx) for idx, item in enumerate(kept_plan)]
         meta_out = write_v3_tables_and_reports(
             target, session_meta=session_meta, source_root=source_root, info=info,
             first_ep_meta=episodes_data[kept_plan[0][0]], cameras=cameras, effective_mode=effective_mode,
@@ -505,6 +506,7 @@ def export_clean_lerobot_v3(
             new_episode_rows=new_episode_rows, arrays=arrays, precomputed_cam_stats=precomputed_cam_stats,
             accel_summary=accel_summary, episodes_summary=episodes_summary, recipe=recipe,
             started=started, save_html=save_html, emit_progress=emit,
+            kept_episode_pairs=kept_episode_pairs,
         )
     except BaseException as exc:
         export_failed = True

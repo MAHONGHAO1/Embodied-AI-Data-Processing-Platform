@@ -9,6 +9,7 @@ from ..adapters import ADAPTER_CONTRACT_VERSION, descriptors
 from ..adapters import detect as detect_adapters
 from ..cli_studio_check import STUDIO_UNIVERSAL_FORMATS
 from ..studio.asset_catalog import list_catalog, scan_catalog_root, update_catalog_tags
+from ..studio.calibration_sync import build_camera_frustums_3d, load_calibration_json
 from ..studio.custom_rules import DEFAULT_CUSTOM_RULES, validate_custom_rules
 from ..studio.engine import StudioManager, get_studio_manager
 from ..studio.fs import normalize_user_path
@@ -115,6 +116,7 @@ def run_quality_check_op(
         "flagged_episode_count": len(flagged),
         "rule_counts": rule_counts,
         "flagged_episodes": flagged[:25],
+        "calibration_sync": session.calibration_sync_summary(),
         "insights": insights_payload,
     }
 
@@ -259,7 +261,14 @@ def spatial_and_catalog_op(
         source=source,
         max_points=max(32, min(1500, int(max_points))),
     )
-    return {"session_id": session.session_id, "episode_index": episode_index, **res}
+    return {
+        "session_id": session.session_id,
+        "episode_index": episode_index,
+        **res,
+        "camera_frustums": build_camera_frustums_3d(load_calibration_json(session.root_path)),
+        "calibration_summary": session.calibration_sync_summary(),
+        "episode_sync_audit": session.episode_sync_audit(episode_index),
+    }
 
 
 def manage_custom_rules_op(

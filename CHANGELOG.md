@@ -1,5 +1,13 @@
 # 变更记录
 
+## v2.6.1（2026-12-16）· 多流时间同步审计、手眼标定只读解析、Three.js 3D 相机视锥体与导出透传
+
+- **与上游 `RoboCollect Station v0.4.1` 标定/同步副文件零侵入无缝贯通（默认只读，绝不改动源数据与既有 23 项规则得分）**：
+  - 自动解析源数据集中的 `meta/calibration.json`（相机内参 $K$、畸变系数、Eye-to-Hand $T_{\text{base\_cam}}$ 与 Eye-in-Hand $T_{\text{ee\_cam}}$）与 `meta/sync_audit.jsonl`（每条轨迹的多流软对齐时间偏差 `max_skew_ms`、`degraded_frames` / `stale_frames`）；无副文件的数据集安全降级零开销；
+  - **Three.js WebGL2 3D 空间轨迹新增标定相机视锥体**：在 `SpatialTrajectory3D` 视口中自动叠加渲染真实相机视锥体线框（天蓝 `eye_to_hand` / 琥珀 `eye_in_hand`），支持一键显隐切换并展示当前剧集标定来源与同步偏差摘要条；
+  - **全格式导出完整透传**：导出 LeRobot v3.0（逻辑硬链 / 物理转码 / 变换重采样）与 LeRobot v2.1 时自动透传 `meta/calibration.json`，并按保留/重编号后的剧集映射同步重排 `meta/sync_audit.jsonl`（保留 `source_episode_index` 溯源）；
+  - **官方 MCP 同步透出**：`run_quality_check` 与 `spatial_and_catalog(action="trajectory3d")` 同步返回 `calibration_sync`、`camera_frustums` 与 `episode_sync_audit`。
+
 ## v2.6.0（2026-12-16）· 统一旗舰暗黑工作站 UI、可拖拽三栏 Pro 工作台与 Three.js WebGL2 3D 空间轨迹
 
 - **全栈设计体系升级（对齐 Rerun.io `re_ui` + Foxglove Studio + Linear）**：
