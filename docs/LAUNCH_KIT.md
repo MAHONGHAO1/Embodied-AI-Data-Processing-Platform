@@ -42,7 +42,7 @@
 >
 > 坦诚说边界：我们不做多人云端标注 SaaS，也不绑定采数硬件驱动，专注把单机与产线级「多格式直读 → 物理质检与自定义厂规 → 非破坏提纯与导出」做扎实。
 >
-> - GitHub（MIT）：https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform
+> - GitHub（MIT）：https://github.com/MAHONGHAO1/RoboData-Workbench
 > - 欢迎提 Issue 或在 Discussions 贴出你的真机数据格式痛点。
 
 ---
@@ -61,7 +61,7 @@
 > `uv tool install "robodata-workbench[all]"`
 > `robodata open demo`
 >
-> GitHub：`MAHONGHAO1/Embodied-AI-Data-Processing-Platform`
+> GitHub：`MAHONGHAO1/RoboData-Workbench`
 
 ---
 
@@ -84,4 +84,4 @@
 > robodata open demo
 > ```
 >
-> Repo (MIT): https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform
+> Repo (MIT): https://github.com/MAHONGHAO1/RoboData-Workbench

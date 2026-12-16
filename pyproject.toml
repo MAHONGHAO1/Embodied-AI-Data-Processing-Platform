@@ -4,7 +4,7 @@ version = "2.6.2"
 description = "Zero-copy embodied AI dataset doctor, visual trimmer, and LeRobot v3.0 refinery (LeRobot, HDF5, RLDS, ROS 2 MCAP, ROS 1 bag)"
 readme = "README.md"
 license = "MIT"
-authors = [{ name = "MaHongHao", email = "Mahonghao11@outlook.com" }]
+authors = [{ name = "MAHONGHAO", email = "Mahonghao11@outlook.com" }]
 requires-python = ">=3.10,<3.13"
 keywords = ["robotics", "embodied-ai", "lerobot", "data-quality", "dataset", "validation", "mcp"]
 classifiers = [
@@ -29,9 +29,9 @@ dependencies = [
 
 [project.urls]
 Homepage = "https://mahonghao1.github.io/robodata/"
-Repository = "https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform"
-Issues = "https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/issues"
-Changelog = "https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/blob/main/CHANGELOG.md"
+Repository = "https://github.com/MAHONGHAO1/RoboData-Workbench"
+Issues = "https://github.com/MAHONGHAO1/RoboData-Workbench/issues"
+Changelog = "https://github.com/MAHONGHAO1/RoboData-Workbench/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 web = [

@@ -95,7 +95,7 @@ jobs:
 
 ```yaml
 - id: gate
-  uses: MAHONGHAO1/Embodied-AI-Data-Processing-Platform@main
+  uses: MAHONGHAO1/RoboData-Workbench@main
   with:
     data-root: data/my-dataset
     format: junit

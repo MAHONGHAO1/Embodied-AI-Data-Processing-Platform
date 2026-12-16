@@ -7,7 +7,7 @@ body:
     attributes:
       value: |
         请只填写可核对的事实，不要填写猜测。成功和失败都会保留；失败请贴完整报错 traceback，不要只写一句话摘要。
-        完整步骤与预期输出见 [五分钟复现（docs/REPRODUCTION.md）](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/blob/main/docs/REPRODUCTION.md)。
+        完整步骤与预期输出见 [五分钟复现（docs/REPRODUCTION.md）](https://github.com/MAHONGHAO1/RoboData-Workbench/blob/main/docs/REPRODUCTION.md)。
   - type: dropdown
     id: tier
     attributes:

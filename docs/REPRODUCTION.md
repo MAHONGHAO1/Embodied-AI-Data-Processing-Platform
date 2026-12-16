@@ -11,8 +11,8 @@
 ## Tier 1 · 离线验证（约 2 分钟，无需外网下载样本）
 
 ```bash
-git clone https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform.git
-cd Embodied-AI-Data-Processing-Platform
+git clone https://github.com/MAHONGHAO1/RoboData-Workbench.git
+cd RoboData-Workbench
 uv sync --locked --extra all
 uv run --locked --extra all robodata verify-fixtures
 uv run --locked --extra all python -m pytest tests/test_version_consistency.py -q

@@ -8,7 +8,7 @@
 2. 打开 <https://pypi.org/manage/account/publishing/>，登记 Trusted Publisher：
    - PyPI Project Name：`robodata-workbench`
    - Owner：`MAHONGHAO1`
-   - Repository name：`Embodied-AI-Data-Processing-Platform`
+   - Repository name：`RoboData-Workbench`
    - Workflow name：`release.yml`
    - Environment name：`pypi`
 3. 确认仓库中 [.github/workflows/release.yml](../.github/workflows/release.yml) 的 `environment: pypi` 与上述设置一致。

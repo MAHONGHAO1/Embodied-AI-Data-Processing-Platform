@@ -5,7 +5,7 @@
 
 **简体中文（默认）** | [English](README.en.md)
 
-[![CI](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/actions/workflows/tests.yml/badge.svg)](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/actions/workflows/tests.yml)
+[![CI](https://github.com/MAHONGHAO1/RoboData-Workbench/actions/workflows/tests.yml/badge.svg)](https://github.com/MAHONGHAO1/RoboData-Workbench/actions/workflows/tests.yml)
 [![PyPI](https://img.shields.io/pypi/v/robodata-workbench.svg)](https://pypi.org/project/robodata-workbench/)
 [![Python 3.10–3.12](https://img.shields.io/badge/python-3.10--3.12-blue.svg)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
@@ -167,7 +167,7 @@ robodata merge ./day1_am ./day2_pm -o ./merged_v3 \
 | **6 项新质检器**（滞后/卡停/限位/模糊/曝光/遮挡） | **`100.0%` 精确率 / 召回率 / F1（`0` 误报）** | 含正常 0–1 帧伺服与 Delta 负对照；`20/20` 滞后一键对齐回 `0` |
 | **几何保真平滑（SPARC 改善）** | **`-3.151` → `-2.439`（`+0.713`）** | 四元数模长严格保持 `1.0 ± 1e-4`，二值夹爪逐字节不动 |
 | **8 套真实真机数据误报审计** | **健康双臂 MCAP 与实采样本 `0` 误报** | 准确区分真机 SO-101 固有的 ~3 帧伺服滞后 |
-| **5 份可点开复现的 Colab** | [ALOHA](https://colab.research.google.com/github/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/blob/main/notebooks/colab_01_aloha_and_export_bench.ipynb) · [PushT](https://colab.research.google.com/github/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/blob/main/notebooks/colab_02_pusht_diffusion.ipynb) · [SO-101 注噪](https://colab.research.google.com/github/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/blob/main/notebooks/colab_03_so101_real_vla.ipynb) · [SO-101 零注噪](https://colab.research.google.com/github/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/blob/main/notebooks/colab_04_so101_native_real.ipynb) · [TAPTIC 触觉](https://colab.research.google.com/github/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/blob/main/notebooks/colab_05_taptic_native_real.ipynb) | [完整统计表](docs/BENCHMARKS_CLOUD.md) |
+| **5 份可点开复现的 Colab** | [ALOHA](https://colab.research.google.com/github/MAHONGHAO1/RoboData-Workbench/blob/main/notebooks/colab_01_aloha_and_export_bench.ipynb) · [PushT](https://colab.research.google.com/github/MAHONGHAO1/RoboData-Workbench/blob/main/notebooks/colab_02_pusht_diffusion.ipynb) · [SO-101 注噪](https://colab.research.google.com/github/MAHONGHAO1/RoboData-Workbench/blob/main/notebooks/colab_03_so101_real_vla.ipynb) · [SO-101 零注噪](https://colab.research.google.com/github/MAHONGHAO1/RoboData-Workbench/blob/main/notebooks/colab_04_so101_native_real.ipynb) · [TAPTIC 触觉](https://colab.research.google.com/github/MAHONGHAO1/RoboData-Workbench/blob/main/notebooks/colab_05_taptic_native_real.ipynb) | [完整统计表](docs/BENCHMARKS_CLOUD.md) |
 
 </details>
 
@@ -193,7 +193,7 @@ robodata merge ./day1_am ./day2_pm -o ./merged_v3 \
 | **4×/5× 多摄播放冻死** | 高频改 `<img src>` / `<video>.currentTime` 堵死连接池和解码器 | 单通道离屏跳帧器 `LatestFrameImage` + `!seeking` 冷却同步 | [LatestFrameImage.tsx](frontend/src/studio/components/LatestFrameImage.tsx) · [useStudioPlayback.ts](frontend/src/studio/useStudioPlayback.ts) |
 
 ```yaml
-- uses: MAHONGHAO1/Embodied-AI-Data-Processing-Platform@main
+- uses: MAHONGHAO1/RoboData-Workbench@main
   with:
     data-root: datasets/my-lerobot-run
     source: so100
@@ -218,7 +218,7 @@ robodata merge ./day1_am ./day2_pm -o ./merged_v3 \
 
 ## 六、一起交流与共建
 
-- **想让我免费帮你扫一份公开集，或者适配你们真机的 HDF5 / MCAP 结构？** 直接丢到 [Discussions #24](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/discussions/24) 或提 [Issue](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/issues)。
+- **想让我免费帮你扫一份公开集，或者适配你们真机的 HDF5 / MCAP 结构？** 直接丢到 [Discussions #24](https://github.com/MAHONGHAO1/RoboData-Workbench/discussions/24) 或提 [Issue](https://github.com/MAHONGHAO1/RoboData-Workbench/issues)。
 - **更多文档**：[互动展示页](https://mahonghao1.github.io/robodata/) · [English README](README.en.md) · [23 项规则明细](docs/RULES.md) · [完整云端实验](docs/BENCHMARKS_CLOUD.md) · [v2.2+ 真机精度审计](docs/QC_BENCHMARK.md) · [9 个公开集抽查](docs/PUBLIC_STUDIO_AUDIT.md) · [路线图](docs/ROADMAP.md) · [贡献指南](CONTRIBUTING.md) · [更新日志](CHANGELOG.md) · [MIT 协议](LICENSE)
 - **国内同行交流（小红书「具身数据交流群」）**：欢迎打开小红书扫码进来吐槽真机数采、洗数据、LeRobot 合并踩过的坑（二维码有效期至 `2027-01-08`）：
 

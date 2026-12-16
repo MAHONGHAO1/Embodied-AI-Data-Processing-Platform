@@ -56,4 +56,4 @@ To stay fast, reliable, and framework-neutral:
 
 ## Shape the Roadmap
 
-Have a real-robot capture layout that is tedious to inspect, or want to vote on `v2.5` priorities? Join [GitHub Discussions](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/discussions) or open an [Issue](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/issues).
+Have a real-robot capture layout that is tedious to inspect, or want to vote on `v2.5` priorities? Join [GitHub Discussions](https://github.com/MAHONGHAO1/RoboData-Workbench/discussions) or open an [Issue](https://github.com/MAHONGHAO1/RoboData-Workbench/issues).

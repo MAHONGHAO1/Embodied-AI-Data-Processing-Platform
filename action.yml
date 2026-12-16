@@ -44,7 +44,7 @@ runs:
   steps:
     - uses: actions/checkout@v7
       with:
-        repository: MAHONGHAO1/Embodied-AI-Data-Processing-Platform
+        repository: MAHONGHAO1/RoboData-Workbench
         path: .robodata-src
         ref: ${{ github.action_ref || 'main' }}
 

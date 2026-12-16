@@ -115,7 +115,7 @@ def to_sarif(report: dict) -> str:
             "tool": {"driver": {
                 "name": "RoboData",
                 "version": str(report.get("app_version", "")),
-                "informationUri": "https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform",
+                "informationUri": "https://github.com/MAHONGHAO1/RoboData-Workbench",
                 "rules": list(rules_seen.values()),
             }},
             "results": results,

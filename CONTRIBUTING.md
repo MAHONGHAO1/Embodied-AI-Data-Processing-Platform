@@ -4,7 +4,7 @@ Thank you for helping make embodied AI data quality transparent and reproducible
 
 ## 3 Easiest Ways to Get Involved
 
-1. **Request a Free Public Dataset Audit:** Drop a HuggingFace dataset ID (or anonymized schema) in [GitHub Discussions](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform/discussions) and we'll help run a full quality check.
+1. **Request a Free Public Dataset Audit:** Drop a HuggingFace dataset ID (or anonymized schema) in [GitHub Discussions](https://github.com/MAHONGHAO1/RoboData-Workbench/discussions) and we'll help run a full quality check.
 2. **Submit a Robot Format / Mapping Preset:** If your rig exports custom HDF5, ROS 2 `.mcap`, or ROS 1 `.bag` keys, open an issue with the field tree (no raw video needed!) or contribute a preset to `robodata/studio/`.
 3. **Report Edge Cases or Contribute Rules/Fixes:** Pick up any `good first issue` or report real-world playback, merge, or export bugs.
 
