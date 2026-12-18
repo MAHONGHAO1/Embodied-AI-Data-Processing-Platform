@@ -45,7 +45,7 @@ formats = [
   "mcap-ros2-support>=0.5,<1",
 ]
 mcp = [
-  "mcp>=1.9,<2",
+  "mcp>=1.9,<3",
 ]
 all = [
   "fastapi>=0.115,<1",
@@ -54,7 +54,7 @@ all = [
   "h5py>=3.12,<4",
   "mcap>=1.2,<2",
   "mcap-ros2-support>=0.5,<1",
-  "mcp>=1.9,<2",
+  "mcp>=1.9,<3",
 ]
 
 [dependency-groups]
