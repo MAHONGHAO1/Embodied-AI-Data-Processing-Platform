@@ -16,32 +16,50 @@ _STATE_TOKENS = ("feedback", "joint_state", "puppet", "follower", "state", "qpos
 _HIGH_RATE_RATIO = 2.0
 
 
+def _list_direct_mcaps(directory: Path) -> list[Path]:
+    try:
+        with os.scandir(directory) as sit:
+            found = [
+                Path(entry.path)
+                for entry in sit
+                if entry.is_file(follow_symlinks=True) and entry.name.lower().endswith(".mcap")
+            ]
+    except OSError:
+        return []
+    found.sort(key=lambda p: _natural_sort_key(p.name))
+    return found
+
+
+def _list_child_dirs(directory: Path) -> list[Path]:
+    try:
+        with os.scandir(directory) as sit:
+            dirs = [
+                Path(entry.path)
+                for entry in sit
+                if not entry.name.startswith(".") and entry.is_dir(follow_symlinks=True)
+            ]
+    except OSError:
+        return []
+    dirs.sort(key=lambda p: _natural_sort_key(p.name))
+    return dirs
+
+
 def discover_mcap_files(root: Path) -> list[Path]:
-    """Discover `.mcap` files at root or 1 level inside ROS 2 bag per-episode subdirectories."""
+    """Discover `.mcap` files at root, 1 level (`ep/*.mcap`), or 2 levels (`ep/recording/*.mcap`)."""
     resolved = Path(root).expanduser().resolve()
     if resolved.is_file():
         return [resolved]
-    files = sorted(
-        [p for p in resolved.iterdir() if p.is_file() and p.suffix.lower() == ".mcap"],
-        key=lambda p: _natural_sort_key(p.name),
-    )
+    files = _list_direct_mcaps(resolved)
     if files:
         return files
     nested: list[Path] = []
-    for child in sorted(resolved.iterdir(), key=lambda p: _natural_sort_key(p.name)):
-        if not child.is_dir() or child.name.startswith("."):
+    for child in _list_child_dirs(resolved):
+        sub_mcaps = _list_direct_mcaps(child)
+        if sub_mcaps:
+            nested.extend(sub_mcaps)
             continue
-        try:
-            with os.scandir(child) as sit:
-                sub_mcaps = [
-                    Path(entry.path)
-                    for entry in sit
-                    if entry.is_file() and entry.name.lower().endswith(".mcap")
-                ]
-        except OSError:
-            continue
-        sub_mcaps.sort(key=lambda p: _natural_sort_key(p.name))
-        nested.extend(sub_mcaps)
+        for grandchild in _list_child_dirs(child):
+            nested.extend(_list_direct_mcaps(grandchild))
     if not nested:
         raise ValueError(f"目录 {resolved.name} 中未找到 .mcap 文件")
     return nested

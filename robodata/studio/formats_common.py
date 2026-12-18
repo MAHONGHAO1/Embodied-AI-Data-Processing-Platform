@@ -107,27 +107,62 @@ def _require_mcap():
         ) from exc
 
 
-def _detect_nested_subdir_format(resolved: Path) -> str | None:
-    """Detect per-frame HDF5, nested ROS 2 MCAP / ROS 1 bag, or versioned RLDS subdirectories."""
-    for child in resolved.iterdir():
-        if not child.is_dir() or child.name.startswith("."):
-            continue
+def _match_direct_format_file(directory: Path) -> str | None:
+    try:
+        with os.scandir(directory) as sit:
+            for sub in sit:
+                if not sub.is_file(follow_symlinks=True):
+                    continue
+                low = sub.name.lower()
+                if low.endswith((".hdf5", ".h5")):
+                    return "hdf5"
+                if low.endswith(".mcap"):
+                    return "mcap"
+                if low.endswith(".bag"):
+                    return "rosbag"
+                if _TFRECORD_SUFFIX_RE.search(sub.name):
+                    return "rlds"
+    except OSError:
+        return None
+    return None
+
+
+def _has_two_level_nested_mcap(child_dirs: list[Path]) -> bool:
+    """Match 2-level nested ROS 2 MCAP batches (`epXX/recording/*.mcap`) without matching mixed roots."""
+    if any((c / "meta" / "info.json").is_file() for c in child_dirs):
+        return False
+    found_mcap = False
+    for child in child_dirs:
         try:
             with os.scandir(child) as sit:
                 for sub in sit:
-                    if not sub.is_file():
+                    if sub.name.startswith(".") or not sub.is_dir(follow_symlinks=True):
                         continue
-                    low = sub.name.lower()
-                    if low.endswith((".hdf5", ".h5")):
-                        return "hdf5"
-                    if low.endswith(".mcap"):
-                        return "mcap"
-                    if low.endswith(".bag"):
-                        return "rosbag"
-                    if _TFRECORD_SUFFIX_RE.search(sub.name):
-                        return "rlds"
+                    sub_p = Path(sub.path)
+                    if (sub_p / "meta" / "info.json").is_file():
+                        return False
+                    sub_fmt = _match_direct_format_file(sub_p)
+                    if sub_fmt == "mcap":
+                        found_mcap = True
+                    elif sub_fmt is not None:
+                        return False
         except OSError:
             continue
+    return found_mcap
+
+
+def _detect_nested_subdir_format(resolved: Path) -> str | None:
+    """Detect per-frame HDF5, nested ROS 2 MCAP (1- or 2-level) / ROS 1 bag, or versioned RLDS subdirectories."""
+    child_dirs: list[Path] = []
+    for child in resolved.iterdir():
+        if not child.is_dir() or child.name.startswith("."):
+            continue
+        child_dirs.append(child)
+        direct_fmt = _match_direct_format_file(child)
+        if direct_fmt is not None:
+            return direct_fmt
+    if _has_two_level_nested_mcap(child_dirs):
+        return "mcap"
     return None
 
 
