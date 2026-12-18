@@ -300,57 +300,75 @@ def _list_quick_roots() -> list[dict[str, str]]:
     return roots
 
 
+def _match_badge_filename(name: str) -> str | None:
+    low = name.lower()
+    if low.endswith((".hdf5", ".h5")):
+        return "hdf5"
+    if low.endswith(".mcap"):
+        return "mcap"
+    if low.endswith(".bag"):
+        return "rosbag"
+    if _TFRECORD_BROWSE_RE.search(name):
+        return "rlds"
+    return None
+
+
+def _sniff_subdir_badge(subdirs: list[Path]) -> str | None:
+    grandchildren: list[Path] = []
+    for sub in subdirs:
+        if (sub / "meta" / "info.json").is_file():
+            return None
+        try:
+            with os.scandir(sub) as sit:
+                for idx, schild in enumerate(sit):
+                    if idx >= 8:
+                        break
+                    badge = _match_badge_filename(schild.name)
+                    if badge is not None:
+                        return badge
+                    if len(grandchildren) < 4 and not schild.name.startswith(".") and _safe_is_dir(schild):
+                        grandchildren.append(Path(schild.path))
+        except OSError:
+            continue
+    if any((gc / "meta" / "info.json").is_file() for gc in grandchildren):
+        return None
+    found_mcap = False
+    for gc in grandchildren:
+        try:
+            with os.scandir(gc) as git:
+                for idx, gchild in enumerate(git):
+                    if idx >= 8:
+                        break
+                    gbadge = _match_badge_filename(gchild.name)
+                    if gbadge == "mcap":
+                        found_mcap = True
+                    elif gbadge is not None:
+                        return None
+        except OSError:
+            continue
+    return "mcap" if found_mcap else None
+
+
 def _sniff_dir_badge_uncached(entry: Path, *, shallow: bool = False) -> str | None:
     """Fast bounded check to tag LeRobot / HDF5 (incl. per-frame episode subdirs) / MCAP folders."""
     try:
         if (entry / "meta" / "info.json").is_file():
             return "lerobot"
-        # Peek bounded direct children; skip 2nd-level subdir probes on slow network/NAS shares
+        # Peek bounded direct children; skip nested subdir probes on slow network/NAS shares
         max_children = 8 if shallow else 16
-        checked = 0
         subdirs: list[Path] = []
         with os.scandir(entry) as it:
-            for child in it:
-                checked += 1
-                if checked > max_children:
+            for idx, child in enumerate(it):
+                if idx >= max_children:
                     break
-                name_l = child.name.lower()
-                if name_l.endswith((".hdf5", ".h5")):
-                    return "hdf5"
-                if name_l.endswith(".mcap"):
-                    return "mcap"
-                if name_l.endswith(".bag"):
-                    return "rosbag"
-                if _TFRECORD_BROWSE_RE.search(child.name):
-                    return "rlds"
-                if not shallow and len(subdirs) < 4 and not child.name.startswith("."):
-                    try:
-                        if child.is_dir(follow_symlinks=True):
-                            subdirs.append(Path(child.path))
-                    except OSError:
-                        pass
-        for sub in subdirs:
-            sub_checked = 0
-            try:
-                with os.scandir(sub) as sit:
-                    for schild in sit:
-                        sub_checked += 1
-                        if sub_checked > 8:
-                            break
-                        sname_l = schild.name.lower()
-                        if sname_l.endswith((".hdf5", ".h5")):
-                            return "hdf5"
-                        if sname_l.endswith(".mcap"):
-                            return "mcap"
-                        if sname_l.endswith(".bag"):
-                            return "rosbag"
-                        if _TFRECORD_BROWSE_RE.search(schild.name):
-                            return "rlds"
-            except OSError:
-                continue
+                badge = _match_badge_filename(child.name)
+                if badge is not None:
+                    return badge
+                if not shallow and len(subdirs) < 4 and not child.name.startswith(".") and _safe_is_dir(child):
+                    subdirs.append(Path(child.path))
+        return _sniff_subdir_badge(subdirs) if subdirs else None
     except OSError:
         return None
-    return None
 
 
 def _sniff_dir_badge(entry: Path, *, shallow: bool = False) -> str | None:

@@ -71,8 +71,32 @@ def _classify_direct_dir(cur: Path, files: list[os.DirEntry[str]]) -> tuple[str,
     return None
 
 
+def _count_two_level_mcap_child(sub_dirs: list[os.DirEntry[str]]) -> int:
+    """Count `.mcap` files inside an episode dir whose subdirs are ROS 2 bag folders (`epXX/recording/*.mcap`)."""
+    if not sub_dirs:
+        return 0
+    total = 0
+    for gd in sub_dirs:
+        if gd.name.lower() in _SKIP_DIR_NAMES:
+            continue
+        gp = Path(gd.path)
+        if (gp / "meta" / "info.json").is_file():
+            return -1
+        g_files, g_dirs = _scan_dir_entries(gp)
+        m_n = sum(1 for f in g_files if f.name.lower().endswith(".mcap"))
+        other_n = sum(
+            1
+            for f in g_files
+            if f.name.lower().endswith((".bag", ".hdf5", ".h5")) or _TFRECORD_SUFFIX_RE.search(f.name)
+        )
+        if other_n > 0 or g_dirs or (m_n == 0 and g_files):
+            return -1
+        total += m_n
+    return total
+
+
 def _classify_nested_group_dir(dirs: list[os.DirEntry[str]]) -> tuple[str, str, int] | None:
-    """Detect a parent folder whose immediate subdirs are ALL per-episode MCAP/Bag/HDF5/RLDS leaves."""
+    """Detect a parent folder whose subdirs are ALL per-episode MCAP (1- or 2-level)/Bag/HDF5/RLDS leaves."""
     if not dirs:
         return None
     mcap_total, bag_total, h5_ep_dirs, rlds_shards = 0, 0, 0, 0
@@ -87,10 +111,14 @@ def _classify_nested_group_dir(dirs: list[os.DirEntry[str]]) -> tuple[str, str, 
         h_n = sum(1 for f in sub_files if f.name.lower().endswith((".hdf5", ".h5")))
         r_n = sum(1 for f in sub_files if _TFRECORD_SUFFIX_RE.search(f.name))
         if (m_n + b_n + h_n + r_n) == 0:
-            # If any sibling holds deeper folders (e.g. mixed Downloads/OSS root), do NOT swallow it
-            if sub_dirs or sub_files:
+            deep_m = _count_two_level_mcap_child(sub_dirs)
+            if deep_m > 0:
+                m_n = deep_m
+            elif deep_m < 0 or sub_dirs or sub_files:
+                # If any sibling holds deeper folders (e.g. mixed Downloads/OSS root), do NOT swallow it
                 return None
-            continue
+            else:
+                continue
         matched_dirs += 1
         mcap_total += m_n
         bag_total += b_n
